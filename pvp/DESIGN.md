@@ -43,7 +43,8 @@ short list of abilities needing individual attention.
 ## Decisions locked in from day one
 
 1. **Shared IDs** for every crew member, drone and projectile, the same in both
-   games. (Milestone 2.)
+   games. (Milestone 4: IDs only mean something once the enemy is a puppet of
+   the opponent's real ship.)
 2. **Ownership rule + generic state sync** (above).
 3. **Handshake** compares PvP protocol version, PvP mod version, Hyperspace
    version and a CRC32 of `ftl.dat` (all installed mod content). Any mismatch
@@ -59,9 +60,11 @@ short list of abilities needing individual attention.
 6. **Every message logged** to `pvp_netlog.txt` with a timestamp, for finding
    where games drift apart. *(Done — milestone 1.)*
 7. **Our code stays in our own folders** (`src/features/pvp/`, `pvp/`) so
-   pulling upstream Hyperspace updates stays painless. Multiverse always needs
-   the latest Hyperspace. Upstream files touched so far: `CMakeLists.txt`
-   (one line: link `ws2_32` on Windows).
+   pulling upstream Hyperspace updates stays painless. Upstream files touched
+   so far: `CMakeLists.txt` (one line: link `ws2_32` on Windows).
+   **We build on Hyperspace release tags, not upstream master** (branch `pvp`
+   is based on `v1.23.2`), so the engine matches what Multiverse was made for.
+   Move to a new tag deliberately when Hyperspace releases one.
 8. **Two copies of FTL on one PC** must work for testing: `mode=auto`, and the
    session ticks from `CApp::GenInputEvents`, which keeps running while a
    window is unfocused.
@@ -77,12 +80,14 @@ checks). Milestone 3.
 ## Milestones
 
 1. **Link** — two FTL instances find each other, verify versions and mods,
-   show `PvP: READY vs <ip> (ping)` on screen, log all messages. ← current
-2. **Arena + IDs** — skip map/events/store; drop both players' ships straight
-   into a fight. Assign shared IDs.
+   show `PvP: READY vs <ip> (ping)` on screen, log all messages. ✅ tested
+   in game 2026-12-01.
+2. **Arena** — starting a new run while connected announces your ship; a
+   hostile copy of the opponent's ship spawns at your beacon; the jump map is
+   locked. Enemy is still FTL's AI. ← current
 3. **No pause** — game time keeps running through menus and pause.
-4. **Puppet enemy** — disable enemy AI; mirror opponent's ship state (hull,
-   systems, power, shields) onto it.
+4. **Puppet enemy + shared IDs** — disable enemy AI; mirror opponent's ship
+   state (hull, systems, power, shields, weapons) onto it; assign shared IDs.
 5. **Weapons** — lasers, missiles, beams, ions as commands resolved by the
    target. First playable PvP.
 6. **Crew** — crew state, then boarding (teleporter) via commands.
@@ -97,3 +102,18 @@ checks). Milestone 3.
 * In game: copy `pvp/pvp_config.example.txt` to `pvp_config.txt` next to
   `FTLGame.exe`, start FTL twice (run `FTLGame.exe` directly for the second
   copy), and watch the top-right corner.
+
+## Known issues
+
+* **Two copies on one PC share save files.** Both write the same profile and
+  continue save. Fine for arena tests (arena runs aren't meant to be
+  continued), but don't use *Continue* in either copy while testing. Proper fix
+  later: give the second copy its own save folder in PvP test mode.
+* **Hyperspace crash popup on the second copy** ("Could not find:
+  confirm_report_crash"). Hyperspace's crash detector sees the first copy's
+  "running" flag and assumes a crash; the text is missing from the installed
+  game data. Harmless: click the right-hand button (Skip).
+* **Arena enemy is generated, not copied.** It uses FTL's enemy generator on
+  the opponent's ship blueprint, so its weapons/systems/power can differ from
+  what the opponent actually has (and are scaled for sector 1). Milestone 4
+  replaces it with an exact mirror of the opponent's real ship.

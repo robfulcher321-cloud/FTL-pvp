@@ -10,13 +10,15 @@
 #include "Global.h"
 #include "HSVersion.h"
 #include "Colors.h"
-#include "features/pvp/PvpSession.h"
+#include "features/pvp/PvpGame.h"
 
 namespace
 {
     pvp::Session g_session;
     std::string g_configProblem;
 }
+
+pvp::Session &PvpGetSession() { return g_session; }
 
 
 
@@ -67,6 +69,13 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
         }
         CSurface::GL_SetColor(color);
         freetype::easy_printRightAlign(10, 1275.f, 20.f, status);
+
+        std::string arena = PvpArenaStatus();
+        if (!arena.empty())
+        {
+            CSurface::GL_SetColor(GL_Color(0.6f, 0.85f, 1.f, 1.f));
+            freetype::easy_printRightAlign(10, 1275.f, 36.f, arena);
+        }
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 

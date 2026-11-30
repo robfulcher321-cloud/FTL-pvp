@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 1;
-static const char *const PVP_MOD_VERSION = "0.1.0";
+static const uint16_t PROTOCOL_VERSION = 2;
+static const char *const PVP_MOD_VERSION = "0.2.0";
 
 enum class MsgType : uint8_t
 {
@@ -32,6 +32,8 @@ enum class MsgType : uint8_t
     Pong = 4,        // state:   latency reply
     Text = 5,        // command: free text, for testing the link
     Bye = 6,         // command: clean disconnect (+ reason)
+    ArenaShip = 7,   // command: I started an arena run with this ship (blueprint id)
+    ArenaLeave = 8,  // command: I left the arena (back to menu / run ended)
 };
 
 enum class Delivery { Command, State };

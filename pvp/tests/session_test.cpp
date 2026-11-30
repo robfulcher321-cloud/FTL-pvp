@@ -63,9 +63,23 @@ int main()
         RunUntil(a, b, 1000, [](Session &, Session &y) { return y.LastText() == "hello from A"; });
         CHECK(b.LastText() == "hello from A", "text message A -> B");
 
+        a.SendArenaShip("PLAYER_SHIP_HARD");
+        RunUntil(a, b, 1000, [](Session &, Session &y) { return y.OpponentArenaShip() == "PLAYER_SHIP_HARD"; });
+        CHECK(b.OpponentArenaShip() == "PLAYER_SHIP_HARD" && b.OpponentArenaEntries() == 1, "arena ship A -> B");
+        b.SendArenaShip("PLAYER_SHIP_FED");
+        RunUntil(a, b, 1000, [](Session &x, Session &) { return x.OpponentArenaShip() == "PLAYER_SHIP_FED"; });
+        CHECK(a.OpponentArenaShip() == "PLAYER_SHIP_FED", "arena ship B -> A");
+        a.SendArenaLeave();
+        RunUntil(a, b, 1000, [](Session &, Session &y) { return y.OpponentArenaShip().empty(); });
+        CHECK(b.OpponentArenaShip().empty(), "arena leave clears opponent ship");
+        a.SendArenaShip("PLAYER_SHIP_HARD");
+        RunUntil(a, b, 1000, [](Session &, Session &y) { return y.OpponentArenaEntries() == 2; });
+        CHECK(b.OpponentArenaEntries() == 2, "re-entering the arena is noticed");
+
         a.Stop("test over");
         RunUntil(a, b, 1000, [](Session &, Session &y) { return y.GetPhase() == Session::Phase::Lost; });
         CHECK(b.GetPhase() == Session::Phase::Lost, "B notices A leaving");
+        CHECK(b.OpponentArenaShip().empty(), "disconnect clears opponent arena ship");
         std::printf("     B: %s\n", b.StatusText().c_str());
     }
 

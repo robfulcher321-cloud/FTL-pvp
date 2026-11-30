@@ -1,0 +1,10 @@
+#pragma once
+
+// Shared between the PvP game-hook files (PvpHooks.cpp, PvpArena.cpp).
+#include "features/pvp/PvpSession.h"
+
+// The one PvP session for this copy of FTL.
+pvp::Session &PvpGetSession();
+
+// One-line arena status for the on-screen overlay (empty when not in an arena).
+std::string PvpArenaStatus();

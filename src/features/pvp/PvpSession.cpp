@@ -388,6 +388,15 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         lastText = r.Str();
         Log("RECV", frame, "\"" + lastText + "\"");
         break;
+    case MsgType::ArenaShip:
+        opponentArenaShip = r.Str();
+        ++opponentArenaEntries;
+        Log("RECV", frame, opponentArenaShip);
+        break;
+    case MsgType::ArenaLeave:
+        opponentArenaShip.clear();
+        Log("RECV", frame);
+        break;
     case MsgType::Bye:
     {
         std::string reason = r.Str();
@@ -405,6 +414,8 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         phase = Phase::Ready;
         detail.clear();
         LogLine("handshake complete - ready");
+        // Reconnected while already in an arena run: tell them again.
+        if (!myArenaShip.empty()) Send(Writer(MsgType::ArenaShip).Str(myArenaShip).Data());
     }
 }
 
@@ -412,6 +423,21 @@ void Session::SendText(const std::string &text)
 {
     if (phase != Phase::Ready) return;
     Send(Writer(MsgType::Text).Str(text).Data());
+}
+
+void Session::SendArenaShip(const std::string &blueprint)
+{
+    myArenaShip = blueprint;
+    LogLine("arena: entering with " + blueprint);
+    if (phase == Phase::Ready) Send(Writer(MsgType::ArenaShip).Str(blueprint).Data());
+}
+
+void Session::SendArenaLeave()
+{
+    if (myArenaShip.empty()) return;
+    myArenaShip.clear();
+    LogLine("arena: leaving");
+    if (phase == Phase::Ready) Send(Writer(MsgType::ArenaLeave).Data());
 }
 
 void Session::Send(const std::vector<uint8_t> &frame)
@@ -424,6 +450,7 @@ void Session::Send(const std::vector<uint8_t> &frame)
 void Session::Drop(Phase newPhase, const std::string &reason)
 {
     transport.Close();
+    opponentArenaShip.clear();
     phase = newPhase;
     detail = reason;
     phaseStartMs = NowMs();

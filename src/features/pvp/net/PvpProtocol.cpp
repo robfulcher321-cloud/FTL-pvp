@@ -27,6 +27,8 @@ const char *NameOf(MsgType t)
     case MsgType::Pong: return "Pong";
     case MsgType::Text: return "Text";
     case MsgType::Bye: return "Bye";
+    case MsgType::ArenaShip: return "ArenaShip";
+    case MsgType::ArenaLeave: return "ArenaLeave";
     }
     return "Unknown";
 }

@@ -63,6 +63,18 @@ public:
     const std::string &PeerAddress() const { return transport.PeerAddress(); }
 
     void SendText(const std::string &text);
+
+    // Write a line to the PvP log (for game-side diagnostics).
+    void Note(const std::string &line) { LogLine(line); }
+
+    // Arena: tell the opponent which ship we're fighting in / that we left.
+    void SendArenaShip(const std::string &blueprint);
+    void SendArenaLeave();
+    // Opponent's arena ship blueprint id; empty when they're not in the arena.
+    const std::string &OpponentArenaShip() const { return opponentArenaShip; }
+    // Increments every time the opponent enters the arena (lets the game
+    // notice a fresh entry even with the same ship).
+    uint32_t OpponentArenaEntries() const { return opponentArenaEntries; }
     // Last free-text message received (link test).
     const std::string &LastText() const { return lastText; }
 
@@ -98,6 +110,9 @@ private:
     uint32_t pingCounter = 0;
     int lastPingMs = -1;
     std::string lastText;
+    std::string myArenaShip;
+    std::string opponentArenaShip;
+    uint32_t opponentArenaEntries = 0;
 
     FILE *logHandle = nullptr;
     std::string instanceTag;
