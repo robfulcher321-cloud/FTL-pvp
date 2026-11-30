@@ -1,0 +1,52 @@
+# FTL PvP: build the Windows Hyperspace.dll on every push to the pvp branch and
+# publish it as the rolling "pvp-latest" GitHub release. The launcher
+# (pvp/launcher) downloads from there, so players never fetch builds by hand.
+#
+# Release downloads are public; Actions artifacts need a GitHub login, which is
+# why this publishes a release instead.
+name: 'PvP Release (Windows)'
+on:
+  push:
+    branches: [pvp]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pvp-release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build Windows release
+        run: buildscripts/windows/build-releaseonly-from-docker.sh
+        env:
+          HS_BUILD_BRANCH: ${{ github.ref_name }}
+          HS_BUILD_HASH: ${{ github.sha }}
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp build-windows-release/Hyperspace.dll out/
+          cd out
+          sha256sum Hyperspace.dll | cut -d' ' -f1 > Hyperspace.dll.sha256
+          echo "${GITHUB_SHA::7}" > version.txt
+          cd ..
+          git log -1 --format='%s%n%n%b' > notes.txt
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete pvp-latest --cleanup-tag -y || true
+          gh release create pvp-latest out/* \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "FTL PvP latest (${GITHUB_SHA::7})" \
+            --notes-file notes.txt

@@ -9,7 +9,23 @@ and mods (milestone 1). Starting a new run while connected drops a hostile copy
 of your opponent's ship at your starting beacon and locks the jump map. The
 enemy is still AI-controlled; real player control comes in milestone 4.
 
-## Try it
+## Easiest: the launcher
+
+Copy everything in `pvp/launcher/` into your FTL folder (next to `FTLGame.exe`)
+once. Then always start the game with:
+
+* **FTL PvP.bat** - updates to the newest PvP build if there is one, then
+  starts FTL through Steam.
+* **FTL PvP - test 2 copies.bat** - same, plus a second copy for testing on one PC.
+
+Builds come from the rolling `pvp-latest` release, which GitHub rebuilds on
+every push to the `pvp` branch (`.github/workflows/pvp-release.yml`). The
+previous DLL is kept as `Hyperspace.dll.previous`.
+
+Security note: auto-update means whoever controls this GitHub repo can put
+code on players' PCs. Keep 2FA on the account.
+
+## Manual install
 
 1. Install FTL + Hyperspace as normal (FTL downgraded to 1.6.9).
 2. Replace `Hyperspace.dll` in your FTL folder with the one built by this repo
