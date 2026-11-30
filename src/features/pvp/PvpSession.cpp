@@ -1,0 +1,470 @@
+#include "PvpSession.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+namespace pvp
+{
+
+// ---------------------------------------------------------------- config
+
+static std::string Trim(const std::string &s)
+{
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+static std::string Lower(std::string s)
+{
+    for (auto &c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+Config Config::Load(const std::string &path, std::string *problem)
+{
+    Config c;
+    std::ifstream in(path);
+    if (!in) return c; // no file: PvP off
+
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(in, line))
+    {
+        ++lineNo;
+        line = Trim(line);
+        if (line.empty() || line[0] == '#') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = Lower(Trim(line.substr(0, eq)));
+        std::string val = Trim(line.substr(eq + 1));
+
+        if (key == "mode")
+        {
+            std::string v = Lower(val);
+            if (v == "auto") c.mode = Mode::Auto;
+            else if (v == "host") c.mode = Mode::Host;
+            else if (v == "join") c.mode = Mode::Join;
+            else if (v == "off") c.mode = Mode::Off;
+            else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": unknown mode '" + val + "'";
+        }
+        else if (key == "ip" || key == "peer_ip" || key == "host_ip") c.peerIp = val;
+        else if (key == "port")
+        {
+            int p = std::atoi(val.c_str());
+            if (p > 0 && p < 65536) c.port = (uint16_t)p;
+            else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": bad port";
+        }
+        else if (key == "data_file") c.dataFile = val;
+        else if (key == "log_file") c.logFile = val;
+        else if (key == "log_pings") c.logPings = (val == "1" || Lower(val) == "true");
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------- hashing
+
+uint32_t Crc32Update(uint32_t crc, const char *data, size_t len)
+{
+    static uint32_t table[256];
+    static bool tableReady = false;
+    if (!tableReady)
+    {
+        for (uint32_t i = 0; i < 256; ++i)
+        {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        tableReady = true;
+    }
+    for (size_t i = 0; i < len; ++i) crc = table[(crc ^ (uint8_t)data[i]) & 0xFF] ^ (crc >> 8);
+    return crc;
+}
+
+bool HashFile(const std::string &path, uint32_t &crcOut, uint64_t &sizeOut)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::vector<char> buf(1 << 20);
+    uint32_t crc = 0xFFFFFFFFu;
+    uint64_t total = 0;
+    while (in)
+    {
+        in.read(buf.data(), (std::streamsize)buf.size());
+        std::streamsize n = in.gcount();
+        crc = Crc32Update(crc, buf.data(), (size_t)n);
+        total += (uint64_t)n;
+    }
+    crcOut = crc ^ 0xFFFFFFFFu;
+    sizeOut = total;
+    return total > 0;
+}
+
+// ---------------------------------------------------------------- timings
+
+static const uint64_t CONNECT_TRY_MS = 1500;   // auto: how long to try reaching a host
+static const uint64_t RETRY_MS = 2000;         // join/host: wait before retrying
+static const uint64_t HANDSHAKE_TIMEOUT_MS = 10000;
+static const uint64_t PING_EVERY_MS = 1000;
+static const uint64_t SILENCE_TIMEOUT_MS = 10000;
+static const uint64_t RESEARCH_AFTER_LOST_MS = 3000;
+
+// ---------------------------------------------------------------- session
+
+Session::~Session()
+{
+    Stop("shutdown");
+}
+
+void Session::Start(const Config &config, const std::string &hyperspaceVersion)
+{
+    cfg = config;
+    if (cfg.mode == Config::Mode::Off)
+    {
+        phase = Phase::Off;
+        return;
+    }
+
+    // Two copies of FTL on one PC share the log file; tag each copy's lines.
+    char tag[8];
+    std::snprintf(tag, sizeof(tag), "%04X", (unsigned)((NowMs() ^ (uint64_t)(uintptr_t)this) & 0xFFFF));
+    instanceTag = tag;
+    logHandle = std::fopen(cfg.logFile.c_str(), "a");
+    LogLine("=== PvP session start, mod " + std::string(PVP_MOD_VERSION) + ", protocol " + std::to_string(PROTOCOL_VERSION) + ", Hyperspace " + hyperspaceVersion);
+
+    mine = HelloInfo();
+    mine.hyperspaceVersion = hyperspaceVersion;
+
+    phase = Phase::HashingData;
+    phaseStartMs = NowMs();
+    hashFile.close();
+    hashFile.clear();
+    hashFile.open(cfg.dataFile, std::ios::binary);
+    hashOk = (bool)hashFile;
+    hashCrc = 0xFFFFFFFFu;
+    hashSize = 0;
+    hashBuf.assign(1 << 20, 0);
+}
+
+void Session::Stop(const std::string &reason)
+{
+    if (transport.GetState() == Transport::State::Connected)
+    {
+        Send(Writer(MsgType::Bye).Str(reason).Data());
+        transport.Poll(); // best effort flush
+    }
+    transport.Close();
+    if (phase != Phase::Off) LogLine("=== PvP session stop: " + reason);
+    phase = Phase::Off;
+    if (logHandle)
+    {
+        std::fclose(logHandle);
+        logHandle = nullptr;
+    }
+}
+
+void Session::BeginSearch()
+{
+    sentHello = theirHelloOk = ourHelloAccepted = false;
+    lastPingMs = -1;
+    phaseStartMs = NowMs();
+
+    if (cfg.mode == Config::Mode::Host)
+    {
+        if (transport.Listen(cfg.port))
+        {
+            phase = Phase::WaitingForPeer;
+            detail.clear();
+        }
+        else
+        {
+            phase = Phase::Lost; // retry later
+            detail = transport.LastError();
+        }
+        return;
+    }
+
+    // Auto and Join both start by trying to reach the opponent.
+    transport.Connect(cfg.peerIp, cfg.port);
+    phase = Phase::Searching;
+    detail.clear();
+}
+
+void Session::Tick()
+{
+    uint64_t now = NowMs();
+
+    switch (phase)
+    {
+    case Phase::Off:
+    case Phase::Rejected:
+        return;
+
+    case Phase::HashingData:
+    {
+        // ~4 MB per frame: a ~1 GB Multiverse ftl.dat takes a few seconds at
+        // the main menu without stalling the game.
+        bool finished = !hashOk;
+        for (int i = 0; i < 4 && !finished; ++i)
+        {
+            hashFile.read(hashBuf.data(), (std::streamsize)hashBuf.size());
+            std::streamsize n = hashFile.gcount();
+            hashCrc = Crc32Update(hashCrc, hashBuf.data(), (size_t)n);
+            hashSize += (uint64_t)n;
+            if (!hashFile) finished = true;
+        }
+        if (!finished) return;
+
+        hashFile.close();
+        hashBuf.clear();
+        hashBuf.shrink_to_fit();
+        mine.dataChecksum = (hashOk && hashSize > 0) ? (hashCrc ^ 0xFFFFFFFFu) : 0;
+        mine.dataSize = hashSize;
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%08X (%llu bytes)", mine.dataChecksum, (unsigned long long)hashSize);
+        LogLine(std::string(hashOk ? "data checksum " : "COULD NOT READ data file, checksum ") + buf + " from " + cfg.dataFile);
+        BeginSearch();
+        return;
+    }
+
+    case Phase::Searching:
+        transport.Poll();
+        if (transport.GetState() == Transport::State::Connected) { OnConnected(); return; }
+        if (transport.GetState() == Transport::State::Failed || now - phaseStartMs > CONNECT_TRY_MS)
+        {
+            if (cfg.mode == Config::Mode::Auto)
+            {
+                // Nobody hosting: become the host.
+                if (transport.Listen(cfg.port))
+                {
+                    phase = Phase::WaitingForPeer;
+                    // Random wait so two auto players on different PCs don't
+                    // both sit listening forever.
+                    phaseStartMs = now + (uint64_t)(std::rand() % 4000);
+                    detail.clear();
+                }
+                else
+                {
+                    // Port taken (probably another copy on this PC is hosting): try again.
+                    transport.Connect(cfg.peerIp, cfg.port);
+                    phaseStartMs = now;
+                }
+            }
+            else if (now - phaseStartMs > RETRY_MS)
+            {
+                transport.Connect(cfg.peerIp, cfg.port);
+                phaseStartMs = now;
+            }
+        }
+        return;
+
+    case Phase::WaitingForPeer:
+        transport.Poll();
+        if (transport.GetState() == Transport::State::Connected) { OnConnected(); return; }
+        if (transport.GetState() == Transport::State::Failed)
+        {
+            Drop(Phase::Lost, transport.LastError());
+            return;
+        }
+        if (cfg.mode == Config::Mode::Auto && now > phaseStartMs && now - phaseStartMs > 6000)
+        {
+            transport.Close();
+            BeginSearch();
+        }
+        return;
+
+    case Phase::Lost:
+        if (now - phaseStartMs > RESEARCH_AFTER_LOST_MS) BeginSearch();
+        return;
+
+    case Phase::Handshaking:
+    case Phase::Ready:
+        break;
+    }
+
+    // Connected phases.
+    transport.Poll();
+    std::vector<uint8_t> frame;
+    while (transport.PopFrame(frame))
+    {
+        lastHeardMs = now;
+        HandleFrame(frame);
+        if (phase != Phase::Handshaking && phase != Phase::Ready) return;
+    }
+
+    if (transport.GetState() != Transport::State::Connected)
+    {
+        Drop(Phase::Lost, transport.LastError());
+        return;
+    }
+
+    if (phase == Phase::Handshaking && now - phaseStartMs > HANDSHAKE_TIMEOUT_MS)
+    {
+        Drop(Phase::Lost, "handshake timed out");
+        return;
+    }
+
+    if (now - lastPingSentMs > PING_EVERY_MS)
+    {
+        lastPingSentMs = now;
+        Send(Writer(MsgType::Ping).U32(++pingCounter).U64(now).Data());
+    }
+
+    if (now - lastHeardMs > SILENCE_TIMEOUT_MS)
+    {
+        Drop(Phase::Lost, "opponent stopped responding");
+        return;
+    }
+
+    transport.Poll(); // flush anything queued this tick
+}
+
+void Session::OnConnected()
+{
+    phase = Phase::Handshaking;
+    phaseStartMs = lastHeardMs = lastPingSentMs = NowMs();
+    LogLine("connected to " + transport.PeerAddress());
+    Send(EncodeHello(mine));
+    sentHello = true;
+}
+
+void Session::HandleFrame(const std::vector<uint8_t> &frame)
+{
+    Reader r(frame);
+    MsgType type = r.Type();
+
+    switch (type)
+    {
+    case MsgType::Hello:
+    {
+        HelloInfo theirs;
+        bool decoded = DecodeHello(r, theirs);
+        std::string reason = decoded ? CheckCompatible(mine, theirs) : "malformed handshake";
+        Log("RECV", frame, "hs=" + theirs.hyperspaceVersion + " pvp=" + theirs.pvpVersion);
+        Send(Writer(MsgType::HelloResult).U8(reason.empty() ? 1 : 0).Str(reason).Data());
+        if (!reason.empty())
+        {
+            transport.Poll(); // flush the rejection so they see why
+            Drop(Phase::Rejected, reason);
+            return;
+        }
+        theirHelloOk = true;
+        break;
+    }
+    case MsgType::HelloResult:
+    {
+        bool ok = r.U8() != 0;
+        std::string reason = r.Str();
+        Log("RECV", frame, ok ? "accepted" : reason);
+        if (!ok)
+        {
+            Drop(Phase::Rejected, "opponent's game refused: " + reason);
+            return;
+        }
+        ourHelloAccepted = true;
+        break;
+    }
+    case MsgType::Ping:
+    {
+        uint32_t id = r.U32();
+        uint64_t t = r.U64();
+        if (cfg.logPings) Log("RECV", frame);
+        Send(Writer(MsgType::Pong).U32(id).U64(t).Data());
+        break;
+    }
+    case MsgType::Pong:
+    {
+        r.U32();
+        uint64_t t = r.U64();
+        if (r.Ok()) lastPingMs = (int)(NowMs() - t);
+        if (cfg.logPings) Log("RECV", frame);
+        break;
+    }
+    case MsgType::Text:
+        lastText = r.Str();
+        Log("RECV", frame, "\"" + lastText + "\"");
+        break;
+    case MsgType::Bye:
+    {
+        std::string reason = r.Str();
+        Log("RECV", frame, reason);
+        Drop(Phase::Lost, "opponent left (" + reason + ")");
+        return;
+    }
+    default:
+        Log("RECV", frame, "UNKNOWN TYPE - ignored");
+        break;
+    }
+
+    if (phase == Phase::Handshaking && theirHelloOk && ourHelloAccepted)
+    {
+        phase = Phase::Ready;
+        detail.clear();
+        LogLine("handshake complete - ready");
+    }
+}
+
+void Session::SendText(const std::string &text)
+{
+    if (phase != Phase::Ready) return;
+    Send(Writer(MsgType::Text).Str(text).Data());
+}
+
+void Session::Send(const std::vector<uint8_t> &frame)
+{
+    MsgType t = frame.empty() ? (MsgType)0 : (MsgType)frame[0];
+    if (cfg.logPings || (t != MsgType::Ping && t != MsgType::Pong)) Log("SEND", frame);
+    transport.SendFrame(frame);
+}
+
+void Session::Drop(Phase newPhase, const std::string &reason)
+{
+    transport.Close();
+    phase = newPhase;
+    detail = reason;
+    phaseStartMs = NowMs();
+    LogLine((newPhase == Phase::Rejected ? "REJECTED: " : "disconnected: ") + reason);
+}
+
+void Session::Log(const char *dir, const std::vector<uint8_t> &frame, const std::string &extra)
+{
+    MsgType t = frame.empty() ? (MsgType)0 : (MsgType)frame[0];
+    std::string line = std::string(dir) + " " + NameOf(t) + " (" + std::to_string(frame.size()) + " bytes)";
+    if (!extra.empty()) line += " " + extra;
+    LogLine(line);
+}
+
+void Session::LogLine(const std::string &line)
+{
+    if (!logHandle) return;
+    std::fprintf(logHandle, "[%llu][%s] %s\n", (unsigned long long)NowMs(), instanceTag.c_str(), line.c_str());
+    std::fflush(logHandle);
+}
+
+std::string Session::StatusText() const
+{
+    std::string where = cfg.peerIp + ":" + std::to_string(cfg.port);
+    switch (phase)
+    {
+    case Phase::Off: return std::string();
+    case Phase::HashingData: return "PvP: checking game data...";
+    case Phase::Searching: return "PvP: looking for opponent at " + where + "...";
+    case Phase::WaitingForPeer: return "PvP: hosting on port " + std::to_string(cfg.port) + ", waiting for opponent...";
+    case Phase::Handshaking: return "PvP: connected to " + transport.PeerAddress() + ", verifying...";
+    case Phase::Ready:
+    {
+        std::string s = "PvP: READY vs " + transport.PeerAddress();
+        if (lastPingMs >= 0) s += " (" + std::to_string(lastPingMs) + " ms)";
+        return s;
+    }
+    case Phase::Rejected: return "PvP: can't play - " + detail;
+    case Phase::Lost: return "PvP: " + (detail.empty() ? std::string("disconnected") : detail) + " - retrying...";
+    }
+    return std::string();
+}
+
+} // namespace pvp

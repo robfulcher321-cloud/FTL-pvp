@@ -1,0 +1,111 @@
+#pragma once
+
+// PvP session: finds the opponent, runs the handshake, keeps the link alive
+// and logs every message. Pure C++ with no FTL headers, so it can be tested
+// outside the game (see pvp/tests/).
+//
+// Game hooks (PvpHooks.cpp) only call Start(), Tick() and Stop(), and read
+// StatusText() for the on-screen overlay.
+
+#include "net/PvpProtocol.h"
+#include "net/PvpTransport.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <fstream>
+#include <vector>
+
+namespace pvp
+{
+
+struct Config
+{
+    enum class Mode { Off, Auto, Host, Join };
+    Mode mode = Mode::Off;
+    std::string peerIp = "127.0.0.1";
+    uint16_t port = 27015;
+    std::string dataFile = "ftl.dat";
+    std::string logFile = "pvp_netlog.txt";
+    bool logPings = false;
+
+    // Reads "key=value" lines. Missing file => PvP stays off, so a normal
+    // Hyperspace/Multiverse install is untouched unless the player opts in.
+    static Config Load(const std::string &path, std::string *problem = nullptr);
+};
+
+class Session
+{
+public:
+    enum class Phase
+    {
+        Off,
+        HashingData,    // computing ftl.dat checksum in the background
+        Searching,      // trying to reach the opponent
+        WaitingForPeer, // hosting, nobody connected yet
+        Handshaking,
+        Ready,          // connected and verified
+        Rejected,       // handshake failed; reason in StatusText()
+        Lost,           // connection dropped; will search again (auto/join)
+    };
+
+    Session() = default;
+    ~Session();
+
+    void Start(const Config &cfg, const std::string &hyperspaceVersion);
+    void Tick();
+    void Stop(const std::string &reason = "quit");
+
+    Phase GetPhase() const { return phase; }
+    bool IsReady() const { return phase == Phase::Ready; }
+    std::string StatusText() const;
+    int LastPingMs() const { return lastPingMs; }
+    const std::string &PeerAddress() const { return transport.PeerAddress(); }
+
+    void SendText(const std::string &text);
+    // Last free-text message received (link test).
+    const std::string &LastText() const { return lastText; }
+
+private:
+    void BeginSearch();
+    void OnConnected();
+    void HandleFrame(const std::vector<uint8_t> &frame);
+    void Send(const std::vector<uint8_t> &frame);
+    void Log(const char *dir, const std::vector<uint8_t> &frame, const std::string &extra = "");
+    void LogLine(const std::string &line);
+    void Drop(Phase newPhase, const std::string &reason);
+
+    Config cfg;
+    Transport transport;
+    Phase phase = Phase::Off;
+    std::string detail;
+
+    HelloInfo mine;
+    bool sentHello = false;
+    bool theirHelloOk = false;   // we accepted their Hello
+    bool ourHelloAccepted = false; // they accepted ours
+
+    // ftl.dat checksum, computed a slice per frame (no threads needed).
+    std::ifstream hashFile;
+    std::vector<char> hashBuf;
+    uint32_t hashCrc = 0;
+    uint64_t hashSize = 0;
+    bool hashOk = false;
+
+    uint64_t phaseStartMs = 0;
+    uint64_t lastPingSentMs = 0;
+    uint64_t lastHeardMs = 0;
+    uint32_t pingCounter = 0;
+    int lastPingMs = -1;
+    std::string lastText;
+
+    FILE *logHandle = nullptr;
+    std::string instanceTag;
+};
+
+// CRC32 helpers. Crc32Update takes and returns the running (un-finalised) value;
+// start from 0xFFFFFFFF and XOR the end result with 0xFFFFFFFF.
+uint32_t Crc32Update(uint32_t crc, const char *data, size_t len);
+bool HashFile(const std::string &path, uint32_t &crcOut, uint64_t &sizeOut);
+
+} // namespace pvp
