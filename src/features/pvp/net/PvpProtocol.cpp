@@ -1,0 +1,101 @@
+#include "PvpProtocol.h"
+
+#include <cstdio>
+
+namespace pvp
+{
+
+Delivery DeliveryOf(MsgType t)
+{
+    switch (t)
+    {
+    case MsgType::Ping:
+    case MsgType::Pong:
+        return Delivery::State;
+    default:
+        return Delivery::Command;
+    }
+}
+
+const char *NameOf(MsgType t)
+{
+    switch (t)
+    {
+    case MsgType::Hello: return "Hello";
+    case MsgType::HelloResult: return "HelloResult";
+    case MsgType::Ping: return "Ping";
+    case MsgType::Pong: return "Pong";
+    case MsgType::Text: return "Text";
+    case MsgType::Bye: return "Bye";
+    }
+    return "Unknown";
+}
+
+uint64_t Reader::Take(int bytes)
+{
+    if (!ok || pos + bytes > data.size())
+    {
+        ok = false;
+        return 0;
+    }
+    uint64_t v = 0;
+    for (int i = 0; i < bytes; ++i) v |= (uint64_t)data[pos + i] << (8 * i);
+    pos += bytes;
+    return v;
+}
+
+std::string Reader::Str()
+{
+    uint32_t len = U32();
+    if (!ok || pos + len > data.size())
+    {
+        ok = false;
+        return std::string();
+    }
+    std::string s((const char *)data.data() + pos, len);
+    pos += len;
+    return s;
+}
+
+std::vector<uint8_t> EncodeHello(const HelloInfo &h)
+{
+    Writer w(MsgType::Hello);
+    w.U32(h.magic).U16(h.protocolVersion).Str(h.pvpVersion).Str(h.hyperspaceVersion).U32(h.dataChecksum).U64(h.dataSize);
+    return w.Data();
+}
+
+bool DecodeHello(Reader &r, HelloInfo &out)
+{
+    out.magic = r.U32();
+    out.protocolVersion = r.U16();
+    out.pvpVersion = r.Str();
+    out.hyperspaceVersion = r.Str();
+    out.dataChecksum = r.U32();
+    out.dataSize = r.U64();
+    return r.Ok();
+}
+
+static std::string Hex(uint32_t v)
+{
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08X", v);
+    return buf;
+}
+
+std::string CheckCompatible(const HelloInfo &mine, const HelloInfo &theirs)
+{
+    if (theirs.magic != PROTOCOL_MAGIC) return "the other program is not FTL PvP";
+    if (theirs.protocolVersion != mine.protocolVersion)
+        return "PvP protocol mismatch (you " + std::to_string(mine.protocolVersion) + ", them " + std::to_string(theirs.protocolVersion) + ") - both players need the same PvP build";
+    if (theirs.pvpVersion != mine.pvpVersion)
+        return "PvP version mismatch (you " + mine.pvpVersion + ", them " + theirs.pvpVersion + ")";
+    if (theirs.hyperspaceVersion != mine.hyperspaceVersion)
+        return "Hyperspace version mismatch (you " + mine.hyperspaceVersion + ", them " + theirs.hyperspaceVersion + ")";
+    if (mine.dataChecksum == 0 || theirs.dataChecksum == 0)
+        return "could not verify game data (ftl.dat unreadable on one side)";
+    if (theirs.dataChecksum != mine.dataChecksum || theirs.dataSize != mine.dataSize)
+        return "installed mods differ (data " + Hex(mine.dataChecksum) + " vs " + Hex(theirs.dataChecksum) + ") - both players need identical mods";
+    return std::string();
+}
+
+} // namespace pvp

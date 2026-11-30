@@ -1,0 +1,81 @@
+// FTL PvP - game hooks.
+//
+// The only file in the PvP feature that touches FTL. Keep it thin: game hooks
+// call into pvp::Session, which holds all the logic and can be tested without
+// the game.
+//
+// Opt-in: nothing happens unless pvp_config.txt exists next to FTLGame.exe
+// with mode set to auto/host/join.
+
+#include "Global.h"
+#include "HSVersion.h"
+#include "Colors.h"
+#include "features/pvp/PvpSession.h"
+
+namespace
+{
+    pvp::Session g_session;
+    std::string g_configProblem;
+}
+
+
+
+HOOK_METHOD(CApp, OnInit, () -> bool)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnInit -> Begin (PvpHooks.cpp)\n")
+    bool ret = super();
+
+    pvp::Config cfg = pvp::Config::Load("pvp_config.txt", &g_configProblem);
+    if (!g_configProblem.empty()) hs_log_file("PvP config problem: %s\n", g_configProblem.c_str());
+    g_session.Start(cfg, HS_Version.toIdentifierString());
+
+    return ret;
+}
+
+// GenInputEvents keeps running while the window is unfocused (unlike the
+// game update), so two copies of FTL on one PC both stay connected.
+HOOK_METHOD(CApp, GenInputEvents, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::GenInputEvents -> Begin (PvpHooks.cpp)\n")
+    super();
+    g_session.Tick();
+}
+
+// Fallback in case GenInputEvents isn't called every frame on some platform.
+// Ticking twice in a frame is harmless.
+HOOK_METHOD(CApp, OnLoop, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnLoop -> Begin (PvpHooks.cpp)\n")
+    super();
+    g_session.Tick();
+}
+
+// The cursor is drawn last, so drawing just before it puts our status on top.
+HOOK_METHOD(MouseControl, OnRender, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> MouseControl::OnRender -> Begin (PvpHooks.cpp)\n")
+
+    std::string status = g_configProblem.empty() ? g_session.StatusText() : "PvP: " + g_configProblem;
+    if (!status.empty())
+    {
+        GL_Color color = COLOR_WHITE;
+        switch (g_session.GetPhase())
+        {
+        case pvp::Session::Phase::Ready: color = GL_Color(0.45f, 1.f, 0.45f, 1.f); break;
+        case pvp::Session::Phase::Rejected: color = GL_Color(1.f, 0.4f, 0.35f, 1.f); break;
+        default: color = GL_Color(1.f, 0.9f, 0.45f, 1.f); break;
+        }
+        CSurface::GL_SetColor(color);
+        freetype::easy_printRightAlign(10, 1275.f, 20.f, status);
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
+    super();
+}
+
+HOOK_METHOD(CApp, OnExit, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnExit -> Begin (PvpHooks.cpp)\n")
+    g_session.Stop("game closed");
+    super();
+}

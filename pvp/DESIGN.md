@@ -1,0 +1,99 @@
+# FTL PvP — design
+
+Real-time 1v1 FTL battles between two players, built as a feature inside a fork
+of [FTL: Hyperspace](https://github.com/FTL-Hyperspace/FTL-Hyperspace)
+(GPL-3.0, so this fork is GPL-3.0 too and its source stays public).
+
+## Core idea
+
+Each player runs their own copy of FTL and keeps the normal view: their ship on
+the left, the opponent on the right. In each game the enemy ship is a **puppet**
+of the opponent's real ship instead of being driven by the AI.
+
+## The ownership rule
+
+> Every object has exactly one owner game: the game whose ship it is on.
+> The owner simulates it. The other game only displays a copy.
+> Commands go **to** the owner; results come **back** from the owner.
+
+Nothing is ever rolled or simulated twice, so the two games cannot disagree.
+
+| Thing | Owner | Notes |
+|---|---|---|
+| My ship: hull, systems, power, shields, fires, breaches | me | opponent sees a puppet |
+| A shot I fire at them | them | I send "fired weapon W at room R"; **their** game rolls hit/miss and applies damage |
+| Their defense drone shooting my missile | them | the defender decides interceptions |
+| My attack drone | me (position, firing) | its shots are resolved by the target, like any weapon |
+| My crew boarding their ship | them (simulation) | I still control them: my clicks are sent as commands to their game |
+| Hacking drone on their ship | them | my "pulse" button is a command |
+| Mind-controlled crew | owner of the ship they stand on | only the command source changes |
+| Cloak, self-buffs | me | puppet shows the effect |
+
+## Generic sync, not per-ability code
+
+1. **Ability use = a command:** "crew C used ability A", sent to the owner. Both
+   players run identical mod files, so the owner already knows what A does.
+2. **Results = state:** health, stats, status effects, positions, system power,
+   sent generically. Any ability's effects show up without new code.
+
+Known gap: Lua-scripted abilities (common in Multiverse) can keep hidden
+variables outside normal game state. Plan: sync those Lua tables too; expect a
+short list of abilities needing individual attention.
+
+## Decisions locked in from day one
+
+1. **Shared IDs** for every crew member, drone and projectile, the same in both
+   games. (Milestone 2.)
+2. **Ownership rule + generic state sync** (above).
+3. **Handshake** compares PvP protocol version, PvP mod version, Hyperspace
+   version and a CRC32 of `ftl.dat` (all installed mod content). Any mismatch
+   refuses to start, with the reason on screen. *(Done — milestone 1.)*
+4. **Two message kinds:** commands (must arrive, in order) and state (only the
+   newest copy matters). Tagged per message type in `PvpProtocol.h`. Both use
+   TCP for now; a UDP transport for state can be added later without changing
+   game code. *(Done — milestone 1.)*
+5. **Networking separate from game code:** `net/PvpTransport` knows nothing
+   about FTL; `PvpSession` knows nothing about FTL; only `PvpHooks.cpp` touches
+   the game. Moving from LAN to internet only changes the transport.
+   *(Done — milestone 1.)*
+6. **Every message logged** to `pvp_netlog.txt` with a timestamp, for finding
+   where games drift apart. *(Done — milestone 1.)*
+7. **Our code stays in our own folders** (`src/features/pvp/`, `pvp/`) so
+   pulling upstream Hyperspace updates stays painless. Multiverse always needs
+   the latest Hyperspace. Upstream files touched so far: `CMakeLists.txt`
+   (one line: link `ws2_32` on Windows).
+8. **Two copies of FTL on one PC** must work for testing: `mode=auto`, and the
+   session ticks from `CApp::GenInputEvents`, which keeps running while a
+   window is unfocused.
+9. **Opt-in:** no `pvp_config.txt` → PvP is off and Hyperspace/Multiverse play
+   exactly as normal.
+
+## Pausing
+
+Disabled for PvP. FTL also pauses on its own when menus, options or event
+windows open; those must keep game time running during PvP (hook FTL's pause
+checks). Milestone 3.
+
+## Milestones
+
+1. **Link** — two FTL instances find each other, verify versions and mods,
+   show `PvP: READY vs <ip> (ping)` on screen, log all messages. ← current
+2. **Arena + IDs** — skip map/events/store; drop both players' ships straight
+   into a fight. Assign shared IDs.
+3. **No pause** — game time keeps running through menus and pause.
+4. **Puppet enemy** — disable enemy AI; mirror opponent's ship state (hull,
+   systems, power, shields) onto it.
+5. **Weapons** — lasers, missiles, beams, ions as commands resolved by the
+   target. First playable PvP.
+6. **Crew** — crew state, then boarding (teleporter) via commands.
+7. **Drones, hacking, mind control, cloaking.**
+8. **Multiverse** — test with Multiverse content; handle Lua-scripted abilities.
+
+## Testing
+
+* `pvp/tests/run.sh` — runs two sessions against each other over localhost
+  without the game: handshake, mod mismatch, version mismatch, late host,
+  disconnect, config parsing.
+* In game: copy `pvp/pvp_config.example.txt` to `pvp_config.txt` next to
+  `FTLGame.exe`, start FTL twice (run `FTLGame.exe` directly for the second
+  copy), and watch the top-right corner.

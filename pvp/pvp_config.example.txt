@@ -1,0 +1,20 @@
+# FTL PvP settings
+# Rename this file to pvp_config.txt and put it next to FTLGame.exe.
+# Without pvp_config.txt, PvP is completely off and the game plays as normal.
+
+# auto = try to join, otherwise host (best for two copies of FTL on one PC)
+# host = wait for the other player to connect to you
+# join = connect to the host at the IP below
+mode=auto
+
+# The other player's IP address (only used by auto/join).
+# Same PC: 127.0.0.1   Same Wi-Fi: the host PC's local IP, e.g. 192.168.1.20
+ip=127.0.0.1
+
+# Both players must use the same port.
+port=27015
+
+# Every PvP message is written here, for tracking down desyncs.
+log_file=pvp_netlog.txt
+# Set to 1 to include the once-per-second ping messages in the log.
+log_pings=0
