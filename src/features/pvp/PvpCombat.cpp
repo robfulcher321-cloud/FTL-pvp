@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 
 using pvp::MsgType;
 
@@ -324,6 +325,7 @@ namespace
     std::vector<std::pair<int, int>> g_crewOrders;
     // Puppet crew paired with real crew index i (for the sync audit).
     std::vector<CrewMember*> g_puppetCrew;
+    std::set<CrewMember*> g_placedCrew;
 
     // ---- Sync audit: both games log the moment something changes - the
     // owner when it really happens, the copy when it shows it - so the
@@ -435,9 +437,22 @@ namespace
             for (size_t j = 0; j < puppet.size(); ++j)
                 if (!used[j] && puppet[j]->species == remote[i].species) { paired[i] = puppet[j]; used[j] = true; break; }
 
+        // A generated crew member paired for the first time but standing in
+        // another room would walk there across the ship (seen in the
+        // 2026-12-01 test: 5.4 s for the orchid). Re-create it in place.
+        for (size_t i = 0; i < remote.size(); ++i)
+        {
+            CrewMember *c = paired[i];
+            if (c && !g_placedCrew.count(c) && c->iRoomId != remote[i].room)
+            {
+                for (size_t j = 0; j < puppet.size(); ++j) if (puppet[j] == c) used[j] = false;
+                paired[i] = nullptr;
+            }
+        }
+
         std::string removed, added;
         for (size_t j = 0; j < puppet.size(); ++j)
-            if (!used[j]) { removed += puppet[j]->species + " "; them->RemoveCrewmember(puppet[j]); }
+            if (!used[j]) { removed += puppet[j]->species + " "; g_placedCrew.erase(puppet[j]); them->RemoveCrewmember(puppet[j]); }
         for (size_t i = 0; i < remote.size(); ++i)
             if (!paired[i])
             {
@@ -455,6 +470,7 @@ namespace
         }
         if (g_crewOrders.size() != remote.size()) g_crewOrders.assign(remote.size(), std::make_pair(-1, -1));
         g_puppetCrew = paired;
+        for (CrewMember *c : paired) if (c) g_placedCrew.insert(c);
 
         for (size_t i = 0; i < remote.size(); ++i)
         {
@@ -715,6 +731,7 @@ void PvpCombatReset()
     g_lastRemoteHull = -1;
     g_crewOrders.clear();
     g_puppetCrew.clear();
+    g_placedCrew.clear();
     g_auditMyCrewRoom.clear(); g_auditPuppetRoom.clear();
     g_auditMyPower.clear(); g_auditPuppetPower.clear();
     g_auditMyShields = g_auditPuppetShields = -1;
