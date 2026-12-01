@@ -91,9 +91,12 @@ checks). Milestone 3.
 4. **Live combat, first slice** — your shots at the opponent's copy are
    shown with zero damage locally and sent as `Fire` (weapon + target room +
    offset); the opponent's game spawns the same weapon from your copy at the
-   same room of their real ship and resolves it. Each game sends its hull
-   every 250 ms (`ShipState`) and the other copies it onto the puppet.
-   Side-by-side layout computed from both ships' room-grid widths. ← current
+   same room of their real ship and resolves it. ✅ tested 2026-12-01: lasers,
+   beams and bombs crossed over; hull mirrored; layout fits.
+   Each game sends its real ship state every 150 ms (`ShipState`): hull, every
+   system's power/level/damage/ion, shields, oxygen per room, crew (race,
+   room, slot, health). The puppet copies it; its crew are rebuilt to the
+   real roster and walk to wherever the real crew are. ← current
 5. **Puppet enemy + shared IDs** — disable enemy AI; mirror opponent's ship
    state (hull, systems, power, shields, weapons) onto it; assign shared IDs.
 6. **More state** — shields, power, system damage, weapon charge mirrored.
@@ -128,8 +131,7 @@ checks). Milestone 3.
   the opponent's ship blueprint, so its weapons/systems/power can differ from
   what the opponent actually has (and are scaled for sector 1). Milestone 4
   replaces it with an exact mirror of the opponent's real ship.
-* **Combat slice limits:** only hull is mirrored so far; the puppet's
-  shields/power/weapons are still the generated ones, so your own screen may
-  show your (zero-damage) shot blocked or hitting differently from what the
-  opponent's game decided. Hull numbers are the truth. Incoming shots leave
-  from the centre of the opponent's copy, not its real weapon mounts.
+* **Not mirrored yet:** fires, hull breaches, the opponent's weapon and drone
+  loadout/charge, boarders (crew on the other ship), doors. Incoming shots
+  leave from the centre of the opponent's copy, not its real weapon mounts.
+  Systems the generated copy doesn't have can't be shown.

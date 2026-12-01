@@ -6,8 +6,10 @@
 //     message goes to the opponent. THEIR game spawns the same weapon's shot
 //     from your copy at the same room of their real ship, and resolves it
 //     normally: shields, evasion, defense drones, damage.
-//   * Every 250 ms each game sends its real ship's hull. The other game copies
-//     it onto the puppet, so you see the damage you dealt (as decided by them).
+//   * Every 150 ms each game sends its real ship's state: hull, every system's
+//     power/level/damage/ion, shields, oxygen per room and crew (race, room,
+//     health). The other game copies it onto the puppet, so you see exactly
+//     what your shots did (as decided by them) and where their crew are.
 //
 // Rooms, not raw coordinates, are sent: both games have the same room layout
 // for the same ship, so "room 4 + offset" lands in the same place on both.
@@ -22,7 +24,7 @@ using pvp::MsgType;
 
 namespace
 {
-    const uint64_t STATE_EVERY_MS = 250;
+    const uint64_t STATE_EVERY_MS = 150;
     uint64_t g_lastStateSent = 0;
     int g_shotsSent = 0;
     int g_shotsReceived = 0;
@@ -130,23 +132,203 @@ namespace
         SpawnIncomingShot(weapon, type, pts);
     }
 
+    // ---------------------------------------------------------- ship state
+    //
+    // ShipState layout (all little-endian, see pvp::Writer):
+    //   I32 hull, I32 maxHull
+    //   U8 nSystems, then per system: U8 type, U8 power, U8 maxPower,
+    //       U8 health, U8 maxHealth, U8 ionLock
+    //   U8 shieldLayers, U8 shieldMax, U8 superShield, U8 superShieldMax,
+    //   U16 shieldCharge (x1000)
+    //   U8 nRooms, then U8 oxygen percent per room
+    //   U8 nCrew, then per crew: Str species, I32 room, U8 slot,
+    //       U16 health (x10), U16 maxHealth (x10)
+    // Only crew standing on their own ship are sent; boarders come later.
+
+    struct RemoteCrew
+    {
+        std::string species;
+        int room;
+        int slot;
+        float health, maxHealth;
+    };
+
+    // Per puppet-crew index: where we last told it to walk, so we only issue
+    // a new MoveToRoom when the real crew member actually moved.
+    std::vector<std::pair<int, int>> g_crewOrders;
+    std::string g_crewSignature;
+
+    uint8_t Clamp8(int v) { return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
+
+    bool IsOwnCrewAboard(CrewMember *c, int shipId)
+    {
+        return c && !c->bDead && !c->bOutOfGame && c->iShipId == shipId && c->currentShipId == shipId;
+    }
+
+    std::vector<uint8_t> BuildShipState(ShipManager *me)
+    {
+        pvp::Writer w(MsgType::ShipState);
+        w.I32(me->ship.hullIntegrity.first).I32(me->ship.hullIntegrity.second);
+
+        std::vector<ShipSystem*> systems;
+        for (ShipSystem *sys : me->vSystemList) if (sys) systems.push_back(sys);
+        w.U8(Clamp8((int)systems.size()));
+        for (ShipSystem *sys : systems)
+        {
+            w.U8(Clamp8(sys->iSystemType))
+             .U8(Clamp8(sys->powerState.first)).U8(Clamp8(sys->powerState.second))
+             .U8(Clamp8(sys->healthState.first)).U8(Clamp8(sys->healthState.second))
+             .U8(Clamp8(sys->iLockCount));
+        }
+
+        Shields *sh = me->shieldSystem;
+        if (sh)
+        {
+            w.U8(Clamp8(sh->shields.power.first)).U8(Clamp8(sh->shields.power.second))
+             .U8(Clamp8(sh->shields.power.super.first)).U8(Clamp8(sh->shields.power.super.second))
+             .U16((uint16_t)(sh->shields.charger * 1000.f));
+        }
+        else
+        {
+            w.U8(0).U8(0).U8(0).U8(0).U16(0);
+        }
+
+        if (me->oxygenSystem)
+        {
+            const std::vector<float> &o2 = me->oxygenSystem->oxygenLevels;
+            w.U8(Clamp8((int)o2.size()));
+            for (size_t i = 0; i < o2.size() && i < 255; ++i) w.U8(Clamp8((int)(o2[i])));
+        }
+        else
+        {
+            w.U8(0);
+        }
+
+        std::vector<CrewMember*> crew;
+        for (CrewMember *c : me->vCrewList) if (IsOwnCrewAboard(c, 0)) crew.push_back(c);
+        w.U8(Clamp8((int)crew.size()));
+        for (CrewMember *c : crew)
+        {
+            w.Str(c->species).I32(c->iRoomId).U8(Clamp8(c->currentSlot.slotId))
+             .U16((uint16_t)(c->health.first * 10.f)).U16((uint16_t)(c->health.second * 10.f));
+        }
+        return w.Data();
+    }
+
+    void ApplyCrew(ShipManager *them, const std::vector<RemoteCrew> &remote)
+    {
+        // Rebuild the puppet's crew when the roster (count or races) changes:
+        // replaces the generated crew at the start, and handles deaths/new crew.
+        std::string sig;
+        for (const RemoteCrew &rc : remote) sig += rc.species + ";";
+
+        std::vector<CrewMember*> puppet;
+        for (CrewMember *c : them->vCrewList) if (IsOwnCrewAboard(c, 1)) puppet.push_back(c);
+
+        if (sig != g_crewSignature || puppet.size() != remote.size())
+        {
+            for (CrewMember *c : puppet) them->RemoveCrewmember(c);
+            for (const RemoteCrew &rc : remote)
+                them->AddCrewMemberFromString("", rc.species, false, rc.room, true, true);
+            g_crewSignature = sig;
+            g_crewOrders.assign(remote.size(), std::make_pair(-1, -1));
+            PvpGetSession().Note("combat: puppet crew rebuilt (" + std::to_string(remote.size()) + ") " + sig);
+
+            puppet.clear();
+            for (CrewMember *c : them->vCrewList) if (IsOwnCrewAboard(c, 1)) puppet.push_back(c);
+        }
+
+        for (size_t i = 0; i < puppet.size() && i < remote.size(); ++i)
+        {
+            CrewMember *c = puppet[i];
+            const RemoteCrew &rc = remote[i];
+            c->health.second = rc.maxHealth;
+            c->health.first = rc.health;
+
+            if (i < g_crewOrders.size() && (g_crewOrders[i].first != rc.room || g_crewOrders[i].second != rc.slot))
+            {
+                c->MoveToRoom(rc.room, rc.slot, true);
+                g_crewOrders[i] = std::make_pair(rc.room, rc.slot);
+            }
+        }
+    }
+
     void HandleShipState(pvp::Reader &r)
     {
         int hull = r.I32();
         int maxHull = r.I32();
-        if (!r.Ok()) return;
+
+        struct SysState { int type, power, maxPower, health, maxHealth, lock; };
+        std::vector<SysState> systems(r.U8());
+        for (SysState &st : systems)
+        {
+            st.type = r.U8(); st.power = r.U8(); st.maxPower = r.U8();
+            st.health = r.U8(); st.maxHealth = r.U8(); st.lock = r.U8();
+        }
+
+        int layers = r.U8(), maxLayers = r.U8(), superUp = r.U8(), superMax = r.U8();
+        float charge = r.U16() / 1000.f;
+
+        std::vector<int> o2(r.U8());
+        for (int &v : o2) v = r.U8();
+
+        std::vector<RemoteCrew> crew(r.U8());
+        for (RemoteCrew &rc : crew)
+        {
+            rc.species = r.Str();
+            rc.room = r.I32();
+            rc.slot = r.U8();
+            rc.health = r.U16() / 10.f;
+            rc.maxHealth = r.U16() / 10.f;
+        }
+        if (!r.Ok())
+        {
+            PvpGetSession().Note("combat: malformed ShipState");
+            return;
+        }
 
         ShipManager *them = G_->GetShipManager(1);
         if (!them) return;
 
-        if (hull > them->ship.hullIntegrity.second) hull = them->ship.hullIntegrity.second;
+        // Hull
+        them->ship.hullIntegrity.second = maxHull;
         them->ship.hullIntegrity.first = hull;
-
         if (hull != g_lastRemoteHull)
         {
             PvpGetSession().Note("combat: opponent hull " + std::to_string(hull) + "/" + std::to_string(maxHull));
             g_lastRemoteHull = hull;
         }
+
+        // Systems: power, level, damage, ion lock
+        for (const SysState &st : systems)
+        {
+            ShipSystem *sys = them->GetSystem(st.type);
+            if (!sys) continue; // the copy doesn't have this system
+            sys->powerState.second = st.maxPower;
+            sys->powerState.first = st.power;
+            sys->healthState.second = st.maxHealth;
+            sys->healthState.first = st.health;
+            sys->iLockCount = st.lock;
+        }
+
+        // Shields
+        if (them->shieldSystem)
+        {
+            Shields *sh = them->shieldSystem;
+            sh->shields.power.second = maxLayers;
+            sh->shields.power.first = layers;
+            sh->shields.power.super.second = superMax;
+            sh->shields.power.super.first = superUp;
+            sh->shields.charger = charge;
+        }
+
+        // Oxygen
+        if (them->oxygenSystem && them->oxygenSystem->oxygenLevels.size() == o2.size())
+        {
+            for (size_t i = 0; i < o2.size(); ++i) them->oxygenSystem->oxygenLevels[i] = (float)o2[i];
+        }
+
+        ApplyCrew(them, crew);
     }
 }
 
@@ -160,6 +342,8 @@ void PvpCombatReset()
 {
     g_shotsSent = g_shotsReceived = 0;
     g_lastRemoteHull = -1;
+    g_crewOrders.clear();
+    g_crewSignature.clear();
     std::vector<uint8_t> drop;
     while (PvpGetSession().PopGame(drop)) {}
 }
@@ -191,13 +375,7 @@ void PvpCombatTick()
     {
         g_lastStateSent = now;
         ShipManager *me = G_->GetShipManager(0);
-        if (me)
-        {
-            session.SendGame(pvp::Writer(MsgType::ShipState)
-                                 .I32(me->ship.hullIntegrity.first)
-                                 .I32(me->ship.hullIntegrity.second)
-                                 .Data());
-        }
+        if (me) session.SendGame(BuildShipState(me));
     }
 }
 
