@@ -397,6 +397,17 @@ HOOK_METHOD(ShipAI, OnLoop, (bool hostile) -> void)
     super(hostile);
 }
 
+// ---- No crew AI either: FTL's enemy crew brain sent the guest's crew off
+// to repair on the host on its own (tested 2026-12-02: a guest crew member
+// walked 11 -> 12 -> 3 -> 1 with no order). In PvP crew only move when their
+// player says so; in-room repairing/fighting is the crew's own and still runs.
+HOOK_METHOD(CrewAI, OnLoop, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CrewAI::OnLoop -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1) return;
+    super();
+}
+
 // ---- No pausing in the arena: both games must keep running in real time.
 // Exception: event windows (choice boxes). FTL's event flow relies on its own
 // pause while a choice is open; blocking it froze the "Proceed with your
