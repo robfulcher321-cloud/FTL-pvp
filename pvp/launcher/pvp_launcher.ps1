@@ -17,6 +17,8 @@ $Base     = "https://github.com/$Repo/releases/download/pvp-latest"
 $SteamId  = '212680'
 $Dir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Dir
+# Keep a copy of what the launcher printed (the window closes on its own).
+try { Start-Transcript -Path (Join-Path $Dir 'pvp_launcher_log.txt') -Force | Out-Null } catch { }
 
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 

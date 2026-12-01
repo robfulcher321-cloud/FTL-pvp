@@ -70,6 +70,18 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
         default: color = GL_Color(1.f, 0.9f, 0.45f, 1.f); break;
         }
         CSurface::GL_SetColor(color);
+        if (PvpArenaFighting())
+        {
+            // In a fight the top-right corner belongs to the enemy window, so
+            // use one short line in the gap below it (left of the subsystems).
+            std::string line = status;
+            std::string combat = PvpCombatStatus();
+            if (!combat.empty()) line += "  |  " + combat;
+            freetype::easy_print(10, 660.f, 608.f, line);
+            CSurface::GL_SetColor(COLOR_WHITE);
+            super();
+            return;
+        }
         freetype::easy_printRightAlign(10, 1275.f, 20.f, status);
 
         std::string arena = PvpArenaStatus();

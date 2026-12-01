@@ -69,6 +69,18 @@ namespace
     const float START_DISTANCE = 450.f;
     // Defender side: measured speed of each weapon's shots, px per ms.
     std::map<std::string, float> g_learnedSpeed;
+    // Speed assumed for a weapon we haven't measured yet. Deliberately faster
+    // than real FTL shots (lasers measure ~0.94 px/ms): the shot then spawns
+    // a little late and CalibrateIncoming() moves it closer so it still lands
+    // on time. Guessing too slow would spawn it early with no way to push it
+    // back further than START_DISTANCE - that's what made the first shot of
+    // each weapon land ~0.7 s early in the 2026-12-01 test.
+    const float GUESS_SPEED = 1.5f;
+    float SpeedFor(const std::string &weapon)
+    {
+        auto sp = g_learnedSpeed.find(weapon);
+        return (sp != g_learnedSpeed.end() && sp->second > 0.f) ? sp->second : GUESS_SPEED;
+    }
 
     struct PendingShot
     {
@@ -276,12 +288,8 @@ namespace
         // shot starting START_DISTANCE out lands exactly on time.
         if (type != "BEAM" && type != "BOMB")
         {
-            auto sp = g_learnedSpeed.find(weapon);
-            if (sp != g_learnedSpeed.end() && sp->second > 0.f)
-            {
-                int travelMs = (int)(START_DISTANCE / sp->second);
-                if (flightMs > travelMs) ps.spawnAtMs = now + (uint64_t)(flightMs - travelMs);
-            }
+            int travelMs = (int)(START_DISTANCE / SpeedFor(weapon));
+            if (flightMs > travelMs) ps.spawnAtMs = now + (uint64_t)(flightMs - travelMs);
         }
         g_pending.push_back(ps);
     }
@@ -314,6 +322,24 @@ namespace
     // Per puppet-crew index: where we last told it to walk, so we only issue
     // a new MoveToRoom when the real crew member actually moved.
     std::vector<std::pair<int, int>> g_crewOrders;
+    // Puppet crew paired with real crew index i (for the sync audit).
+    std::vector<CrewMember*> g_puppetCrew;
+
+    // ---- Sync audit: both games log the moment something changes - the
+    // owner when it really happens, the copy when it shows it - so the
+    // latency of each mechanic can be read straight from pvp_netlog.txt
+    // (both copies on one PC share the clock).
+    std::vector<int> g_auditMyCrewRoom, g_auditPuppetRoom;
+    std::map<int, int> g_auditMyPower, g_auditPuppetPower;
+    int g_auditMyShields = -1, g_auditPuppetShields = -1;
+
+    void AuditNote(const char *who, const char *what, int index, const std::string &extra, int value)
+    {
+        char b[160];
+        snprintf(b, sizeof(b), "sync: %s %s %d%s%s = %d", who, what, index,
+                 extra.empty() ? "" : " ", extra.c_str(), value);
+        PvpGetSession().Note(b);
+    }
 
     uint8_t Clamp8(int v) { return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
 
@@ -428,6 +454,7 @@ namespace
                                  (added.empty() ? "" : ", added " + added));
         }
         if (g_crewOrders.size() != remote.size()) g_crewOrders.assign(remote.size(), std::make_pair(-1, -1));
+        g_puppetCrew = paired;
 
         for (size_t i = 0; i < remote.size(); ++i)
         {
@@ -510,6 +537,73 @@ namespace
             for (Repairable *b : have) if (p.x == b->pLoc.x && p.y == b->pLoc.y) { exists = true; break; }
             if (!exists && !them->ship.BreachSpecificHull(p.x, p.y))
                 PvpGetSession().Note("combat: couldn't open breach at " + std::to_string(p.x) + "," + std::to_string(p.y));
+        }
+    }
+
+    bool IsLiveCrew(ShipManager *ship, CrewMember *c)
+    {
+        return c && std::find(ship->vCrewList.begin(), ship->vCrewList.end(), c) != ship->vCrewList.end();
+    }
+
+    void AuditSync()
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        ShipManager *them = G_->GetShipManager(1);
+        if (me)
+        {
+            std::vector<CrewMember*> crew;
+            for (CrewMember *c : me->vCrewList) if (IsOwnCrewAboard(c, 0)) crew.push_back(c);
+            g_auditMyCrewRoom.resize(crew.size(), -2);
+            for (size_t i = 0; i < crew.size(); ++i)
+                if (crew[i]->iRoomId != g_auditMyCrewRoom[i])
+                {
+                    g_auditMyCrewRoom[i] = crew[i]->iRoomId;
+                    AuditNote("mine", "crew", (int)i, crew[i]->species + " room", crew[i]->iRoomId);
+                }
+            for (ShipSystem *sys : me->vSystemList)
+            {
+                if (!sys) continue;
+                auto it = g_auditMyPower.find(sys->iSystemType);
+                if (it == g_auditMyPower.end() || it->second != sys->powerState.first)
+                {
+                    g_auditMyPower[sys->iSystemType] = sys->powerState.first;
+                    AuditNote("mine", "system", sys->iSystemType, "power", sys->powerState.first);
+                }
+            }
+            if (me->shieldSystem && me->shieldSystem->shields.power.first != g_auditMyShields)
+            {
+                g_auditMyShields = me->shieldSystem->shields.power.first;
+                AuditNote("mine", "shield", 0, "layers", g_auditMyShields);
+            }
+        }
+        if (them)
+        {
+            g_auditPuppetRoom.resize(g_puppetCrew.size(), -2);
+            for (size_t i = 0; i < g_puppetCrew.size(); ++i)
+            {
+                CrewMember *c = g_puppetCrew[i];
+                if (!IsLiveCrew(them, c)) continue;
+                if (c->iRoomId != g_auditPuppetRoom[i])
+                {
+                    g_auditPuppetRoom[i] = c->iRoomId;
+                    AuditNote("copy", "crew", (int)i, c->species + " room", c->iRoomId);
+                }
+            }
+            for (ShipSystem *sys : them->vSystemList)
+            {
+                if (!sys) continue;
+                auto it = g_auditPuppetPower.find(sys->iSystemType);
+                if (it == g_auditPuppetPower.end() || it->second != sys->powerState.first)
+                {
+                    g_auditPuppetPower[sys->iSystemType] = sys->powerState.first;
+                    AuditNote("copy", "system", sys->iSystemType, "power", sys->powerState.first);
+                }
+            }
+            if (them->shieldSystem && them->shieldSystem->shields.power.first != g_auditPuppetShields)
+            {
+                g_auditPuppetShields = them->shieldSystem->shields.power.first;
+                AuditNote("copy", "shield", 0, "layers", g_auditPuppetShields);
+            }
         }
     }
 
@@ -620,6 +714,10 @@ void PvpCombatReset()
     g_shotsSent = g_shotsReceived = 0;
     g_lastRemoteHull = -1;
     g_crewOrders.clear();
+    g_puppetCrew.clear();
+    g_auditMyCrewRoom.clear(); g_auditPuppetRoom.clear();
+    g_auditMyPower.clear(); g_auditPuppetPower.clear();
+    g_auditMyShields = g_auditPuppetShields = -1;
     g_tracked.clear();
     g_pending.clear();
     g_warnedNoCloak = false;
@@ -653,9 +751,8 @@ void PvpCombatTick()
                 g_pending.erase(g_pending.begin() + i);
                 // Distance it can cover in the time left (capped on-screen).
                 float dist = START_DISTANCE;
-                auto sp = g_learnedSpeed.find(ps.weapon);
-                if (sp != g_learnedSpeed.end() && sp->second > 0.f && ps.landAtMs > now)
-                    dist = std::min(START_DISTANCE, sp->second * (float)(ps.landAtMs - now));
+                if (ps.landAtMs > now)
+                    dist = std::min(START_DISTANCE, SpeedFor(ps.weapon) * (float)(ps.landAtMs - now));
                 SpawnIncomingShot(ps.weapon, ps.type, ps.pts, ps.landAtMs, dist, ps.shotNo);
             }
             else
@@ -672,6 +769,8 @@ void PvpCombatTick()
         if (type == MsgType::Fire) HandleFire(r);
         else if (type == MsgType::ShipState) HandleShipState(r);
     }
+
+    AuditSync();
 
     uint64_t now = pvp::NowMs();
     if (now - g_lastStateSent >= STATE_EVERY_MS)
