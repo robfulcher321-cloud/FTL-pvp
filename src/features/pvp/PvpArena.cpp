@@ -10,6 +10,7 @@
 // Next (milestone 4): the enemy mirrors the opponent's real ship live.
 
 #include "Global.h"
+#include "CustomBackgroundObject.h"
 #include <algorithm>
 #include "features/pvp/PvpGame.h"
 
@@ -33,7 +34,32 @@ namespace
         g_myShip.clear();
         g_spawnedShip.clear();
         g_problem.clear();
+        g_skippedStartBox = false;
         PvpCombatReset();
+    }
+
+    bool g_skippedStartBox = false;
+
+    // Swap the starting beacon's scenery (Multiverse's hangar is a set of
+    // Hyperspace background objects) for a random open-space backdrop.
+    void PrepareArenaSpace(WorldManager *world)
+    {
+        CustomBackgroundObjectManager *bg = CustomBackgroundObjectManager::instance;
+        size_t cleared = 0;
+        if (bg)
+        {
+            auto it = bg->backgroundObjects.find(bg->currentLocationIndex);
+            if (it != bg->backgroundObjects.end())
+            {
+                cleared = it->second.size();
+                it->second.clear();
+            }
+        }
+
+        ImageDesc back = world->space.SwitchBackground("BACKGROUND");
+        ImageDesc planet = world->space.SwitchPlanet("PLANET");
+        PvpGetSession().Note("arena: scenery - cleared " + std::to_string(cleared) + " background objects, backdrop " +
+                             (back.tex ? "ok" : "MISSING") + ", planet " + (planet.tex ? "ok" : "none"));
     }
 
     bool SpawnOpponent(WorldManager *world, const std::string &blueprint)
@@ -91,6 +117,7 @@ HOOK_METHOD(WorldManager, StartGame, (ShipManager *ship) -> void)
     if (!session.IsReady() || !ship) return;
 
     g_myShip = ship->myBlueprint.blueprintName;
+    g_skippedStartBox = false;
     g_spawnedShip.clear();
     g_problem.clear();
     g_spawnedForEntry = 0;
@@ -117,10 +144,25 @@ HOOK_METHOD(MainMenu, Open, () -> bool)
 // while FTL is paused or showing an event box, unlike WorldManager::OnLoop.
 void PvpArenaTick()
 {
-    if (g_state != ArenaState::WaitingForOpponent) return;
+    if (g_state == ArenaState::Inactive) return;
 
     WorldManager *world = G_->GetWorld();
     if (!world || !world->bStartedGame || !world->playerShip) return;
+
+    // No story text in PvP: close any event window (the start-of-run box).
+    CommandGui *gui = world->commandGui;
+    if (gui && gui->choiceBox.bOpen)
+    {
+        gui->choiceBox.Close();
+        gui->event_pause = false;
+        if (!g_skippedStartBox)
+        {
+            PvpGetSession().Note("arena: skipped start-of-run text");
+            g_skippedStartBox = true;
+        }
+    }
+
+    if (g_state != ArenaState::WaitingForOpponent) return;
 
     pvp::Session &session = PvpGetSession();
     const std::string &opponentShip = session.OpponentArenaShip();
@@ -138,6 +180,7 @@ void PvpArenaTick()
     }
 
     g_spawnedForEntry = session.OpponentArenaEntries();
+    PrepareArenaSpace(world);
     g_spawnedShip = opponentShip; // set first: the display hooks below check it during CreateShip
     if (SpawnOpponent(world, opponentShip))
     {

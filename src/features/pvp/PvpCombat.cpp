@@ -282,7 +282,6 @@ namespace
     // Per puppet-crew index: where we last told it to walk, so we only issue
     // a new MoveToRoom when the real crew member actually moved.
     std::vector<std::pair<int, int>> g_crewOrders;
-    std::string g_crewSignature;
 
     uint8_t Clamp8(int v) { return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
 
@@ -362,35 +361,48 @@ namespace
 
     void ApplyCrew(ShipManager *them, const std::vector<RemoteCrew> &remote)
     {
-        // Rebuild the puppet's crew when the roster (count or races) changes:
-        // replaces the generated crew at the start, and handles deaths/new crew.
-        std::string sig;
-        for (const RemoteCrew &rc : remote) sig += rc.species + ";";
-
+        // Match the puppet's crew to the real roster. Only change what differs:
+        // pair puppet crew with real crew of the same race (in order), remove
+        // unpaired puppet crew, add unpaired real crew. At the start this
+        // swaps the generated crew for the real ones.
         std::vector<CrewMember*> puppet;
         for (CrewMember *c : them->vCrewList) if (IsOwnCrewAboard(c, 1)) puppet.push_back(c);
 
-        if (sig != g_crewSignature || puppet.size() != remote.size())
+        std::vector<CrewMember*> paired(remote.size(), nullptr);
+        std::vector<bool> used(puppet.size(), false);
+        for (size_t i = 0; i < remote.size(); ++i)
+            for (size_t j = 0; j < puppet.size(); ++j)
+                if (!used[j] && puppet[j]->species == remote[i].species) { paired[i] = puppet[j]; used[j] = true; break; }
+
+        std::string removed, added;
+        for (size_t j = 0; j < puppet.size(); ++j)
+            if (!used[j]) { removed += puppet[j]->species + " "; them->RemoveCrewmember(puppet[j]); }
+        for (size_t i = 0; i < remote.size(); ++i)
+            if (!paired[i])
+            {
+                paired[i] = them->AddCrewMemberFromString("", remote[i].species, false, remote[i].room, true, true);
+                added += remote[i].species + " ";
+            }
+
+        if (!removed.empty() || !added.empty())
         {
-            for (CrewMember *c : puppet) them->RemoveCrewmember(c);
-            for (const RemoteCrew &rc : remote)
-                them->AddCrewMemberFromString("", rc.species, false, rc.room, true, true);
-            g_crewSignature = sig;
             g_crewOrders.assign(remote.size(), std::make_pair(-1, -1));
-            PvpGetSession().Note("combat: puppet crew rebuilt (" + std::to_string(remote.size()) + ") " + sig);
-
-            puppet.clear();
-            for (CrewMember *c : them->vCrewList) if (IsOwnCrewAboard(c, 1)) puppet.push_back(c);
+            PvpGetSession().Note("combat: puppet crew fixed - puppet had " + std::to_string(puppet.size()) +
+                                 ", real " + std::to_string(remote.size()) +
+                                 (removed.empty() ? "" : ", removed " + removed) +
+                                 (added.empty() ? "" : ", added " + added));
         }
+        if (g_crewOrders.size() != remote.size()) g_crewOrders.assign(remote.size(), std::make_pair(-1, -1));
 
-        for (size_t i = 0; i < puppet.size() && i < remote.size(); ++i)
+        for (size_t i = 0; i < remote.size(); ++i)
         {
-            CrewMember *c = puppet[i];
+            CrewMember *c = paired[i];
+            if (!c) continue;
             const RemoteCrew &rc = remote[i];
             c->health.second = rc.maxHealth;
             c->health.first = rc.health;
 
-            if (i < g_crewOrders.size() && (g_crewOrders[i].first != rc.room || g_crewOrders[i].second != rc.slot))
+            if (g_crewOrders[i].first != rc.room || g_crewOrders[i].second != rc.slot)
             {
                 c->MoveToRoom(rc.room, rc.slot, true);
                 g_crewOrders[i] = std::make_pair(rc.room, rc.slot);
@@ -573,7 +585,6 @@ void PvpCombatReset()
     g_shotsSent = g_shotsReceived = 0;
     g_lastRemoteHull = -1;
     g_crewOrders.clear();
-    g_crewSignature.clear();
     g_tracked.clear();
     g_warnedNoCloak = false;
     std::vector<uint8_t> drop;
