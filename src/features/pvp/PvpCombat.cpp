@@ -64,6 +64,21 @@ namespace
     std::vector<TrackedShot> g_tracked;
     int g_shotCounter = 0;
 
+    // Incoming shots start this far from their target, inside our own space.
+    // (Starting 1200 px out put them off-screen and FTL deleted them at once.)
+    const float START_DISTANCE = 450.f;
+    // Defender side: measured speed of each weapon's shots, px per ms.
+    std::map<std::string, float> g_learnedSpeed;
+
+    struct PendingShot
+    {
+        std::string weapon, type;
+        std::vector<ShotPoint> pts;
+        int flightMs, shotNo;
+        uint64_t spawnAtMs, landAtMs;
+    };
+    std::vector<PendingShot> g_pending;
+
     void CalibrateIncoming(TrackedShot &t, uint64_t now)
     {
         Projectile *p = t.proj;
@@ -81,11 +96,12 @@ namespace
         }
 
         float pxPerMs = moved / (float)dt;
+        g_learnedSpeed[t.weapon] = pxPerMs;
         float remainingMs = t.landAtMs > now ? (float)(t.landAtMs - now) : 0.f;
         float dx = t.start.x - t.target.x, dy = t.start.y - t.target.y;
         float len = std::sqrt(dx * dx + dy * dy);
         if (len < 1.f) { t.calibrated = true; return; }
-        float d = pxPerMs * remainingMs;
+        float d = std::min(pxPerMs * remainingMs, START_DISTANCE); // never move it off-screen
         Pointf pos(t.target.x + dx / len * d, t.target.y + dy / len * d);
         p->position = pos;
         p->last_position = pos;
@@ -162,17 +178,16 @@ namespace
         d.iStun = 0;
     }
 
-    // Start point for an incoming shot: far out on the right-hand side (where
-    // the opponent is), +/-15 degrees. CalibrateIncoming fixes the distance.
-    Pointf FarStart(const Pointf &target)
+    // Start point for an incoming shot: `dist` px out on the right-hand side
+    // (where the opponent is), +/-15 degrees.
+    Pointf StartPoint(const Pointf &target, float dist)
     {
-        const float startDistance = 1200.f; // ("far" is a macro in Windows headers)
         float angle = ((random32() % 31) - 15) * 0.01745329f;
-        return Pointf(target.x + startDistance * std::cos(angle), target.y + startDistance * std::sin(angle));
+        return Pointf(target.x + dist * std::cos(angle), target.y + dist * std::sin(angle));
     }
 
     void SpawnIncomingShot(const std::string &weaponName, const std::string &type, const std::vector<ShotPoint> &pts,
-                           int flightMs, int shotNo)
+                           uint64_t landAtMs, float startDist, int shotNo)
     {
         pvp::Session &session = PvpGetSession();
         WorldManager *world = G_->GetWorld();
@@ -212,7 +227,7 @@ namespace
             // Lasers, flak fragments, missiles: spawn in our own space, far
             // out, then CalibrateIncoming() places them to land when the
             // attacker saw theirs land.
-            Pointf start = FarStart(t1);
+            Pointf start = StartPoint(t1, startDist);
             if (type == "MISSILES")
                 proj = space.CreateMissile(bp, start, toSpace, owner, t1, toSpace, heading);
             else
@@ -221,13 +236,15 @@ namespace
             if (proj)
             {
                 uint64_t now = pvp::NowMs();
-                g_tracked.push_back({proj, weaponName, now, shotNo, false, start, t1, now + (uint64_t)flightMs, false});
+                g_tracked.push_back({proj, weaponName, now, shotNo, false, start, t1, landAtMs, false});
             }
         }
 
         ++g_shotsReceived;
+        uint64_t now2 = pvp::NowMs();
         session.Note("combat: incoming #" + std::to_string(shotNo) + " " + type + " " + weaponName + " -> room " +
-                     std::to_string(pts[0].room) + " timed " + std::to_string(flightMs) + " ms");
+                     std::to_string(pts[0].room) + ", start " + std::to_string((int)startDist) + " px, due in " +
+                     std::to_string(landAtMs > now2 ? (int)(landAtMs - now2) : 0) + " ms");
     }
 
     void HandleFire(pvp::Reader &r)
@@ -251,7 +268,22 @@ namespace
             PvpGetSession().Note("combat: malformed Fire message");
             return;
         }
-        SpawnIncomingShot(weapon, type, pts, flightMs > 0 ? flightMs : DEFAULT_FLIGHT_MS, shotNo);
+        if (flightMs <= 0) flightMs = DEFAULT_FLIGHT_MS;
+        uint64_t now = pvp::NowMs();
+        PendingShot ps{weapon, type, pts, flightMs, shotNo, now, now + (uint64_t)flightMs};
+
+        // Lasers/flak/missiles: if we know this weapon's speed, wait so that a
+        // shot starting START_DISTANCE out lands exactly on time.
+        if (type != "BEAM" && type != "BOMB")
+        {
+            auto sp = g_learnedSpeed.find(weapon);
+            if (sp != g_learnedSpeed.end() && sp->second > 0.f)
+            {
+                int travelMs = (int)(START_DISTANCE / sp->second);
+                if (flightMs > travelMs) ps.spawnAtMs = now + (uint64_t)(flightMs - travelMs);
+            }
+        }
+        g_pending.push_back(ps);
     }
 
     // ---------------------------------------------------------- ship state
@@ -334,7 +366,10 @@ namespace
         w.U8(Clamp8((int)crew.size()));
         for (CrewMember *c : crew)
         {
-            w.Str(c->species).I32(c->iRoomId).U8(Clamp8(c->currentSlot.slotId))
+            // Destination (where they're walking to), not the room they're
+            // passing through - otherwise the copy trails a room behind.
+            int room = c->currentSlot.roomId >= 0 ? c->currentSlot.roomId : c->iRoomId;
+            w.Str(c->species).I32(room).U8(Clamp8(c->currentSlot.slotId))
              .U16((uint16_t)(c->health.first * 10.f)).U16((uint16_t)(c->health.second * 10.f));
         }
 
@@ -586,6 +621,7 @@ void PvpCombatReset()
     g_lastRemoteHull = -1;
     g_crewOrders.clear();
     g_tracked.clear();
+    g_pending.clear();
     g_warnedNoCloak = false;
     std::vector<uint8_t> drop;
     while (PvpGetSession().PopGame(drop)) {}
@@ -606,6 +642,28 @@ void PvpCombatTick()
     }
 
     TrackShots();
+
+    {
+        uint64_t now = pvp::NowMs();
+        for (size_t i = 0; i < g_pending.size();)
+        {
+            if (g_pending[i].spawnAtMs <= now)
+            {
+                PendingShot ps = g_pending[i];
+                g_pending.erase(g_pending.begin() + i);
+                // Distance it can cover in the time left (capped on-screen).
+                float dist = START_DISTANCE;
+                auto sp = g_learnedSpeed.find(ps.weapon);
+                if (sp != g_learnedSpeed.end() && sp->second > 0.f && ps.landAtMs > now)
+                    dist = std::min(START_DISTANCE, sp->second * (float)(ps.landAtMs - now));
+                SpawnIncomingShot(ps.weapon, ps.type, ps.pts, ps.landAtMs, dist, ps.shotNo);
+            }
+            else
+            {
+                ++i;
+            }
+        }
+    }
 
     while (session.PopGame(frame))
     {
