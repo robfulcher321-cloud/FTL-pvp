@@ -845,7 +845,7 @@ namespace
     // ------------------------------------------------------------ guest: crew
 
     uint32_t LastAck(); // guest: newest Intent the host had applied in the frame being shown
-    struct FrameCrewInfo { std::set<uint16_t> wanted[2], waiting[2]; }; // by local owner: listed alive by the host / waiting for the host's clone bay
+    struct FrameCrewInfo { std::set<uint16_t> wanted[2], waiting[2]; bool hasClone[2] = { false, false }; uint16_t cloningId[2] = { 0, 0 }; }; // by local owner: listed alive by the host / waiting for the host's clone bay
     bool IsArmed(ProjectileFactory *pf);
 
     void GuestKillCrew(CrewMember *c, int shipId, CrewIds &ids)
@@ -884,6 +884,7 @@ namespace
 
     // ---- guest: crew that died on the host and are coming back through its clone bay
     std::map<CrewMember*, uint64_t> g_cloneDying;   // told to die here, clone allowed
+    std::set<int> g_cloneNoted;
     std::map<uint16_t, uint64_t> g_cloneLate[2];     // per local owner: host has them back, our clone bay hasn't finished
     int g_crewProblems = 0;
 
@@ -919,8 +920,26 @@ namespace
         CrewIds &ids = IdsFor(c->iShipId);
         auto it = ids.idOf.find(c);
         bool cloning = it != ids.idOf.end() && info.waiting[c->iShipId].count(it->second);
+        uint64_t nowMs = pvp::NowMs();
+        // The one the host's clone bay is finishing right now, and ours
+        // finished a frame earlier: leave it alone.
+        if (cloning && it->second == info.cloningId[c->iShipId] && c->health.first > 0.f && !c->bDead)
+        {
+            g_cloneDying.erase(c);
+            return;
+        }
+        // With a clone bay on that ship, give the host a moment to queue the
+        // dead crew member for cloning before deciding it is gone for good.
+        auto dying = g_cloneDying.find(c);
+        if (!cloning && info.hasClone[c->iShipId] && (dying == g_cloneDying.end() || nowMs - dying->second < 600))
+        {
+            c->health.first = 0.f;
+            if (dying == g_cloneDying.end()) g_cloneDying[c] = nowMs;
+            return;
+        }
         if (!cloning)
         {
+            g_cloneDying.erase(c);
             Net().Note("crew: guest's " + c->species + " (owner ship " + std::to_string(c->iShipId) + ") is gone on the host - dies here");
             GuestKillCrew(c, c->currentShipId, ids);
             return;
@@ -929,9 +948,9 @@ namespace
         // (FTL's own death, clone-bay animation and revival).
         c->health.first = 0.f;
         auto d = g_cloneDying.find(c);
-        if (d == g_cloneDying.end())
+        if (d == g_cloneDying.end()) d = g_cloneDying.insert(std::make_pair(c, nowMs)).first;
+        if (g_cloneNoted.insert(it->second + (c->iShipId << 16)).second)
         {
-            g_cloneDying[c] = pvp::NowMs();
             Net().Note("crew: guest's " + c->species + " #" + std::to_string(it->second) + " died on the host and waits for its clone bay - same here");
         }
         else if (!c->bDead && pvp::NowMs() - d->second > 300) c->Kill(false);
@@ -1025,6 +1044,8 @@ namespace
         {
             for (const RemoteCrew &rc : a[hs].crew) info.wanted[Mirror(rc.owner) & 1].insert(rc.id);
             for (uint16_t id : a[hs].cloneWaiting) info.waiting[Mirror(hs)].insert(id);
+            info.hasClone[Mirror(hs)] = a[hs].hasClone;
+            info.cloningId[Mirror(hs)] = a[hs].cloningId;
         }
         // Our own crew follow the host only once it has our roster (it starts
         // from a generated crew; taking that would replace our real crew).
@@ -1191,6 +1212,13 @@ namespace
             Net().Note("drone: guest ship " + std::to_string(shipId) + " slot " + std::to_string(slot) + " destroyed on the host - blown up here");
         }
         if (!wantDead && wantDeployed && !d->deployed && !hackDrone && controls) DroneNote(shipId, slot, 2, "the host's is out, ours didn't deploy");
+        if (!wantDeployed && !wantPowered && !wantDead && d->deployed && !d->bDead && !hackDrone && controls)
+        {
+            // Ours went out (the player's click is applied here at once) but
+            // the host's didn't, or the host's was taken back in.
+            d->SetDeployed(false);
+            Net().Note("drone: guest ship " + std::to_string(shipId) + " slot " + std::to_string(slot) + " is not out on the host - taken back in here");
+        }
         d->iHackLevel = st.hack;
         if (!(st.flags & DF_SPACE) || IsCrewDroneType(d->type) || !d->deployed) return;
 
@@ -2104,7 +2132,9 @@ namespace
         {
             if (!p) continue;
             HostShot *s = FindHostShot(p);
-            if (s && s->selfId == p->selfId) continue;
+            // (selfId is only compared once the shot was seen flying: it is read
+            // then, not when the weapon queued it.)
+            if (s && (!s->launched || s->selfId == p->selfId)) continue;
             if (s) g_hostShots.erase(g_hostShots.begin() + (s - &g_hostShots[0])); // an older projectile had this address
             HostAnnounce(p);
         }
@@ -2129,7 +2159,7 @@ namespace
         {
             HostShot &s = g_hostShots[i];
             bool present = InList(*live, s.proj);
-            if (present) s.launched = true;
+            if (present && !s.launched) { s.launched = true; s.selfId = s.proj->selfId; }
             if ((s.launched && !present) || (!s.launched && now - s.createdMs > 20000)) g_hostShots.erase(g_hostShots.begin() + i);
             else ++i;
         }
@@ -3086,6 +3116,7 @@ void PvpCombatReset()
     g_selfCheckLogged = false;
     g_crewProblems = 0;
     g_cloneDying.clear();
+    g_cloneNoted.clear();
     g_cloneLate[0].clear();
     g_cloneLate[1].clear();
     g_droneNoted.clear();
