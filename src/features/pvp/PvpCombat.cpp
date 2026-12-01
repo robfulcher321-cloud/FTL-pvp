@@ -467,6 +467,28 @@ namespace
         int tempRoom = -1, tempShip = -1, tempStrength = 0;
     };
 
+    // Systems travel in vSystemList order. A ship can have several systems
+    // of one type (the flagship has four artillery systems), so the n-th
+    // entry is the n-th system; by type only if the lists don't line up.
+    ShipSystem *SysNth(ShipManager *ship, size_t n, int type)
+    {
+        size_t k = 0;
+        for (ShipSystem *sys : ship->vSystemList)
+        {
+            if (!sys) continue;
+            if (k++ == n) { if (sys->iSystemType == type) return sys; break; }
+        }
+        return ship->GetSystem(type);
+    }
+    // Log label of a system: its type, or 1000 + list position for a second one of that type.
+    int SysLabel(ShipManager *ship, ShipSystem *sys)
+    {
+        if (ship->GetSystem(sys->iSystemType) == sys) return sys->iSystemType;
+        int k = 0;
+        for (ShipSystem *o : ship->vSystemList) { if (o == sys) break; if (o) ++k; }
+        return 1000 + k;
+    }
+
     void WF32(pvp::Writer &w, float v) { w.I32((int32_t)std::lround(std::max(-2.0e7f, std::min(2.0e7f, v)) * 100.f)); }
     float RF32(pvp::Reader &r) { return r.I32() / 100.f; }
     uint16_t U16x(float v, float scale) { return (uint16_t)std::max(0.f, std::min(65535.f, v * scale)); }
@@ -1345,9 +1367,10 @@ namespace
         ship->ship.hullIntegrity.second = s.maxHull;
         ship->ship.hullIntegrity.first = s.hull;
 
-        for (const SysState &st : s.systems)
+        for (size_t si = 0; si < s.systems.size(); ++si)
         {
-            ShipSystem *sys = ship->GetSystem(st.type);
+            const SysState &st = s.systems[si];
+            ShipSystem *sys = SysNth(ship, si, st.type);
             if (!sys) continue;
             sys->powerState.second = st.maxPower;
             if (controls) sys->powerState.first = st.power;
@@ -1703,14 +1726,16 @@ namespace
     {
         ShipManager *ship = G_->GetShipManager(1);
         if (!ship) return;
-        for (const WantPower &w : g_wantPower)
+        for (size_t wi = 0; wi < g_wantPower.size(); ++wi)
         {
-            ShipSystem *sys = ship->GetSystem(w.type);
+            const WantPower &w = g_wantPower[wi];
+            ShipSystem *sys = SysNth(ship, wi, w.type);
             if (!sys || w.type == 3 || w.type == 4) continue; // weapons/drones: per item
+            bool first = ship->GetSystem(w.type) == sys; // ShipManager's calls go by type = the first of that type
             for (int guard = 0; guard < 16 && sys->powerState.first < w.power; ++guard)
-                if (!ship->IncreaseSystemPower(w.type)) break;
+                if (!(first ? ship->IncreaseSystemPower(w.type) : sys->IncreasePower(1, false))) break;
             for (int guard = 0; guard < 16 && sys->powerState.first > w.power; ++guard)
-                if (!ship->ForceDecreaseSystemPower(w.type)) break;
+                if (!(first ? ship->ForceDecreaseSystemPower(w.type) : sys->DecreasePower(true))) break;
         }
     }
 
@@ -2934,22 +2959,24 @@ namespace
         for (ShipSystem *sys : ship->vSystemList)
         {
             if (!sys) continue;
-            auto it = a.power.find(sys->iSystemType);
+            int label = SysLabel(ship, sys);
+            auto it = a.power.find(label);
             if (it == a.power.end() || it->second != sys->powerState.first)
             {
-                a.power[sys->iSystemType] = sys->powerState.first;
-                snprintf(b, sizeof(b), "sync: %s ship %d system %d power = %d", who, hostId, sys->iSystemType, sys->powerState.first);
+                a.power[label] = sys->powerState.first;
+                snprintf(b, sizeof(b), "sync: %s ship %d system %d power = %d", who, hostId, label, sys->powerState.first);
                 Net().Note(b);
             }
         }
         for (ShipSystem *sys : ship->vSystemList)
         {
             if (!sys) continue;
-            auto it = a.health.find(sys->iSystemType);
+            int label = SysLabel(ship, sys);
+            auto it = a.health.find(label);
             if (it == a.health.end() || it->second != sys->healthState.first)
             {
-                a.health[sys->iSystemType] = sys->healthState.first;
-                snprintf(b, sizeof(b), "sync: %s ship %d system %d health = %d", who, hostId, sys->iSystemType, sys->healthState.first);
+                a.health[label] = sys->healthState.first;
+                snprintf(b, sizeof(b), "sync: %s ship %d system %d health = %d", who, hostId, label, sys->healthState.first);
                 Net().Note(b);
             }
         }
@@ -3319,14 +3346,68 @@ HOOK_METHOD_PRIORITY(ShipManager, CollisionMoving, -1000, (Pointf start, Pointf 
     if (g_replay.ghost != g || !g_replay.ev || g_replay.ev->kind != EV_CM || g_replay.ship != this) return none;
 
     const Ev &e = *g_replay.ev;
-    if (e.type == 2 && shieldSystem)
+    // Hyperspace rolls evasion at the shield bubble too (CollisionShield): a
+    // dodged shot comes back as type 3 with no damage and "MISS" is shown there.
+    bool viaShield = e.type == 2 || e.type == 3;
+    if (viaShield && shieldSystem)
     {
         // The shields as the host's shot found them.
         if (e.superDmg > 0) shieldSystem->shields.power.super.first = std::max(shieldSystem->shields.power.super.first, e.superDmg);
-        else shieldSystem->shields.power.first = std::max(1, e.dmg);
+        else shieldSystem->shields.power.first = std::max(1, std::max(e.dmg, e.type == 3 ? shieldSystem->shields.power.first : 0));
     }
     CollisionResponse r = none;
-    if (e.type == 2) r = super(e.start, e.finish, damage, raytrace); // FTL draws the shield hit
+    if (viaShield) r = super(e.start, e.finish, damage, raytrace); // FTL draws the shield hit / the miss
+    if (viaShield && r.collision_type == 0 && shieldSystem && p)
+    {
+        // Our bubble isn't where the host's is (the opponent's ship is drawn
+        // with a re-centred bubble on each copy), so the host's step doesn't
+        // cross ours. Find where the same flight path crosses our bubble.
+        Pointf c((float)shieldSystem->baseShield.center.x, (float)shieldSystem->baseShield.center.y);
+        Pointf dir(e.finish.x - e.start.x, e.finish.y - e.start.y);
+        float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+        Pointf in = e.finish, out = e.start;
+        if (len < 0.01f) { dir = Pointf(e.finish.x - c.x, e.finish.y - c.y); len = std::sqrt(dir.x * dir.x + dir.y * dir.y); }
+        if (len >= 0.01f)
+        {
+            dir.x /= len; dir.y /= len;
+            bool inside = shieldSystem->CollisionTest(e.finish.x, e.finish.y, damage).collision_type != 0;
+            if (inside) out = Pointf(e.finish.x - dir.x * 2000.f, e.finish.y - dir.y * 2000.f); // the host's point is inside ours: back out along the path
+            else
+            {
+                // outside ours: on along the path, towards the ship
+                in = Pointf(e.finish.x + dir.x * 2000.f, e.finish.y + dir.y * 2000.f);
+                out = e.finish;
+                bool found = false;
+                for (int k = 1; k <= 100 && !found; ++k)
+                {
+                    Pointf t(e.finish.x + dir.x * 20.f * k, e.finish.y + dir.y * 20.f * k);
+                    if (shieldSystem->CollisionTest(t.x, t.y, damage).collision_type != 0) { in = t; out = Pointf(t.x - dir.x * 20.f, t.y - dir.y * 20.f); found = true; }
+                }
+                if (!found) in = out; // the path never meets our bubble
+            }
+            for (int k = 0; k < 12 && (in.x != out.x || in.y != out.y); ++k)
+            {
+                Pointf mid((in.x + out.x) * 0.5f, (in.y + out.y) * 0.5f);
+                if (shieldSystem->CollisionTest(mid.x, mid.y, damage).collision_type != 0) in = mid; else out = mid;
+            }
+            if (in.x != out.x || in.y != out.y)
+            {
+                p->last_position = out;
+                p->position = in;
+                r = super(out, in, damage, raytrace);
+            }
+        }
+        static int noted = 0;
+        if (noted < 8)
+        {
+            ++noted;
+            char b[260];
+            snprintf(b, sizeof(b), "guest: shot #%u shield replay: host's step (%.0f,%.0f)->(%.0f,%.0f) doesn't cross our bubble (centre %d,%d %.0fx%.0f) - replayed at (%.0f,%.0f): FTL says %d",
+                     e.id, e.start.x, e.start.y, e.finish.x, e.finish.y, shieldSystem->baseShield.center.x, shieldSystem->baseShield.center.y,
+                     shieldSystem->baseShield.a, shieldSystem->baseShield.b, in.x, in.y, r.collision_type);
+            Net().Note(b);
+        }
+    }
     if (r.collision_type != e.type)
     {
         char b[160];
@@ -3368,6 +3449,8 @@ HOOK_METHOD(ShipManager, GetDodged, () -> bool)
     if (!IsGuestFight()) return super();
     Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
     if (!g) return false; // nothing on the guest's screen dodges on its own
+    // Asked at the shield bubble during a replay: the host's answer is the event's type.
+    if (g_replay.ghost == g && g_replay.ev && g_replay.ev->kind == EV_CM) return g_replay.ev->type == 3 && g_replay.ev->superDmg <= 0;
     auto res = g_results.find(g->id);
     if (res != g_results.end()) return !res->second;
     ++g_resultsLate;
