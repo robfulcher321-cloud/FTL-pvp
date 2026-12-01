@@ -2433,3 +2433,20 @@ HOOK_METHOD_PRIORITY(CrewAI, SafeBlowoutOxygen, -1000, (int roomId) -> bool)
     if (IsHostFight() && ship && ship->iShipId == 1) return false;
     return super(roomId);
 }
+
+// Guest: fires don't die down or spread on their own; the burning squares
+// are the host's (the guest's own copy put fires out a moment early and they
+// were lit again from the host's state - seen in the log, 2026-12-02).
+HOOK_METHOD_PRIORITY(Fire, UpdateDeathTimer, -1000, (int connectedFires) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Fire::UpdateDeathTimer -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight()) return;
+    super(connectedFires);
+}
+
+HOOK_METHOD_PRIORITY(Fire, UpdateStartTimer, -1000, (int doorLevel) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Fire::UpdateStartTimer -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight()) return;
+    super(doorLevel);
+}
