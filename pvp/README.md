@@ -4,10 +4,15 @@ Work-in-progress real-time multiplayer (1v1) for FTL: Faster Than Light, built
 on a fork of FTL: Hyperspace. See [DESIGN.md](DESIGN.md) for how it works and
 the milestone plan.
 
-**Current milestone: 2 — Arena.** Two copies of FTL connect and verify versions
-and mods (milestone 1). Starting a new run while connected drops a hostile copy
-of your opponent's ship at your starting beacon and locks the jump map. The
-enemy is still AI-controlled; real player control comes in milestone 4.
+**Current state (0.7.0):** two copies connect, verify versions and mods, and
+starting a new run in both drops you into a 1v1 fight. One copy (the host) runs
+the fight; the other (the guest) plays it back 150 ms later, frame by frame.
+See the Status table in [DESIGN.md](DESIGN.md) for exactly what is verified,
+what is untested and what isn't done (drones, boarding, hacking, mind control,
+crew abilities).
+
+Checking a test: `python pvp/tools/sync_report.py pvp_netlog.txt` compares what
+the two copies logged.
 
 ## Easiest: the launcher
 
