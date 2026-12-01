@@ -411,6 +411,7 @@ namespace
     }
 
     bool IsArmed(ProjectileFactory *pf); // guest: about to fire a host shot
+    uint32_t LastAck();                  // guest: newest Intent the host has applied
 
     // Guest: copy a host ship's state onto our ship. `controls` = also take
     // the player-controlled parts (power, weapon power/autofire): always for
@@ -444,7 +445,10 @@ namespace
         if (ship->oxygenSystem && ship->oxygenSystem->oxygenLevels.size() == s.o2.size())
             for (size_t i = 0; i < s.o2.size(); ++i) ship->oxygenSystem->oxygenLevels[i] = (float)s.o2[i];
 
-        crew.Apply(ship, shipId, s.crew, true, controls, true, "guest");
+        // Our own roster only once the host has our crew (it starts from a
+        // generated crew; taking that would move/replace our real crew).
+        bool roster = shipId != 0 || LastAck() >= 1;
+        crew.Apply(ship, shipId, s.crew, true, controls, roster, "guest");
 
         if (ship->cloakSystem)
         {
@@ -596,6 +600,7 @@ namespace
     uint32_t g_intentSeq = 0;
     std::vector<uint8_t> g_lastIntentBody;
     uint32_t g_lastAck = 0;
+    uint32_t LastAck() { return g_lastAck; }
     CrewMirror g_guestOwnCrew, g_guestTheirCrew;
 
     // ---- sync audit (host numbering on both sides)
