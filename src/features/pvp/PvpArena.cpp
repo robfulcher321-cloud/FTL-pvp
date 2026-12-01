@@ -28,6 +28,9 @@ namespace
     // FTL's own size). Fed to FTL through CombatControl::GetHostileBoxSize.
     Point g_boxSize(0, 0);
     int g_boxLogCount = 0;
+    GL_Texture *g_boxTex = nullptr;
+    GL_Texture *g_maskTex = nullptr;
+    bool g_boxDrawLogged = false;
 
     void LeaveArena(const char *why)
     {
@@ -275,6 +278,7 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     int frameH = std::max(base.y, img.h + 2 * padY);
     g_boxSize = Point(frameW, frameH);
     g_boxLogCount = 0;
+    g_boxDrawLogged = false;
 
     targetPosition.x = boxPosition.x + padX - rooms.x - contentLeft;
     targetPosition.y = boxPosition.y + (frameH - img.h) / 2 - img.y;
@@ -319,24 +323,69 @@ HOOK_METHOD(CombatControl, GetHostileBoxSize, () -> Point)
     return super();
 }
 
-// FTL (re)builds the enemy window frame here. GetHostileBoxSize is tiny and
-// may be inlined into its callers, so also override the size at this point.
-HOOK_METHOD(CombatControl, UpdateHostileBoxFrame, (WindowFrame **pFrame, Point loc, Point size) -> void)
+// How FTL really draws the enemy window (read from FTLGame.exe 1.6.9,
+// CombatControl::DrawHostileBox @0x55e190 and IsPointInTargetBox @0x55e8d0):
+// the box is the image combatUI/box_hostiles_boss.png (523x598) tinted with
+// the hostility colour, and the clipping area is box_hostiles_boss_mask.png
+// written into the stencil buffer. Both take their size from the images, so
+// no size setting can widen them. In the arena we draw them ourselves,
+// stretched to g_boxSize: the left part (TARGET tab, hull bar) and the right
+// edge are drawn 1:1 and a thin plain column between them is stretched.
+namespace
 {
-    LOG_HOOK("HOOK_METHOD -> CombatControl::UpdateHostileBoxFrame -> Begin (PvpArena.cpp)\n")
-    if (ArenaBoxActive(this) && pFrame == &hostileBoxFrame)
+    void DrawWideBoxImage(GL_Texture *t, float x, float y, float w, float h, GL_Color c)
     {
-        if (g_boxLogCount < 12)
+        const float W = (float)t->width_;
+        const float right = 79.f, mid = 4.f;
+        if (W <= right + mid + 1.f || w <= W)
         {
-            ++g_boxLogCount;
-            char b[160];
-            snprintf(b, sizeof(b), "arena: UpdateHostileBoxFrame loc=%d,%d size=%dx%d -> %dx%d",
-                     loc.x, loc.y, size.x, size.y, g_boxSize.x, g_boxSize.y);
-            PvpGetSession().Note(b);
+            CSurface::GL_BlitImagePartial(t, x, y, w, h, 0.f, 1.f, 0.f, 1.f, 1.f, c, false);
+            return;
         }
-        size = g_boxSize;
+        const float left = W - right - mid;
+        CSurface::GL_BlitImagePartial(t, x, y, left, h, 0.f, left / W, 0.f, 1.f, 1.f, c, false);
+        CSurface::GL_BlitImagePartial(t, x + left, y, w - left - right, h, left / W, (left + mid) / W, 0.f, 1.f, 1.f, c, false);
+        CSurface::GL_BlitImagePartial(t, x + w - right, y, right, h, (W - right) / W, 1.f, 0.f, 1.f, 1.f, c, false);
     }
-    super(pFrame, loc, size);
+}
+
+// High priority = innermost hook, so Hyperspace's own DrawHostileBox hook
+// (which records the colour for the enemy icons) still runs around this one.
+HOOK_METHOD_PRIORITY(CombatControl, DrawHostileBox, 9999, (GL_Color color, int stencilBit) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CombatControl::DrawHostileBox -> Begin (PvpArena.cpp)\n")
+    if (!ArenaBoxActive(this)) { super(color, stencilBit); return; }
+
+    if (!g_boxTex) g_boxTex = G_->GetResources()->GetImageId("combatUI/box_hostiles_boss.png");
+    if (!g_maskTex) g_maskTex = G_->GetResources()->GetImageId("combatUI/box_hostiles_boss_mask.png");
+    if (!g_boxTex || !g_maskTex) { super(color, stencilBit); return; }
+
+    float x = (float)(position.x + boxPosition.x);
+    float y = (float)(position.y + boxPosition.y);
+    float w = (float)g_boxSize.x, h = (float)g_boxSize.y;
+
+    DrawWideBoxImage(g_boxTex, x, y, w, h, color);
+    CSurface::GL_SetStencilMode(STENCIL_SET, stencilBit, stencilBit);
+    DrawWideBoxImage(g_maskTex, x, y, w, h, GL_Color(1.f, 1.f, 1.f, 1.f));
+    CSurface::GL_SetStencilMode(STENCIL_IGNORE, 0, 0);
+
+    if (!g_boxDrawLogged)
+    {
+        g_boxDrawLogged = true;
+        char b[200];
+        snprintf(b, sizeof(b), "arena: drawing wide enemy box at %.0f,%.0f size %.0fx%.0f (box image %dx%d, mask %dx%d)",
+                 x, y, w, h, g_boxTex->width_, g_boxTex->height_, g_maskTex->width_, g_maskTex->height_);
+        PvpGetSession().Note(b);
+    }
+}
+
+// Clicks on the opponent's ship: FTL tests them against the image size too.
+HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD -> CombatControl::IsPointInTargetBox -> Begin (PvpArena.cpp)\n")
+    if (!ArenaBoxActive(this)) return super(x, y);
+    int bx = position.x + boxPosition.x, by = position.y + boxPosition.y;
+    return x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y;
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
