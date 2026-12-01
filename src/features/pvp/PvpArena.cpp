@@ -180,6 +180,21 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     targetPosition.x = boxPosition.x + 261 - ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w / 2;
     targetPosition.y = boxPosition.y + 120;
     boss_visual = true;
+
+    // Player ships are wider than enemy ships. If the opponent would run off
+    // the right edge of the 1280px screen, slide the whole enemy panel left
+    // (the player ship was already moved left in CommandGui::AddEnemyShip).
+    const int screenWidth = 1280;
+    const int margin = 60; // hull art extends past the room grid
+    int shipWidth = ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w;
+    int rightEdge = position.x + targetPosition.x + shipWidth + margin;
+    int shift = rightEdge > screenWidth ? rightEdge - screenWidth : 0;
+    position.x -= shift;
+
+    char buf[160];
+    snprintf(buf, sizeof(buf), "arena: enemy view ship_w=%d panel_x=%d target_x=%d shifted_left=%d",
+             shipWidth, position.x, targetPosition.x, shift);
+    PvpGetSession().Note(buf);
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
