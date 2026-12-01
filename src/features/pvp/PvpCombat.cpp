@@ -1100,15 +1100,18 @@ namespace
                     }
                     // A number we don't know yet: a crew member of ours that
                     // nobody has claimed (same owner, race, room)...
-                    for (CrewMember *cand : ship->vCrewList)
-                    {
-                        if (!cand || !live.count(cand) || claimed.count(cand) || IsZombie(cand) || cand->bDead || cand->IsDrone()) continue;
-                        if (cand->iShipId != owner || cand->species != rc.species || cand->iRoomId != rc.room) continue;
-                        auto it = ids.idOf.find(cand);
-                        if (it != ids.idOf.end() && info.wanted[owner].count(it->second)) continue; // someone else's
-                        c = cand;
-                        break;
-                    }
+                    // (first one standing in the same room, else any of that race:
+                    // FTL places a generated crew in different rooms on each copy)
+                    for (int pass = 0; pass < 2 && !c; ++pass)
+                        for (CrewMember *cand : ship->vCrewList)
+                        {
+                            if (!cand || !live.count(cand) || claimed.count(cand) || IsZombie(cand) || cand->bDead || cand->IsDrone()) continue;
+                            if (cand->iShipId != owner || cand->species != rc.species || (pass == 0 && cand->iRoomId != rc.room)) continue;
+                            auto it = ids.idOf.find(cand);
+                            if (it != ids.idOf.end() && info.wanted[owner].count(it->second)) continue; // someone else's
+                            c = cand;
+                            break;
+                        }
                     // ...or a new one (cloned without our clone bay, spawned by an ability or event).
                     if (!c)
                     {
@@ -3655,7 +3658,8 @@ HOOK_METHOD_PRIORITY(CompleteShip, InitiateTeleport, -1000, (int targetRoom, int
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CompleteShip::InitiateTeleport -> Begin (PvpCombat.cpp)\n")
     if (!IsGuestFight()) return super(targetRoom, command);
-    if (iShipId == 0) SendSysCmd(SC_TELEPORT, targetRoom, command, 0, "teleporter");
+    // FTL calls this every frame; command 0 = no button was pressed.
+    if (iShipId == 0 && command != 0) SendSysCmd(SC_TELEPORT, targetRoom, command, 0, "teleporter");
 }
 
 HOOK_METHOD_PRIORITY(MindSystem, QueueMindControl, -1000, (std::vector<CrewMember*> *crew, int roomId, int shipId) -> void)

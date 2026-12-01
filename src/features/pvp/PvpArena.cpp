@@ -21,6 +21,9 @@ namespace
     ArenaState g_state = ArenaState::Inactive;
     std::string g_myShip;
     std::string g_spawnedShip;
+    // The opponent's arena entry (their Nth "start a run") we last fought.
+    // Kept across our own runs: a rematch only starts once THEY have started
+    // a new run too, never against the ship of the fight that just ended.
     uint32_t g_spawnedForEntry = 0;
     std::string g_problem;
     bool g_skippedStartBox = false;
@@ -123,11 +126,13 @@ HOOK_METHOD(WorldManager, StartGame, (ShipManager *ship) -> void)
     pvp::Session &session = PvpGetSession();
     if (!session.IsReady() || !ship) return;
 
+    // Straight from a finished fight into a new run (defeat screen ->
+    // hangar -> start): that fight is over for the opponent too.
+    LeaveArena("new run");
     g_myShip = ship->myBlueprint.blueprintName;
     g_skippedStartBox = false;
     g_spawnedShip.clear();
     g_problem.clear();
-    g_spawnedForEntry = 0;
     g_state = ArenaState::WaitingForOpponent;
     session.SendArenaShip(g_myShip);
 }
@@ -169,6 +174,17 @@ void PvpArenaTick()
         }
     }
 
+    if (g_state == ArenaState::Fighting)
+    {
+        // Always a fight: FTL shows a neutral ship without rooms and refuses
+        // teleporting / mind control onto it (seen 2026-12-02, flagship vs Engi).
+        CompleteShip *enemy = world->playerShip->enemyShip;
+        if (enemy && enemy->shipManager && !enemy->shipManager->_targetable.hostile)
+        {
+            enemy->shipManager->_targetable.hostile = true;
+            PvpGetSession().Note("arena: opponent ship was not hostile - set hostile");
+        }
+    }
     if (g_state != ArenaState::WaitingForOpponent) return;
 
     pvp::Session &session = PvpGetSession();
