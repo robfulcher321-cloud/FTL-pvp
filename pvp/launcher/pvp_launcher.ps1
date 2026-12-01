@@ -18,9 +18,13 @@ $SteamId  = '212680'
 $Dir      = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Dir
 # Keep a copy of what the launcher printed (the window closes on its own).
-try { Start-Transcript -Path (Join-Path $Dir 'pvp_launcher_log.txt') -Force | Out-Null } catch { }
+$LogPath = Join-Path $Dir 'pvp_launcher_log.txt'
+try { Set-Content -Path $LogPath -Value ("FTL PvP launcher " + (Get-Date -Format s)) -Encoding ASCII } catch { }
 
-function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
+function Say($text, $color = 'Gray') {
+    Write-Host $text -ForegroundColor $color
+    try { Add-Content -Path $LogPath -Value $text -Encoding ASCII } catch { }
+}
 
 function Fail($text) {
     Say $text Red
@@ -34,9 +38,16 @@ function Fail($text) {
 $Release = $null
 function Get-Release {
     try {
-        $script:Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/pvp-latest" `
+        # The ?t= makes every request unique so no cache can hand back the
+        # release from before the last build.
+        $t = [DateTime]::UtcNow.Ticks
+        $script:Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/pvp-latest?t=$t" `
             -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 15
-    } catch { $script:Release = $null }
+        Say "Latest build on GitHub: $($script:Release.name)"
+    } catch {
+        $script:Release = $null
+        Say "Couldn't ask the GitHub API ($($_.Exception.Message)); using the direct download link." Yellow
+    }
 }
 
 function Download($name, $dest) {
