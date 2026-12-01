@@ -587,7 +587,7 @@ namespace
     // ---- sync audit (host numbering on both sides)
     struct AuditShip
     {
-        std::vector<int> crewRoom;
+        std::map<std::string, int> crewRoom;
         std::map<int, int> power;
         int shields = -1, hull = -1;
     };
@@ -599,15 +599,21 @@ namespace
         int hostId = IsHost() ? localId : Mirror(localId);
         AuditShip &a = g_audit[localId];
         char b[200];
-        std::vector<CrewMember*> crew = OwnCrew(ship, localId);
-        a.crewRoom.resize(crew.size(), -2);
-        for (size_t i = 0; i < crew.size(); ++i)
-            if (crew[i]->iRoomId != a.crewRoom[i])
+        // Crew are named by race + count (the two games may list them in a
+        // different order).
+        std::map<std::string, int> seen;
+        for (CrewMember *c : OwnCrew(ship, localId))
+        {
+            int k = seen[c->species]++;
+            std::string key = c->species + "#" + std::to_string(k);
+            auto it = a.crewRoom.find(key);
+            if (it == a.crewRoom.end() || it->second != c->iRoomId)
             {
-                a.crewRoom[i] = crew[i]->iRoomId;
-                snprintf(b, sizeof(b), "sync: %s ship %d crew %d %s room = %d", who, hostId, (int)i, crew[i]->species.c_str(), crew[i]->iRoomId);
+                a.crewRoom[key] = c->iRoomId;
+                snprintf(b, sizeof(b), "sync: %s ship %d crew %d %s room = %d", who, hostId, k, c->species.c_str(), c->iRoomId);
                 Net().Note(b);
             }
+        }
         for (ShipSystem *sys : ship->vSystemList)
         {
             if (!sys) continue;
@@ -656,12 +662,33 @@ namespace
         Net().SendGame(w.Data());
     }
 
+    struct WantPower { int type, power; };
+    std::vector<WantPower> g_wantPower; // guest's latest wishes for its systems
+
+    // Something in FTL re-powers an AI ship's systems on its own (seen: the
+    // guest turns engines down to 1 and the host's copy is back at 2 within a
+    // frame). So the guest's wishes are re-applied every frame, after FTL's
+    // update and before the World snapshot goes out.
+    void HostEnforcePower()
+    {
+        ShipManager *ship = G_->GetShipManager(1);
+        if (!ship) return;
+        for (const WantPower &w : g_wantPower)
+        {
+            ShipSystem *sys = ship->GetSystem(w.type);
+            if (!sys || w.type == 3 || w.type == 4) continue; // weapons/drones: per item
+            for (int guard = 0; guard < 16 && sys->powerState.first < w.power; ++guard)
+                if (!ship->IncreaseSystemPower(w.type)) break;
+            for (int guard = 0; guard < 16 && sys->powerState.first > w.power; ++guard)
+                if (!ship->ForceDecreaseSystemPower(w.type)) break;
+        }
+    }
+
     void HostApplyIntent(pvp::Reader &r)
     {
         uint32_t seq = r.U32();
-        struct Want { int type, power; };
-        std::vector<Want> systems(r.U8());
-        for (Want &w : systems) { w.type = r.U8(); w.power = r.U8(); }
+        std::vector<WantPower> systems(r.U8());
+        for (WantPower &w : systems) { w.type = r.U8(); w.power = r.U8(); }
         struct WantWeapon { bool powered, autofire; };
         std::vector<WantWeapon> weapons(r.U8());
         for (WantWeapon &w : weapons) { w.powered = r.U8() != 0; w.autofire = r.U8() != 0; }
@@ -672,15 +699,8 @@ namespace
         ShipManager *ship = G_->GetShipManager(1);
         if (!ship) return;
 
-        for (const Want &w : systems)
-        {
-            ShipSystem *sys = ship->GetSystem(w.type);
-            if (!sys || w.type == 3 || w.type == 4) continue; // weapons/drones: per item below
-            for (int guard = 0; guard < 16 && sys->powerState.first < w.power; ++guard)
-                if (!ship->IncreaseSystemPower(w.type)) break;
-            for (int guard = 0; guard < 16 && sys->powerState.first > w.power; ++guard)
-                if (!ship->ForceDecreaseSystemPower(w.type)) break;
-        }
+        g_wantPower = systems;
+        HostEnforcePower();
 
         std::vector<ProjectileFactory*> *ws = Weapons(ship);
         if (ws)
@@ -881,7 +901,11 @@ namespace
             pf->powered = true;
             pf->Fire(points, target);
             g_applyingShot = false;
+            // FTL fires only with a stored charge (FireNextShot checks
+            // chargeLevel > 0, read from FTLGame.exe 0x40c140), not just a
+            // full bar.
             pf->cooldown.first = pf->cooldown.second;
+            if (pf->chargeLevel < 1) pf->chargeLevel = 1;
             g_armedUntil[pf] = pvp::NowMs() + 1500;
         }
     }
@@ -1030,6 +1054,7 @@ void PvpCombatReset()
     g_ackSeq = 0;
     g_hostCrew.Clear();
     g_hostRosterDone = false;
+    g_wantPower.clear();
     g_ghosts.clear();
     g_pendingIds.clear();
     g_armedUntil.clear();
@@ -1096,6 +1121,7 @@ void PvpCombatTick()
     if (IsHost())
     {
         HostTrackShots();
+        HostEnforcePower();
         if (now - g_lastWorldSent >= WORLD_EVERY_MS)
         {
             g_lastWorldSent = now;

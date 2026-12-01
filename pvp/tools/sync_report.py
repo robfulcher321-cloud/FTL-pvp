@@ -32,7 +32,7 @@ def match(events, src_role, dst_role, ship_filter=None, window=5000):
             t2 = e2[0]
             if t2 - t > window:
                 break
-            if e2[1] == dst_role and e2[2:5] == (ship, what, idx) and e2[6] == val:
+            if e2[1] == dst_role and e2[2:6] == (ship, what, idx, extra) and e2[6] == val:
                 found = t2 - t
                 break
         out[what].append((found, ship, idx, extra, val, t))
