@@ -912,7 +912,7 @@ namespace
             g_armedUntil[pf] = pvp::NowMs() + 1500;
             g_armDebug.insert(pf);
             g_updateDebug.insert(pf);
-            g_trace[pf] = 25;
+            g_trace[pf] = 10;
             g_getProjCalls[pf] = 0;
             char b[200];
             snprintf(b, sizeof(b), "guest: replaying shot #%u on our ship %d weapon %d (%s) at ship %d room %d",
@@ -1266,7 +1266,9 @@ HOOK_METHOD(ProjectileFactory, FireNextShot, () -> bool)
                  cooldown.first, cooldown.second, iAmmo);
         Net().Note(b);
     }
-    if (fire) g_armedUntil.erase(it);
+    // Don't disarm here: FireNextShot is also asked by other code (it's a
+    // query), and a "yes" given to them was eating the shot (2026-12-01 trace:
+    // fire=1 but nothing queued). Update() below disarms once it really fired.
     return fire;
 }
 
@@ -1280,6 +1282,12 @@ HOOK_METHOD(ProjectileFactory, Update, () -> void)
         Net().Note("guest: armed weapon (ship " + std::to_string(iShipId) + ") is being updated");
     }
     super();
+    if (IsGuestFight())
+    {
+        auto it = g_armedUntil.find(this);
+        if (it != g_armedUntil.end() && (!queuedProjectiles.empty() || cooldown.first < cooldown.second))
+            g_armedUntil.erase(it); // it fired
+    }
 }
 
 // Guest: aiming our own weapon -> tell the host (it does the real firing).
