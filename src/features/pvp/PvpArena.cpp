@@ -397,14 +397,20 @@ HOOK_METHOD(ShipAI, OnLoop, (bool hostile) -> void)
     super(hostile);
 }
 
-// ---- No crew AI either: FTL's enemy crew brain sent the guest's crew off
-// to repair on the host on its own (tested 2026-12-02: a guest crew member
-// walked 11 -> 12 -> 3 -> 1 with no order). In PvP crew only move when their
-// player says so; in-room repairing/fighting is the crew's own and still runs.
+// ---- Crew on the opponent's ship act like a player's crew: FTL's enemy
+// crew brain walked the guest's crew around on the host on its own (tested
+// 2026-12-02: 11 -> 12 -> 3 -> 1 with no order). Switching the whole crew
+// brain off also stopped them repairing (Robert, 2026-12-02). FTL runs the
+// same brain for the player's ship with bAIon off - in-room repairs and
+// fighting, no walking - so do exactly that.
 HOOK_METHOD(CrewAI, OnLoop, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CrewAI::OnLoop -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1) return;
+    if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1 && bAIon)
+    {
+        bAIon = false;
+        PvpGetSession().Note("arena: opponent ship's crew brain set to player mode (no AI walking)");
+    }
     super();
 }
 
