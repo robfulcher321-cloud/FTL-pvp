@@ -191,6 +191,7 @@ namespace
 
     // Guest: what each crew member is doing on the host (by animation).
     std::map<CrewAnimation*, uint8_t> g_crewAction;
+    bool g_loggedRepairShow = false;
 
     // Make a mirrored crew member look like the real one. FTL draws a ship-1
     // crew member as an enemy (no uniform colour layer, so humans come out
@@ -483,7 +484,13 @@ namespace
         {
             bool exists = false;
             for (Repairable *b : have) if (p.x == b->pLoc.x && p.y == b->pLoc.y) { exists = true; break; }
-            if (!exists) ship->ship.BreachSpecificHull(p.x, p.y);
+            if (!exists)
+            {
+                // Breach positions are pixels; BreachSpecificHull wants grid
+                // squares (guest never showed breaches - tested 2026-12-02).
+                Point g = ShipGraph::TranslateToGrid(p.x, p.y);
+                ship->ship.BreachSpecificHull(g.x, g.y);
+            }
         }
     }
 
@@ -1381,6 +1388,7 @@ void PvpCombatReset()
     g_lastAck = 0;
     g_guestOwnCrew.Clear();
     g_crewAction.clear();
+    g_loggedRepairShow = false;
     g_guestTheirCrew.Clear();
     g_audit[0] = AuditShip();
     g_audit[1] = AuditShip();
@@ -1682,7 +1690,16 @@ HOOK_METHOD(CrewAnimation, OnUpdate, (Pointf position, bool moving, bool fightin
     if (IsGuestFight())
     {
         auto it = g_crewAction.find(this);
-        if (it != g_crewAction.end()) repairing = !moving && !fighting && (it->second & ACT_REPAIR);
+        if (it != g_crewAction.end())
+        {
+            bool want = !moving && !fighting && (it->second & ACT_REPAIR);
+            if (want && !repairing && !g_loggedRepairShow)
+            {
+                g_loggedRepairShow = true;
+                Net().Note("guest: showing a crew member repairing because the host says so (first time this fight)");
+            }
+            repairing = want;
+        }
     }
     super(position, moving, fighting, repairing, dying, onFire);
 }
