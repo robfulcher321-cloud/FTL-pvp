@@ -865,7 +865,7 @@ namespace
         ShipManager *theirs = G_->GetShipManager(1);
         // Our own ship: take controls only when the host has applied our
         // latest wishes, otherwise our click would flicker back for a moment.
-        bool ownControls = ack >= g_intentSeq;
+        bool ownControls = g_intentSeq > 0 && ack >= g_intentSeq;
         if (mine) ApplyShipState(mine, 0, guestShip, ownControls, g_guestOwnCrew);
         if (theirs) ApplyShipState(theirs, 1, hostShip, true, g_guestTheirCrew);
     }
