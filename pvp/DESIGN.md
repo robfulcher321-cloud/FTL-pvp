@@ -114,19 +114,25 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 10)
+### Messages (protocol 11)
 
 | Message | Direction | Content |
 |---|---|---|
-| `Frame` | host → guest, every host frame (max 100/s) | host time, last Intent applied, events, both ships' state, projectile positions |
+| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, last Intent applied, both ships' state, projectile positions, events |
 | `Intent` | guest → host, on change / every 100 ms | sequence no., power per system, weapon power/autofire, doors, cloak/battery press counters; the crew roster (race, name, looks, skills, room) until the host has it |
 | `WeaponCmd` | guest → host | weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | crew number, room, slot |
 | `Loadout` | both, at fight start | weapons per slot, reactor, missiles |
 
-About 1 KB per frame, 60 frames a second: fine on a LAN, heavy for the
-internet. Before internet play, frames should be delta-encoded (most of a
-frame repeats the previous one).
+Frames are delta-encoded since 0.7.1 (protocol 11): a frame is sent as the
+byte runs that changed against the previous frame (`pvp::DeltaEncode`, the
+transport is ordered and reliable), with a checksum of the result, and as a
+whole frame once a second or whenever the delta wouldn't be smaller. Events
+sit at the end of a frame so the state before them keeps its byte positions.
+The codec is tested outside the game (20,000 random buffer pairs incl. corrupted
+input, address sanitizer clean). **Its saving in a real fight has not been
+measured yet**: the host's status line shows the average bytes per frame.
+A whole frame is about 1 KB.
 
 ### Finding problems
 
@@ -217,7 +223,7 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (build bbc3bc0, mod 0.7.0, protocol 10)
+## Status (code as of 0.7.1, protocol 11; everything below was tested on 0.7.0)
 
 Tested on Robert's PC on 2026-12-02 with two copies on one machine (two
 short fights: Nesasio vs Nesasio on the first 0.7.0 build, Nesasio vs Kestrel
@@ -249,7 +255,8 @@ work.
 | Crew death shown on the guest (dies with the animation, no clone-back) | untested (one dying crew member was re-added for a moment in the first build; fixed in code, not seen again) |
 | Cloning | crew cloned on the host pop in on the guest; no animation |
 | Drones, hacking, mind control, teleport / boarding, crew abilities, artillery, custom systems | **not done** (see the table above). Using them in a fight will look different on the two screens |
-| Internet play | not done (direct TCP; frames are ~60 KB/s) |
+| Delta-encoded frames (0.7.1) | codec tested outside the game; **not run in a fight yet** |
+| Internet play | not done (direct TCP, needs port forwarding or a VPN) |
 
 ## Milestones
 
@@ -288,4 +295,4 @@ work.
   missiles are exchanged at fight start (`Loadout`), crew by the roster; system
   levels, augments and drones are whatever the blueprint gives.
 * **Guest input lag on crew orders**: one round trip + 150 ms, by design.
-* **Bandwidth**: about 1 KB per frame, 60 frames a second.
+* **Bandwidth**: delta-encoded since 0.7.1; real figure not measured yet.

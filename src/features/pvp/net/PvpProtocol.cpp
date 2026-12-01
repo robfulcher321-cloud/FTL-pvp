@@ -47,6 +47,57 @@ const char *NameOf(MsgType t)
     return "Unknown";
 }
 
+std::vector<uint8_t> DeltaEncode(const std::vector<uint8_t> &prev, const std::vector<uint8_t> &cur)
+{
+    std::vector<uint8_t> out;
+    uint32_t n = (uint32_t)cur.size();
+    for (int i = 0; i < 4; ++i) out.push_back((uint8_t)(n >> (8 * i)));
+    size_t pos = 0;
+    while (pos < cur.size())
+    {
+        size_t same = 0;
+        while (pos + same < cur.size() && pos + same < prev.size() && cur[pos + same] == prev[pos + same] && same < 65535) ++same;
+        size_t start = pos + same, diff = 0;
+        // A changed run ends at 4 unchanged bytes in a row (a shorter gap
+        // costs less inside the run than a new run header).
+        while (start + diff < cur.size() && diff < 65535)
+        {
+            size_t q = start + diff, eq = 0;
+            while (eq < 4 && q + eq < cur.size() && q + eq < prev.size() && cur[q + eq] == prev[q + eq]) ++eq;
+            if (eq == 4) break;
+            ++diff;
+        }
+        out.push_back((uint8_t)same); out.push_back((uint8_t)(same >> 8));
+        out.push_back((uint8_t)diff); out.push_back((uint8_t)(diff >> 8));
+        out.insert(out.end(), cur.begin() + start, cur.begin() + start + diff);
+        pos = start + diff;
+    }
+    return out;
+}
+
+bool DeltaDecode(const std::vector<uint8_t> &prev, const uint8_t *delta, size_t deltaLen, std::vector<uint8_t> &out)
+{
+    out.clear();
+    if (deltaLen < 4) return false;
+    uint32_t n = 0;
+    for (int i = 0; i < 4; ++i) n |= (uint32_t)delta[i] << (8 * i);
+    if (n > (1u << 20)) return false;
+    size_t p = 4;
+    out.reserve(n);
+    while (out.size() < n)
+    {
+        if (p + 4 > deltaLen) return false;
+        size_t same = delta[p] | (delta[p + 1] << 8), diff = delta[p + 2] | (delta[p + 3] << 8);
+        p += 4;
+        if (out.size() + same > prev.size() || out.size() + same + diff > n || p + diff > deltaLen) return false;
+        if (same == 0 && diff == 0) return false;
+        out.insert(out.end(), prev.begin() + out.size(), prev.begin() + out.size() + same);
+        out.insert(out.end(), delta + p, delta + p + diff);
+        p += diff;
+    }
+    return p == deltaLen;
+}
+
 uint64_t Reader::Take(int bytes)
 {
     if (!ok || pos + bytes > data.size())

@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 10;
-static const char *const PVP_MOD_VERSION = "0.7.0";
+static const uint16_t PROTOCOL_VERSION = 11;
+static const char *const PVP_MOD_VERSION = "0.7.1";
 
 enum class MsgType : uint8_t
 {
@@ -104,6 +104,14 @@ private:
     size_t pos;
     bool ok;
 };
+
+// Byte-level delta between two buffers of the same stream (used for Frame:
+// most of a frame repeats the previous one). Format: U32 new length, then
+// runs of [U16 bytes unchanged][U16 bytes that follow, changed]. Positions
+// past the end of `prev` count as changed. The transport is ordered and
+// reliable, so "previous" is always the frame the other side just decoded.
+std::vector<uint8_t> DeltaEncode(const std::vector<uint8_t> &prev, const std::vector<uint8_t> &cur);
+bool DeltaDecode(const std::vector<uint8_t> &prev, const uint8_t *delta, size_t deltaLen, std::vector<uint8_t> &out);
 
 // Handshake payload, shared by both sides.
 struct HelloInfo

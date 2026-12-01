@@ -963,6 +963,13 @@ namespace
 
     struct ProjState { uint32_t id; int space; float x, y, heading; uint8_t flags; };
 
+    uint16_t FrameSum(const std::vector<uint8_t> &b)
+    {
+        uint32_t a = 1, c = 0; // Fletcher-style: position matters
+        for (uint8_t v : b) { a = (a + v) % 251; c = (c + a) % 251; }
+        return (uint16_t)((c << 8) | a);
+    }
+
     // ------------------------------------------------------------ shared state
 
     bool g_started = false;          // loadout sent for this fight
@@ -984,6 +991,8 @@ namespace
     uint32_t g_ackSeq = 0;
     bool g_hostRosterDone = false;
     uint32_t g_framesSent = 0;
+    uint64_t g_bytesSent = 0;
+    std::vector<uint8_t> g_hostLastBody; // previous Frame, for the delta
 
     HostShot *FindHostShot(Projectile *p)
     {
@@ -1303,9 +1312,6 @@ namespace
         if (!s0 || !s1) return;
         pvp::Writer w(MsgType::Frame);
         w.U64(pvp::NowMs()).U32(g_ackSeq);
-        w.U8((uint8_t)std::min<size_t>(g_hostEvents.size(), 255));
-        for (size_t i = 0; i < g_hostEvents.size() && i < 255; ++i) WriteEv(w, g_hostEvents[i]);
-        g_hostEvents.clear();
         WriteShipState(w, s0, 0, g_ownIds);
         WriteShipState(w, s1, 1, g_theirIds);
 
@@ -1327,7 +1333,38 @@ namespace
             WFix(w, p.y);
             w.I32((int32_t)std::lround(p.heading * 100.f)).U8(p.flags);
         }
-        Net().SendGame(w.Data());
+        // Events last: they come and go, and everything before them then
+        // keeps its place from frame to frame (see the delta below).
+        w.U8((uint8_t)std::min<size_t>(g_hostEvents.size(), 255));
+        for (size_t i = 0; i < g_hostEvents.size() && i < 255; ++i) WriteEv(w, g_hostEvents[i]);
+        g_hostEvents.clear();
+
+        // On the wire: type, U8 mode (0 = whole frame, 1 = changes against
+        // the previous frame), payload. A whole frame goes out once a second
+        // so a decoding problem can't last.
+        std::vector<uint8_t> body(w.Data().begin() + 1, w.Data().end());
+        std::vector<uint8_t> msg;
+        msg.push_back((uint8_t)MsgType::Frame);
+        bool whole = g_hostLastBody.empty() || g_framesSent % 60 == 0;
+        if (!whole)
+        {
+            std::vector<uint8_t> d = pvp::DeltaEncode(g_hostLastBody, body);
+            if (d.size() + 2 < body.size())
+            {
+                // + a check of the result, so a guest that missed a frame
+                // (it drops frames while it isn't in the fight yet) notices.
+                uint16_t sum = FrameSum(body);
+                msg.push_back(1);
+                msg.push_back((uint8_t)sum);
+                msg.push_back((uint8_t)(sum >> 8));
+                msg.insert(msg.end(), d.begin(), d.end());
+            }
+            else whole = true;
+        }
+        if (whole) { msg.push_back(0); msg.insert(msg.end(), body.begin(), body.end()); }
+        g_bytesSent += msg.size();
+        g_hostLastBody.swap(body);
+        Net().SendGame(msg);
         ++g_framesSent;
         g_anim.clear(); // recorded again during the next game frame
     }
@@ -1398,14 +1435,19 @@ namespace
         }
     }
 
-    bool ParseFrame(const std::vector<uint8_t> &raw, FrameData &f)
+    std::vector<uint8_t> g_guestLastBody; // previous Frame as decoded, for the delta
+    bool g_deltaBroken = false;
+
+    // `body` = a whole frame without the message type byte.
+    bool ParseFrame(const std::vector<uint8_t> &body, FrameData &f)
     {
+        std::vector<uint8_t> raw;
+        raw.push_back((uint8_t)MsgType::Frame);
+        raw.insert(raw.end(), body.begin(), body.end());
         pvp::Reader r(raw);
         r.Type();
         f.hostMs = r.U64();
         f.ack = r.U32();
-        f.events.resize(r.U8());
-        for (Ev &e : f.events) if (!ReadEv(r, e)) return false;
         ReadShipState(r, f.ship[0]);
         ReadShipState(r, f.ship[1]);
         f.projs.resize(r.U8());
@@ -1418,13 +1460,29 @@ namespace
             p.heading = r.I32() / 100.f;
             p.flags = r.U8();
         }
+        f.events.resize(r.U8());
+        for (Ev &e : f.events) if (!ReadEv(r, e)) return false;
         return r.Ok();
     }
 
     void GuestReceiveFrame(const std::vector<uint8_t> &raw)
     {
+        if (raw.size() < 3) return;
+        std::vector<uint8_t> body;
+        if (raw[1] == 0) body.assign(raw.begin() + 2, raw.end());
+        else if (raw.size() < 5 || g_guestLastBody.empty() || !pvp::DeltaDecode(g_guestLastBody, raw.data() + 4, raw.size() - 4, body) ||
+                 FrameSum(body) != (uint16_t)(raw[2] | (raw[3] << 8)))
+        {
+            // Wait for the next whole frame (one a second).
+            if (!g_deltaBroken) Net().Note("guest: can't decode a Frame delta - waiting for the next whole frame");
+            g_deltaBroken = true;
+            g_guestLastBody.clear();
+            return;
+        }
+        g_deltaBroken = false;
+        g_guestLastBody = body;
         FrameData f;
-        if (!ParseFrame(raw, f)) { Net().Note("guest: malformed Frame"); return; }
+        if (!ParseFrame(body, f)) { Net().Note("guest: malformed Frame"); return; }
         GuestSeeHostTime(f.hostMs);
         for (const Ev &e : f.events) if (e.kind == EV_DA) g_results[e.id] = e.hit != 0;
         g_frames.push_back(std::move(f));
@@ -1922,7 +1980,9 @@ bool g_pvpInGameLoop = false;
 std::string PvpCombatStatus()
 {
     if (!PvpArenaFighting()) return std::string();
-    if (IsHost()) return "HOST | shots " + std::to_string(g_shotsFired) + " | frames " + std::to_string(g_framesSent);
+    if (IsHost())
+        return "HOST | shots " + std::to_string(g_shotsFired) + " | frames " + std::to_string(g_framesSent) + " | " +
+               std::to_string(g_framesSent ? (int)(g_bytesSent / g_framesSent) : 0) + " B/frame";
     std::string s = "GUEST | shots " + std::to_string(g_shotsFired);
     uint64_t now = pvp::NowMs();
     if (g_haveShown)
@@ -1946,6 +2006,10 @@ void PvpCombatReset()
     g_hostEvents.clear();
     g_ackSeq = 0;
     g_framesSent = 0;
+    g_bytesSent = 0;
+    g_hostLastBody.clear();
+    g_guestLastBody.clear();
+    g_deltaBroken = false;
     g_ownIds.Clear();
     g_theirIds.Clear();
     g_anim.clear();
