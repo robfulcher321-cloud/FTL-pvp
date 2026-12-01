@@ -10,6 +10,7 @@
 // Next (milestone 4): the enemy mirrors the opponent's real ship live.
 
 #include "Global.h"
+#include <algorithm>
 #include "features/pvp/PvpGame.h"
 
 namespace
@@ -165,30 +166,35 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     super(ship); // runs CombatControl::AddEnemyShip (boss-style box) inside
     if (!IsArenaOpponent(ship)) return;
 
-    // Lay both ships out side by side from their real room-grid widths:
-    // [margin][your ship][gap][opponent][margin], centred on the 1280px screen.
-    // Horizontal positions only; vertical stays as FTL/boss view sets it.
-    const int screenWidth = 1280, gap = 60, minMargin = 10;
-    int playerW = ShipGraph::GetShipInfo(0)->shipBox.w;
-    int enemyW = ShipGraph::GetShipInfo(1)->shipBox.w;
-    int total = playerW + gap + enemyW;
+    // Lay both ships out side by side using their hull IMAGE widths (the art
+    // is wider than the room grid - measuring rooms is what cut the Kestrel off):
+    // [margin][your hull][gap][enemy window][margin], centred on the 1280px screen.
+    const int screenWidth = 1280, gap = 30, minMargin = 0;
+    const ImageDesc &pImg = shipComplete->shipManager->ship.shipImage;
+    int playerW = pImg.w;
+    int frameW = combatControl.hostileBoxFrame ? combatControl.hostileBoxFrame->rect.w : 560;
+    int total = playerW + gap + frameW;
     int left = (screenWidth - total) / 2;
-    if (left < minMargin) left = minMargin; // too wide to fit: keep the left edge on screen
+    if (left < minMargin) left = minMargin;
 
-    shipPosition.x = left + shipComplete->shipManager->ship.horizontal_shift;
+    // Player hull image left edge = shipPosition.x + pImg.x
+    shipPosition.x = left - pImg.x + shipComplete->shipManager->ship.horizontal_shift;
     combatControl.playerShipPosition.x = shipPosition.x;
     space->shipPosition.x = shipPosition.x;
 
-    int enemyLeft = left + playerW + gap;
-    combatControl.position.x = enemyLeft - combatControl.targetPosition.x;
+    // Enemy window left edge = combatControl.position.x + boxPosition.x
+    int frameLeft = left + playerW + gap;
+    combatControl.position.x = frameLeft - combatControl.boxPosition.x;
+
+    char buf[220];
+    snprintf(buf, sizeof(buf), "arena: layout player_img_w=%d frame_w=%d left=%d frame_left=%d frame_right=%d %s",
+             playerW, frameW, left, frameLeft, frameLeft + frameW,
+             (left + total <= screenWidth) ? "fits" : "TOO WIDE (overlaps)");
+    PvpGetSession().Note(buf);
 
     ftlButton.bBossFight = true;
     shipStatus.bBossFight = true;
 
-    char buf[200];
-    snprintf(buf, sizeof(buf), "arena: layout player_w=%d enemy_w=%d left=%d enemy_left=%d enemy_right=%d %s",
-             playerW, enemyW, left, enemyLeft, enemyLeft + enemyW, (left + total <= screenWidth) ? "fits" : "TOO WIDE");
-    PvpGetSession().Note(buf);
 }
 
 HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
@@ -197,11 +203,34 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     super(ship);
     if (!IsArenaOpponent(ship)) return;
 
+    boss_visual = true;
     boxPosition.x = 5;
     boxPosition.y = 7;
-    targetPosition.x = boxPosition.x + 261 - ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w / 2;
-    targetPosition.y = boxPosition.y + 120;
-    boss_visual = true;
+
+    // The enemy window's frame has a mask: anything outside it is hidden.
+    // FTL sizes it for enemy ships (~520 px wide), so a player ship's hull
+    // gets cut off at both ends. Replace it with a frame sized to the
+    // opponent's actual hull image. (The old frame is left alone rather than
+    // deleted, in case FTL still holds a pointer to it.)
+    const ImageDesc &img = ship->shipManager->ship.shipImage;
+    const int pad = 20;
+    Globals::Rect old;
+    old.x = 0; old.y = 0; old.w = 522; old.h = 400;
+    if (hostileBoxFrame) old = hostileBoxFrame->rect;
+    int frameW = img.w + 2 * pad;
+    int frameH = std::max(old.h, img.h + 2 * pad);
+    hostileBoxFrame = new WindowFrame(old.x, old.y, frameW, frameH);
+
+    // Put the hull image's left edge `pad` px inside the frame, vertically centred.
+    targetPosition.x = boxPosition.x + pad - img.x;
+    targetPosition.y = boxPosition.y + (frameH - img.h) / 2 - img.y;
+
+    char buf[220];
+    snprintf(buf, sizeof(buf),
+             "arena: enemy frame old=%d,%d %dx%d new=%dx%d hull_img=%dx%d at %d,%d rooms_w=%d target=%d,%d",
+             old.x, old.y, old.w, old.h, frameW, frameH, img.w, img.h, img.x, img.y,
+             ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w, targetPosition.x, targetPosition.y);
+    PvpGetSession().Note(buf);
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror

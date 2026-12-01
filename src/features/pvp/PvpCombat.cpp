@@ -129,13 +129,46 @@ namespace
         }
     }
 
+    bool EncodePoint(ShipManager *ship, const Pointf &p, ShotPoint &out)
+    {
+        int room = ship->GetSelectedRoom((int)p.x, (int)p.y, true);
+        if (room < 0) room = 0; // aimed between rooms: anchor to room 0, keep the offset
+        Pointf c = ship->GetRoomCenter(room);
+        out.room = room;
+        out.dx = p.x - c.x;
+        out.dy = p.y - c.y;
+        return true;
+    }
+
+    Pointf DecodePoint(ShipManager *ship, const ShotPoint &sp)
+    {
+        Pointf c = ship->GetRoomCenter(sp.room);
+        return Pointf(c.x + sp.dx, c.y + sp.dy);
+    }
+
+    void ZeroDamage(Damage &d)
+    {
+        d.iDamage = 0;
+        d.iShieldPiercing = 0;
+        d.fireChance = 0;
+        d.breachChance = 0;
+        d.stunChance = 0;
+        d.iIonDamage = 0;
+        d.iSystemDamage = 0;
+        d.iPersDamage = 0;
+        d.bHullBuster = false;
+        d.bLockdown = false;
+        d.crystalShard = false;
+        d.iStun = 0;
+    }
+
     // Start point for an incoming shot: far out on the right-hand side (where
     // the opponent is), +/-15 degrees. CalibrateIncoming fixes the distance.
     Pointf FarStart(const Pointf &target)
     {
-        const float far = 1200.f;
+        const float startDistance = 1200.f; // ("far" is a macro in Windows headers)
         float angle = ((random32() % 31) - 15) * 0.01745329f;
-        return Pointf(target.x + far * std::cos(angle), target.y + far * std::sin(angle));
+        return Pointf(target.x + startDistance * std::cos(angle), target.y + startDistance * std::sin(angle));
     }
 
     void SpawnIncomingShot(const std::string &weaponName, const std::string &type, const std::vector<ShotPoint> &pts,
