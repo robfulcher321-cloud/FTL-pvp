@@ -16,7 +16,7 @@ import sys
 from collections import defaultdict
 
 LINE = re.compile(r"^\[(\d+)\]\[([0-9A-F]+)\] (.*)$")
-SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull) (\d+)(?: (.*?))? = (-?\d+)$")
+SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull|door|cloak|battery) (\d+)(?: (.*?))? = (-?\d+)$")
 GHOST = re.compile(r"^guest: ghost #(\d+) landed ([+-]\d+) ms vs host")
 LATE = re.compile(r"^guest: ghost #(\d+) reached its target before")
 

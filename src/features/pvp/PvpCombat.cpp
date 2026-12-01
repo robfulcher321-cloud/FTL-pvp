@@ -250,7 +250,7 @@ namespace
     //   U8 shieldLayers, shieldMax, super, superMax; U16 charge x1000
     //   U8 nRooms; U8 oxygen % per room
     //   U8 nCrew; per crew Str species, I32 room, U8 slot, U16 hp x10, U16 maxHp x10
-    //   U8 cloakOn, U8 cloaked
+    //   U8 cloakOn, U8 cloaked, U8 batteryOn
     //   U8 nDoors; U8 open per door
     //   U8 nRooms; U8 fires per room
     //   U8 nBreaches; I32 x, I32 y each
@@ -267,7 +267,7 @@ namespace
         float charge = 0.f;
         std::vector<int> o2;
         std::vector<RemoteCrew> crew;
-        bool cloakOn = false, cloaked = false;
+        bool cloakOn = false, cloaked = false, batteryOn = false;
         std::vector<int> doors, fires;
         std::vector<Point> breaches;
         std::vector<WeaponState> weapons;
@@ -306,7 +306,8 @@ namespace
             w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId))
              .U16((uint16_t)(std::max(0.f, c->health.first) * 10.f)).U16((uint16_t)(c->health.second * 10.f));
 
-        w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0);
+        w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0)
+         .U8(me->batterySystem && me->batterySystem->bTurnedOn ? 1 : 0);
 
         const std::vector<Door*> &doors = me->ship.vDoorList;
         w.U8(Clamp8((int)doors.size()));
@@ -357,6 +358,7 @@ namespace
         }
         s.cloakOn = r.U8() != 0;
         s.cloaked = r.U8() != 0;
+        s.batteryOn = r.U8() != 0;
         s.doors.resize(r.U8());
         for (int &d : s.doors) d = r.U8();
         s.fires.resize(r.U8());
@@ -450,15 +452,24 @@ namespace
         bool roster = shipId != 0 || LastAck() >= 1;
         crew.Apply(ship, shipId, s.crew, true, controls, roster, "guest");
 
-        if (ship->cloakSystem)
+        // Cloak and doors on our own ship are our own buttons: like power,
+        // take the host's word only once it has seen our latest Intent.
+        if (ship->cloakSystem && controls)
         {
             ship->cloakSystem->bTurnedOn = s.cloakOn;
             ship->ship.bCloaked = s.cloaked;
         }
 
         std::vector<Door*> &doors = ship->ship.vDoorList;
-        if (doors.size() == s.doors.size())
-            for (size_t i = 0; i < doors.size(); ++i) if (doors[i]) doors[i]->bOpen = s.doors[i] != 0;
+        if (controls && doors.size() == s.doors.size())
+            for (size_t i = 0; i < doors.size(); ++i)
+            {
+                Door *d = doors[i];
+                bool open = s.doors[i] != 0;
+                if (!d || d->bOpen == open) continue;
+                if (open) d->Open(); else d->Close(); // plays the animation
+                d->bOpen = open;
+            }
 
         ApplyFires(ship, s.fires);
         ApplyBreaches(ship, s.breaches);
@@ -598,6 +609,7 @@ namespace
     struct Timed { uint64_t hostMs; std::vector<uint8_t> frame; };
     std::deque<Timed> g_worldBuf, g_shotBuf;
     uint32_t g_intentSeq = 0;
+    uint8_t g_cloakPresses = 0, g_batteryPresses = 0; // guest: button presses so far (wrap at 256)
     std::vector<uint8_t> g_lastIntentBody;
     uint32_t g_lastAck = 0;
     uint32_t LastAck() { return g_lastAck; }
@@ -608,7 +620,8 @@ namespace
     {
         std::map<std::string, int> crewRoom;
         std::map<int, int> power;
-        int shields = -1, hull = -1;
+        int shields = -1, hull = -1, cloak = -1, battery = -1;
+        std::vector<int> doors;
     };
     AuditShip g_audit[2];
 
@@ -650,6 +663,30 @@ namespace
             snprintf(b, sizeof(b), "sync: %s ship %d shield 0 layers = %d", who, hostId, a.shields);
             Net().Note(b);
         }
+        const std::vector<Door*> &doors = ship->ship.vDoorList;
+        a.doors.resize(doors.size(), -1);
+        for (size_t i = 0; i < doors.size(); ++i)
+        {
+            int open = doors[i] && doors[i]->bOpen ? 1 : 0;
+            if (open == a.doors[i]) continue;
+            a.doors[i] = open;
+            snprintf(b, sizeof(b), "sync: %s ship %d door %d open = %d", who, hostId, (int)i, open);
+            Net().Note(b);
+        }
+        int cloak = ship->cloakSystem && ship->cloakSystem->bTurnedOn ? 1 : 0;
+        if (ship->cloakSystem && cloak != a.cloak)
+        {
+            a.cloak = cloak;
+            snprintf(b, sizeof(b), "sync: %s ship %d cloak 0 on = %d", who, hostId, cloak);
+            Net().Note(b);
+        }
+        int battery = ship->batterySystem && ship->batterySystem->bTurnedOn ? 1 : 0;
+        if (ship->batterySystem && battery != a.battery)
+        {
+            a.battery = battery;
+            snprintf(b, sizeof(b), "sync: %s ship %d battery 0 on = %d", who, hostId, battery);
+            Net().Note(b);
+        }
         if (ship->ship.hullIntegrity.first != a.hull)
         {
             a.hull = ship->ship.hullIntegrity.first;
@@ -683,6 +720,8 @@ namespace
 
     struct WantPower { int type, power; };
     std::vector<WantPower> g_wantPower; // guest's latest wishes for its systems
+    std::vector<int> g_hostDoorWish;     // guest's door buttons as last applied
+    uint8_t g_hostCloakSeen = 0, g_hostBatterySeen = 0;
 
     // Something in FTL re-powers an AI ship's systems on its own (seen: the
     // guest turns engines down to 1 and the host's copy is back at 2 within a
@@ -703,6 +742,69 @@ namespace
         }
     }
 
+    // Doors are edge-triggered: only a door the guest actually toggled is
+    // touched, so the fight (hacking, lockdown...) keeps the final say.
+    void HostApplyDoors(ShipManager *ship, const std::vector<int> &wish)
+    {
+        std::vector<Door*> &doors = ship->ship.vDoorList;
+        if (wish.size() != doors.size())
+        {
+            Net().Note("host: guest door list size " + std::to_string(wish.size()) + " != " + std::to_string(doors.size()));
+            return;
+        }
+        bool first = g_hostDoorWish.size() != wish.size();
+        for (size_t i = 0; i < doors.size(); ++i)
+        {
+            if (!first && g_hostDoorWish[i] == wish[i]) continue;
+            Door *d = doors[i];
+            if (!d) continue;
+            bool open = wish[i] != 0;
+            if (d->bOpen != open)
+            {
+                if (open) d->Open(); else d->Close();
+                if (!first) Net().Note("host: guest door " + std::to_string(i) + (open ? " opened" : " closed") +
+                                       (d->bOpen == open ? "" : " (refused)"));
+            }
+        }
+        g_hostDoorWish = wish;
+    }
+
+    // Cloak / battery: the guest counts its presses; each new one is a press here.
+    void HostApplyPresses(ShipManager *ship, uint8_t cloak, uint8_t battery)
+    {
+        if (cloak != g_hostCloakSeen)
+        {
+            g_hostCloakSeen = cloak;
+            CloakingSystem *cs = ship->cloakSystem;
+            if (!cs) Net().Note("host: guest pressed cloak but has none");
+            else if (cs->bTurnedOn) Net().Note("host: guest pressed cloak (already on)");
+            else if (!cs->Ready()) Net().Note("host: guest pressed cloak (not ready - refused)");
+            else
+            {
+                cs->SetTurnedOn(true);
+                Net().Note(std::string("host: guest cloak ") + (cs->bTurnedOn ? "on" : "refused"));
+            }
+        }
+        if (battery != g_hostBatterySeen)
+        {
+            g_hostBatterySeen = battery;
+            BatterySystem *bs = ship->batterySystem;
+            if (!bs) Net().Note("host: guest pressed battery but has none");
+            else if (bs->bTurnedOn) Net().Note("host: guest pressed battery (already on)");
+            else if (bs->GetLocked() || !bs->Functioning()) Net().Note("host: guest pressed battery (not ready - refused)");
+            else
+            {
+                // What BatteryBox::MouseClick -> BatterySystem's switch does
+                // (not exported): on, locked while running, 30 s, +2 power per bar.
+                bs->bTurnedOn = true;
+                bs->LockSystem(-1);
+                bs->timer.Start(30);
+                if (PowerManager *pm = PowerManager::GetPowerManager(1)) pm->SetBatteryPower(bs->GetEffectivePower() * 2);
+                Net().Note("host: guest battery on");
+            }
+        }
+    }
+
     void HostApplyIntent(pvp::Reader &r)
     {
         uint32_t seq = r.U32();
@@ -713,6 +815,9 @@ namespace
         for (WantWeapon &w : weapons) { w.powered = r.U8() != 0; w.autofire = r.U8() != 0; }
         std::vector<RemoteCrew> crew(r.U8());
         for (RemoteCrew &c : crew) { c.species = r.Str(); c.room = r.I32(); c.slot = r.U8(); c.health = c.maxHealth = 0.f; }
+        std::vector<int> doorWish(r.U8());
+        for (int &d : doorWish) d = r.U8();
+        uint8_t cloakPresses = r.U8(), batteryPresses = r.U8();
         if (!r.Ok()) { Net().Note("host: malformed Intent"); return; }
 
         ShipManager *ship = G_->GetShipManager(1);
@@ -739,6 +844,9 @@ namespace
         // decides who's alive - a late Intent must never revive anyone.
         g_hostCrew.Apply(ship, 1, crew, false, true, !g_hostRosterDone, "host");
         g_hostRosterDone = true;
+
+        HostApplyDoors(ship, doorWish);
+        HostApplyPresses(ship, cloakPresses, batteryPresses);
         g_ackSeq = seq;
     }
 
@@ -825,6 +933,10 @@ namespace
         std::vector<CrewMember*> crew = OwnCrew(me, 0);
         w.U8(Clamp8((int)crew.size()));
         for (CrewMember *c : crew) w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId));
+        const std::vector<Door*> &doors = me->ship.vDoorList;
+        w.U8(Clamp8((int)doors.size()));
+        for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
+        w.U8(g_cloakPresses).U8(g_batteryPresses);
         return w.Data();
     }
 
@@ -1162,6 +1274,9 @@ void PvpCombatReset()
     g_hostCrew.Clear();
     g_hostRosterDone = false;
     g_wantPower.clear();
+    g_hostDoorWish.clear();
+    g_hostCloakSeen = g_hostBatterySeen = 0;
+    g_cloakPresses = g_batteryPresses = 0;
     g_ghosts.clear();
     g_pendingIds.clear();
     g_armedUntil.clear();
@@ -1436,4 +1551,39 @@ HOOK_METHOD(ShipManager, GetDodged, () -> bool)
             return false;
         }
     return false; // nothing on the guest's screen dodges on its own
+}
+
+// Guest: cloak / battery buttons on our own ship. FTL switches them on
+// locally right away (so the bar and the extra power feel instant); the
+// press also goes to the host, which runs the real one.
+static void GuestCountPress(bool battery, bool wasOn)
+{
+    if (!IsGuestFight()) return;
+    ShipManager *me = G_->GetShipManager(0);
+    if (!me) return;
+    bool nowOn = battery ? (me->batterySystem && me->batterySystem->bTurnedOn) : (me->cloakSystem && me->cloakSystem->bTurnedOn);
+    if (wasOn || !nowOn) return;
+    if (battery) ++g_batteryPresses; else ++g_cloakPresses;
+    Net().Note(std::string("guest: pressed ") + (battery ? "battery" : "cloak"));
+    GuestSendIntent(true);
+}
+
+HOOK_METHOD(CloakingBox, MouseClick, (bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD -> CloakingBox::MouseClick -> Begin (PvpCombat.cpp)\n")
+    ShipManager *me = G_->GetShipManager(0);
+    bool wasOn = me && me->cloakSystem && me->cloakSystem->bTurnedOn;
+    bool ret = super(force);
+    GuestCountPress(false, wasOn);
+    return ret;
+}
+
+HOOK_METHOD(BatteryBox, MouseClick, (bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD -> BatteryBox::MouseClick -> Begin (PvpCombat.cpp)\n")
+    ShipManager *me = G_->GetShipManager(0);
+    bool wasOn = me && me->batterySystem && me->batterySystem->bTurnedOn;
+    bool ret = super(force);
+    GuestCountPress(true, wasOn);
+    return ret;
 }
