@@ -84,7 +84,9 @@ checks). Milestone 3.
    in game 2026-12-01.
 2. **Arena** — starting a new run while connected announces your ship; a
    hostile copy of the opponent's ship spawns at your beacon; the jump map is
-   locked. Enemy is still FTL's AI. ← current
+   locked. ✅ tested in game 2026-12-01 (spawn waited for unpause - fixed).
+   Follow-up build: boss-style wide view, enemy AI off, spawn while paused,
+   pausing blocked (milestone 3 folded in). ← current
 3. **No pause** — game time keeps running through menus and pause.
 4. **Puppet enemy + shared IDs** — disable enemy AI; mirror opponent's ship
    state (hull, systems, power, shields, weapons) onto it; assign shared IDs.
@@ -113,6 +115,10 @@ checks). Milestone 3.
   confirm_report_crash"). Hyperspace's crash detector sees the first copy's
   "running" flag and assumes a crash; the text is missing from the installed
   game data. Harmless: click the right-hand button (Skip).
+* **Pause blocking is partial by design of FTL's code:** `SetPaused(true)` is
+  ignored and `IsPaused()` reports false during arena runs. If some FTL path
+  sets the pause flag directly, the "PAUSED" banner may show while the game
+  keeps running.
 * **Arena enemy is generated, not copied.** It uses FTL's enemy generator on
   the opponent's ship blueprint, so its weapons/systems/power can differ from
   what the opponent actually has (and are scaled for sector 1). Milestone 4

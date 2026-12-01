@@ -8,3 +8,6 @@ pvp::Session &PvpGetSession();
 
 // One-line arena status for the on-screen overlay (empty when not in an arena).
 std::string PvpArenaStatus();
+
+// Arena per-frame update; runs even while FTL is paused.
+void PvpArenaTick();

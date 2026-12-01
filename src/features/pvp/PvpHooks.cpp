@@ -50,6 +50,7 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
     LOG_HOOK("HOOK_METHOD -> CApp::OnLoop -> Begin (PvpHooks.cpp)\n")
     super();
     g_session.Tick();
+    PvpArenaTick();
 }
 
 // The cursor is drawn last, so drawing just before it puts our status on top.
