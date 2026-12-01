@@ -155,6 +155,25 @@ namespace
 
     int CrewDestRoom(CrewMember *c) { return c->currentSlot.roomId >= 0 ? c->currentSlot.roomId : c->iRoomId; }
 
+    // The square a crew member is standing on / walking to, as a slot number
+    // in its room. FTL's currentSlot isn't always where they actually end up
+    // (Robert, 2026-12-02: crew stood on different squares on the two
+    // screens), so use the real destination point.
+    int CrewDestSlot(CrewMember *c)
+    {
+        int room = CrewDestRoom(c);
+        ShipManager *ship = G_->GetShipManager(c->currentShipId);
+        if (ship && room >= 0 && room < (int)ship->ship.vRoomList.size() && ship->ship.vRoomList[room])
+        {
+            Room *r = ship->ship.vRoomList[room];
+            int w = r->rect.w / 35, h = r->rect.h / 35;
+            int tx = (int)std::floor((c->x_destination - r->rect.x) / 35.f);
+            int ty = (int)std::floor((c->y_destination - r->rect.y) / 35.f);
+            if (w > 0 && tx >= 0 && ty >= 0 && tx < w && ty < h) return ty * w + tx;
+        }
+        return c->currentSlot.slotId;
+    }
+
     // ------------------------------------------------------------ crew mirroring
 
     struct RemoteCrew
@@ -363,8 +382,15 @@ namespace
                 std::pair<int, int> want(rc.room, rc.slot);
                 auto it = orders.find(rc.id);
                 bool newOrder = it == orders.end() || it->second != want;
-                if ((newOrder && (CrewDestRoom(c) != rc.room || c->currentSlot.slotId != rc.slot)) || CrewDestRoom(c) != rc.room)
+                if ((newOrder && (CrewDestRoom(c) != rc.room || CrewDestSlot(c) != rc.slot)) || CrewDestRoom(c) != rc.room)
+                {
                     c->MoveToRoom(rc.room, rc.slot, true);
+                    int got = CrewDestSlot(c);
+                    if (got != rc.slot || CrewDestRoom(c) != rc.room)
+                        Net().Note(std::string("crew: ") + who + " ship " + std::to_string(shipId) + " crew #" + std::to_string(rc.id) +
+                                   " asked for room " + std::to_string(rc.room) + " square " + std::to_string(rc.slot) +
+                                   ", FTL gave room " + std::to_string(CrewDestRoom(c)) + " square " + std::to_string(got));
+                }
                 orders[rc.id] = want;
             }
         }
@@ -434,7 +460,7 @@ namespace
         w.U8(Clamp8((int)crew.size()));
         for (CrewMember *c : crew)
         {
-            w.U16(ids.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId))
+            w.U16(ids.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(CrewDestSlot(c)))
              .U16((uint16_t)(std::max(0.f, c->health.first) * 10.f)).U16((uint16_t)(c->health.second * 10.f));
             WriteCrewLooks(w, c);
             w.U8(c->Repairing() ? ACT_REPAIR : 0);
@@ -778,7 +804,7 @@ namespace
     // ---- sync audit (host numbering on both sides)
     struct AuditShip
     {
-        std::map<std::string, int> crewRoom;
+        std::map<std::string, int> crewRoom, crewSlot;
         std::map<int, int> power;
         int shields = -1, hull = -1, cloak = -1, battery = -1;
         std::vector<int> doors;
@@ -803,6 +829,16 @@ namespace
             {
                 a.crewRoom[key] = c->iRoomId;
                 snprintf(b, sizeof(b), "sync: %s ship %d crew %d %s room = %d", who, hostId, k, c->species.c_str(), c->iRoomId);
+                Net().Note(b);
+            }
+            // Which square they end up on (only once they've stopped walking).
+            bool still = std::fabs(c->x - c->x_destination) < 1.f && std::fabs(c->y - c->y_destination) < 1.f;
+            int slot = CrewDestSlot(c);
+            auto st = a.crewSlot.find(key);
+            if (still && (st == a.crewSlot.end() || st->second != slot))
+            {
+                a.crewSlot[key] = slot;
+                snprintf(b, sizeof(b), "sync: %s ship %d crew %d %s square = %d", who, hostId, k, c->species.c_str(), slot);
                 Net().Note(b);
             }
         }
@@ -1092,7 +1128,7 @@ namespace
         for (int i = 0; i < nw; ++i) w.U8((*ws)[i] && (*ws)[i]->powered ? 1 : 0).U8((*ws)[i] && (*ws)[i]->autoFiring ? 1 : 0);
         std::vector<CrewMember*> crew = OwnCrew(me, 0);
         w.U8(Clamp8((int)crew.size()));
-        for (CrewMember *c : crew) { w.U16(g_ownIds.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId)); WriteCrewLooks(w, c); }
+        for (CrewMember *c : crew) { w.U16(g_ownIds.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(CrewDestSlot(c))); WriteCrewLooks(w, c); }
         const std::vector<Door*> &doors = me->ship.vDoorList;
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
