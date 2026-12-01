@@ -393,7 +393,16 @@ HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
 HOOK_METHOD(ShipAI, OnLoop, (bool hostile) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> ShipAI::OnLoop -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1) return;
+    if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1)
+    {
+        // FTL runs a ship's crew brain from here (FTLGame.exe 0x601317), so
+        // blocking the ship AI also stopped the opponent's crew from ever
+        // repairing or fighting (Robert, 2026-12-02: a crew member stood in
+        // a damaged engine room and never repaired). The host keeps the
+        // crew brain; PvpCombat.cpp makes it treat them as a player's crew.
+        if (PvpGetSession().IsHost()) crewAI.OnLoop();
+        return;
+    }
     super(hostile);
 }
 

@@ -1710,6 +1710,10 @@ namespace
     void GuestTick()
     {
         uint64_t now = pvp::NowMs();
+        // First: anything the player just changed on our own ship goes out
+        // (and bumps the Intent number), so the frame shown below doesn't
+        // write the host's older value back over a fresh click.
+        GuestSendIntent(false);
         if (g_haveOffset)
         {
             // The host moment we show now.
@@ -1737,7 +1741,6 @@ namespace
                 GuestShowFrame(g_shown, next, alpha);
             }
         }
-        GuestSendIntent(false);
     }
 
     bool IsArmed(ProjectileFactory *pf)
@@ -1770,11 +1773,15 @@ namespace
         char b[200];
         // Crew are named by race + count (the two games may list them in a
         // different order).
-        std::map<std::string, int> seen;
+        // Crew are named by their crew number (the same on both sides).
+        CrewIds &ids = (localId == 0) ? g_ownIds : g_theirIds;
         for (CrewMember *c : OwnCrew(ship, localId))
         {
-            int k = seen[c->species]++;
-            std::string key = c->species + "#" + std::to_string(k);
+            auto idIt = ids.idOf.find(c);
+            if (idIt == ids.idOf.end() || idIt->second >= 0x8000) continue;
+            // Host ship 1's crew carry the guest's numbers and vice versa: tell them apart.
+            int k = idIt->second;
+            std::string key = std::to_string(k);
             auto it = a.crewRoom.find(key);
             if (it == a.crewRoom.end() || it->second != c->iRoomId)
             {
