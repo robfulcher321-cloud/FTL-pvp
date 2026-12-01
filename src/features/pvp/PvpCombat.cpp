@@ -663,6 +663,10 @@ namespace
             for (size_t i = 0; i < remote.size(); ++i)
             {
                 if (paired[i]) continue;
+                // The host lists a dying crew member (health 0) until its
+                // death animation ends; ours is already dead - don't make
+                // a new one for it.
+                if (remote[i].health <= 0.f) continue;
                 CrewMember *c = ship->AddCrewMemberFromString("", remote[i].species, false, remote[i].room, true, remote[i].male);
                 if (!c) continue;
                 paired[i] = c;
@@ -1547,6 +1551,11 @@ namespace
             else p->target = ep.t1;
             p->entryAngle = ep.entryAngle;
             SafeDamage(p->damage);
+            // A beam or bomb copy runs on FTL's own clock here, not at a
+            // replayed moment, so it must not touch the hull at all: it
+            // destroyed the guest's copy of a ship one hit before the host's
+            // fight did (tested 2026-12-02). The hull follows the host's.
+            if (ep.kind != PK_SHOT) { p->damage.iDamage = 0; p->damage.bHullBuster = false; }
             PR_EX(p)->customDamage.Clear();
             g_ghosts.push_back(Ghost{p, ep.id, pf, ep.kind, false, false, now});
             ++g_shotsFired;
@@ -1605,11 +1614,16 @@ namespace
             p->missed = false;
         }
         bool wasDying = p->startedDeath;
+        // The replayed hit shows its damage number, but only the host's state
+        // (written right after this) may bring a hull to zero.
+        ship->ship.hullIntegrity.first += 1000;
         g_replay.ghost = g;
         g_replay.ev = &e;
         g_replay.ship = ship;
         p->HS_CollisionCheck(&ship->_collideable);
         g_replay = Replay();
+        ship->ship.hullIntegrity.first -= 1000;
+        if (ship->ship.hullIntegrity.first < 1) ship->ship.hullIntegrity.first = 1;
         // Did FTL show what the host saw?
         bool ok = true;
         if (e.kind == EV_DA) ok = e.hit ? (p->startedDeath && !wasDying) : p->missed;
