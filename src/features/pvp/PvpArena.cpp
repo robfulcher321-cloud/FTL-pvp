@@ -32,6 +32,7 @@ namespace
         g_myShip.clear();
         g_spawnedShip.clear();
         g_problem.clear();
+        PvpCombatReset();
     }
 
     bool SpawnOpponent(WorldManager *world, const std::string &blueprint)
@@ -64,6 +65,8 @@ namespace
     }
 }
 
+bool PvpArenaFighting() { return g_state == ArenaState::Fighting; }
+
 std::string PvpArenaStatus()
 {
     switch (g_state)
@@ -72,7 +75,7 @@ std::string PvpArenaStatus()
     case ArenaState::WaitingForOpponent:
         if (!g_problem.empty()) return "Arena: " + g_problem;
         return "Arena: waiting for opponent to start a run...";
-    case ArenaState::Fighting: return "Arena: vs " + g_spawnedShip + " (AI off - live control coming next)";
+    case ArenaState::Fighting: return "Arena: vs " + g_spawnedShip + " (live: weapons + hull)";
     }
     return std::string();
 }
@@ -137,6 +140,7 @@ void PvpArenaTick()
     g_spawnedShip = opponentShip; // set first: the display hooks below check it during CreateShip
     if (SpawnOpponent(world, opponentShip))
     {
+        PvpCombatReset();
         g_state = ArenaState::Fighting;
     }
     else
@@ -158,15 +162,33 @@ static bool IsArenaOpponent(CompleteShip *ship)
 HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::AddEnemyShip -> Begin (PvpArena.cpp)\n")
-    super(ship);
+    super(ship); // runs CombatControl::AddEnemyShip (boss-style box) inside
     if (!IsArenaOpponent(ship)) return;
 
-    shipPosition.x = 150 + shipComplete->shipManager->ship.horizontal_shift;
+    // Lay both ships out side by side from their real room-grid widths:
+    // [margin][your ship][gap][opponent][margin], centred on the 1280px screen.
+    // Horizontal positions only; vertical stays as FTL/boss view sets it.
+    const int screenWidth = 1280, gap = 60, minMargin = 10;
+    int playerW = ShipGraph::GetShipInfo(0)->shipBox.w;
+    int enemyW = ShipGraph::GetShipInfo(1)->shipBox.w;
+    int total = playerW + gap + enemyW;
+    int left = (screenWidth - total) / 2;
+    if (left < minMargin) left = minMargin; // too wide to fit: keep the left edge on screen
+
+    shipPosition.x = left + shipComplete->shipManager->ship.horizontal_shift;
     combatControl.playerShipPosition.x = shipPosition.x;
     space->shipPosition.x = shipPosition.x;
+
+    int enemyLeft = left + playerW + gap;
+    combatControl.position.x = enemyLeft - combatControl.targetPosition.x;
+
     ftlButton.bBossFight = true;
     shipStatus.bBossFight = true;
-    PvpGetSession().Note("arena: wide view on (player ship moved left)");
+
+    char buf[200];
+    snprintf(buf, sizeof(buf), "arena: layout player_w=%d enemy_w=%d left=%d enemy_left=%d enemy_right=%d %s",
+             playerW, enemyW, left, enemyLeft, enemyLeft + enemyW, (left + total <= screenWidth) ? "fits" : "TOO WIDE");
+    PvpGetSession().Note(buf);
 }
 
 HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
@@ -180,21 +202,6 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     targetPosition.x = boxPosition.x + 261 - ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w / 2;
     targetPosition.y = boxPosition.y + 120;
     boss_visual = true;
-
-    // Player ships are wider than enemy ships. If the opponent would run off
-    // the right edge of the 1280px screen, slide the whole enemy panel left
-    // (the player ship was already moved left in CommandGui::AddEnemyShip).
-    const int screenWidth = 1280;
-    const int margin = 60; // hull art extends past the room grid
-    int shipWidth = ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox.w;
-    int rightEdge = position.x + targetPosition.x + shipWidth + margin;
-    int shift = rightEdge > screenWidth ? rightEdge - screenWidth : 0;
-    position.x -= shift;
-
-    char buf[160];
-    snprintf(buf, sizeof(buf), "arena: enemy view ship_w=%d panel_x=%d target_x=%d shifted_left=%d",
-             shipWidth, position.x, targetPosition.x, shift);
-    PvpGetSession().Note(buf);
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror

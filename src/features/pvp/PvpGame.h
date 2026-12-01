@@ -11,3 +11,11 @@ std::string PvpArenaStatus();
 
 // Arena per-frame update; runs even while FTL is paused.
 void PvpArenaTick();
+
+// True once the opponent's copy has spawned and the fight is on.
+bool PvpArenaFighting();
+
+// Live combat (PvpCombat.cpp).
+void PvpCombatTick();
+void PvpCombatReset();
+std::string PvpCombatStatus();

@@ -51,6 +51,7 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
     super();
     g_session.Tick();
     PvpArenaTick();
+    PvpCombatTick();
 }
 
 // The cursor is drawn last, so drawing just before it puts our status on top.
@@ -76,6 +77,12 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
         {
             CSurface::GL_SetColor(GL_Color(0.6f, 0.85f, 1.f, 1.f));
             freetype::easy_printRightAlign(10, 1275.f, 36.f, arena);
+        }
+        std::string combat = PvpCombatStatus();
+        if (!combat.empty())
+        {
+            CSurface::GL_SetColor(GL_Color(0.6f, 0.85f, 1.f, 1.f));
+            freetype::easy_printRightAlign(10, 1275.f, 52.f, combat);
         }
         CSurface::GL_SetColor(COLOR_WHITE);
     }

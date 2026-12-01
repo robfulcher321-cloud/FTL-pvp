@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 2;
-static const char *const PVP_MOD_VERSION = "0.2.0";
+static const uint16_t PROTOCOL_VERSION = 3;
+static const char *const PVP_MOD_VERSION = "0.3.0";
 
 enum class MsgType : uint8_t
 {
@@ -34,7 +34,14 @@ enum class MsgType : uint8_t
     Bye = 6,         // command: clean disconnect (+ reason)
     ArenaShip = 7,   // command: I started an arena run with this ship (blueprint id)
     ArenaLeave = 8,  // command: I left the arena (back to menu / run ended)
+
+    // ---- Game messages (9+). The session only routes these; PvpArena.cpp
+    // encodes/decodes them. See pvp/DESIGN.md "ownership rule".
+    Fire = 9,        // command: I fired weapon W at rooms R(+offsets) of YOUR ship - you resolve it
+    ShipState = 10,  // state:   my real ship's state (hull, ...) for your puppet copy
 };
+
+static const uint8_t FIRST_GAME_MSG = 9;
 
 enum class Delivery { Command, State };
 Delivery DeliveryOf(MsgType t);
@@ -48,6 +55,7 @@ public:
     Writer &U16(uint16_t v) { for (int i = 0; i < 2; ++i) buf.push_back((uint8_t)(v >> (8 * i))); return *this; }
     Writer &U32(uint32_t v) { for (int i = 0; i < 4; ++i) buf.push_back((uint8_t)(v >> (8 * i))); return *this; }
     Writer &U64(uint64_t v) { for (int i = 0; i < 8; ++i) buf.push_back((uint8_t)(v >> (8 * i))); return *this; }
+    Writer &I32(int32_t v) { return U32((uint32_t)v); }
     Writer &Str(const std::string &s)
     {
         U32((uint32_t)s.size());
@@ -71,6 +79,7 @@ public:
     uint16_t U16() { return (uint16_t)Take(2); }
     uint32_t U32() { return (uint32_t)Take(4); }
     uint64_t U64() { return Take(8); }
+    int32_t I32() { return (int32_t)U32(); }
     std::string Str();
     bool Ok() const { return ok; }
 

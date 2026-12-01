@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <deque>
 #include <fstream>
 #include <vector>
 
@@ -64,6 +65,12 @@ public:
 
     void SendText(const std::string &text);
 
+    // Game messages (type >= FIRST_GAME_MSG): the session only transports them.
+    // SendGame takes a fully encoded frame (from a Writer); PopGame returns the
+    // next received one. Both no-ops unless Ready.
+    void SendGame(const std::vector<uint8_t> &frame);
+    bool PopGame(std::vector<uint8_t> &out);
+
     // Write a line to the PvP log (for game-side diagnostics).
     void Note(const std::string &line) { LogLine(line); }
 
@@ -110,6 +117,7 @@ private:
     uint32_t pingCounter = 0;
     int lastPingMs = -1;
     std::string lastText;
+    std::deque<std::vector<uint8_t>> gameInbox;
     std::string myArenaShip;
     std::string opponentArenaShip;
     uint32_t opponentArenaEntries = 0;

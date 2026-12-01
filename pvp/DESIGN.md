@@ -88,13 +88,18 @@ checks). Milestone 3.
    Follow-up build: boss-style wide view, enemy AI off, spawn while paused,
    pausing blocked (milestone 3 folded in). ← current
 3. **No pause** — game time keeps running through menus and pause.
-4. **Puppet enemy + shared IDs** — disable enemy AI; mirror opponent's ship
+4. **Live combat, first slice** — your shots at the opponent's copy are
+   shown with zero damage locally and sent as `Fire` (weapon + target room +
+   offset); the opponent's game spawns the same weapon from your copy at the
+   same room of their real ship and resolves it. Each game sends its hull
+   every 250 ms (`ShipState`) and the other copies it onto the puppet.
+   Side-by-side layout computed from both ships' room-grid widths. ← current
+5. **Puppet enemy + shared IDs** — disable enemy AI; mirror opponent's ship
    state (hull, systems, power, shields, weapons) onto it; assign shared IDs.
-5. **Weapons** — lasers, missiles, beams, ions as commands resolved by the
-   target. First playable PvP.
-6. **Crew** — crew state, then boarding (teleporter) via commands.
-7. **Drones, hacking, mind control, cloaking.**
-8. **Multiverse** — test with Multiverse content; handle Lua-scripted abilities.
+6. **More state** — shields, power, system damage, weapon charge mirrored.
+7. **Crew** — crew state, then boarding (teleporter) via commands.
+8. **Drones, hacking, mind control, cloaking.**
+9. **Multiverse** — test with Multiverse content; handle Lua-scripted abilities.
 
 ## Testing
 
@@ -123,3 +128,8 @@ checks). Milestone 3.
   the opponent's ship blueprint, so its weapons/systems/power can differ from
   what the opponent actually has (and are scaled for sector 1). Milestone 4
   replaces it with an exact mirror of the opponent's real ship.
+* **Combat slice limits:** only hull is mirrored so far; the puppet's
+  shields/power/weapons are still the generated ones, so your own screen may
+  show your (zero-damage) shot blocked or hitting differently from what the
+  opponent's game decided. Hull numbers are the truth. Incoming shots leave
+  from the centre of the opponent's copy, not its real weapon mounts.

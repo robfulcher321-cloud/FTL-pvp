@@ -11,6 +11,7 @@ Delivery DeliveryOf(MsgType t)
     {
     case MsgType::Ping:
     case MsgType::Pong:
+    case MsgType::ShipState:
         return Delivery::State;
     default:
         return Delivery::Command;
@@ -29,6 +30,8 @@ const char *NameOf(MsgType t)
     case MsgType::Bye: return "Bye";
     case MsgType::ArenaShip: return "ArenaShip";
     case MsgType::ArenaLeave: return "ArenaLeave";
+    case MsgType::Fire: return "Fire";
+    case MsgType::ShipState: return "ShipState";
     }
     return "Unknown";
 }

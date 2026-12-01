@@ -405,7 +405,16 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         return;
     }
     default:
-        Log("RECV", frame, "UNKNOWN TYPE - ignored");
+        if ((uint8_t)type >= FIRST_GAME_MSG && phase == Phase::Ready)
+        {
+            if (cfg.logPings || type != MsgType::ShipState) Log("RECV", frame);
+            gameInbox.push_back(frame);
+            if (gameInbox.size() > 2000) gameInbox.pop_front(); // game not reading: don't grow forever
+        }
+        else
+        {
+            Log("RECV", frame, "UNKNOWN TYPE - ignored");
+        }
         break;
     }
 
@@ -423,6 +432,20 @@ void Session::SendText(const std::string &text)
 {
     if (phase != Phase::Ready) return;
     Send(Writer(MsgType::Text).Str(text).Data());
+}
+
+void Session::SendGame(const std::vector<uint8_t> &frame)
+{
+    if (phase != Phase::Ready || frame.empty()) return;
+    Send(frame);
+}
+
+bool Session::PopGame(std::vector<uint8_t> &out)
+{
+    if (gameInbox.empty()) return false;
+    out = std::move(gameInbox.front());
+    gameInbox.pop_front();
+    return true;
 }
 
 void Session::SendArenaShip(const std::string &blueprint)
@@ -443,7 +466,7 @@ void Session::SendArenaLeave()
 void Session::Send(const std::vector<uint8_t> &frame)
 {
     MsgType t = frame.empty() ? (MsgType)0 : (MsgType)frame[0];
-    if (cfg.logPings || (t != MsgType::Ping && t != MsgType::Pong)) Log("SEND", frame);
+    if (cfg.logPings || (t != MsgType::Ping && t != MsgType::Pong && t != MsgType::ShipState)) Log("SEND", frame);
     transport.SendFrame(frame);
 }
 
@@ -451,6 +474,7 @@ void Session::Drop(Phase newPhase, const std::string &reason)
 {
     transport.Close();
     opponentArenaShip.clear();
+    gameInbox.clear();
     phase = newPhase;
     detail = reason;
     phaseStartMs = NowMs();
