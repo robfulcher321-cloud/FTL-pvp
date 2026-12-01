@@ -900,6 +900,11 @@ namespace
         {
             std::vector<Pointf> points;
             for (const ShotPoint &sp : pts) points.push_back(DecodePoint(targetShip, sp));
+            // FTL only fires once it has one aim point per shot
+            // (NumTargetsRequired = numShots, FTLGame.exe 0x40c7d0); the
+            // host sends this projectile's point, so repeat it.
+            int need = pf->NumTargetsRequired();
+            for (int k = 0; !points.empty() && (int)points.size() < need && k < 16; ++k) points.push_back(points[k % points.size()]);
             g_applyingShot = true;
             pf->powered = true;
             pf->Fire(points, target);
