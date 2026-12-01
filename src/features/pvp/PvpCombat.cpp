@@ -950,6 +950,10 @@ namespace
         if (len < 1.f || g.speed <= 0.f) return;
         float remaining = landAt > now ? (float)(landAt - now) : 0.f;
         float d = std::max(10.f, std::min(g.speed * remaining, 700.f));
+        char b[220];
+        snprintf(b, sizeof(b), "guest: place ghost #%u (%s): speed %.3f px/ms, was %.0f px out, now %.0f px = %.0f ms to land (result %s)",
+                 g.id, res != g_results.end() ? "final" : "predicted", g.speed, len, d, remaining, res != g_results.end() ? "known" : "not yet");
+        Net().Note(b);
         Pointf pos(p->target.x + dx / len * d, p->target.y + dy / len * d);
         p->position = pos;
         p->last_position = pos;
