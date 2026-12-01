@@ -163,7 +163,68 @@ namespace
         int room;
         int slot;
         float health, maxHealth;
+        // Looks: name, gender, colour picks (from the hangar's Customize).
+        std::string name;
+        bool male = true;
+        std::vector<int> colors;
+        uint8_t action = 0; // bit 0: repairing (host -> guest only)
     };
+
+    enum : uint8_t { ACT_REPAIR = 1 };
+
+    // Looks travel with every crew entry (both directions).
+    void WriteCrewLooks(pvp::Writer &w, CrewMember *c)
+    {
+        w.Str(c->GetName()).U8(c->crewAnim && c->crewAnim->bMale ? 1 : 0);
+        const std::vector<int> &ch = c->blueprint.colorChoices;
+        w.U8(Clamp8((int)ch.size()));
+        for (size_t i = 0; i < ch.size() && i < 255; ++i) w.U8(ch[i] < 0 ? 255 : Clamp8(ch[i]));
+    }
+
+    void ReadCrewLooks(pvp::Reader &r, RemoteCrew &rc)
+    {
+        rc.name = r.Str();
+        rc.male = r.U8() != 0;
+        rc.colors.resize(r.U8());
+        for (int &v : rc.colors) { v = r.U8(); if (v == 255) v = -1; }
+    }
+
+    // Guest: what each crew member is doing on the host (by animation).
+    std::map<CrewAnimation*, uint8_t> g_crewAction;
+
+    // Make a mirrored crew member look like the real one. FTL draws a ship-1
+    // crew member as an enemy (no uniform colour layer, so humans come out
+    // white like rebels - Robert, 2026-12-02): draw them as a player's crew.
+    void DressCrew(CrewMember *c, const RemoteCrew &rc)
+    {
+        CrewAnimation *anim = c->crewAnim;
+        if (!anim) return;
+        bool changed = false;
+        if (!rc.name.empty() && c->GetName() != rc.name)
+        {
+            TextString t(rc.name, true);
+            c->SetName(&t, true);
+        }
+        if (!anim->bPlayer) { anim->bPlayer = true; changed = true; }
+        if (c->species == "human" && anim->bMale != rc.male)
+        {
+            anim->SetMale(rc.male);
+            c->blueprint.male = rc.male;
+        }
+        if (!rc.colors.empty() && c->blueprint.colorChoices != rc.colors && !anim->bDrone)
+        {
+            c->blueprint.colorChoices = rc.colors;
+            const auto &layers = c->blueprint.colorLayers;
+            anim->layerColors.resize(layers.size());
+            for (size_t i = 0; i < layers.size(); ++i)
+            {
+                int ch = i < rc.colors.size() ? rc.colors[i] : -1;
+                if (ch >= 0 && ch < (int)layers[i].size()) anim->layerColors[i] = layers[i][ch];
+            }
+            changed = true;
+        }
+        if (changed) anim->SetupStrips();
+    }
 
     // Makes `ship`'s crew match `remote`: pairs by race in order, removes the
     // unpaired, adds the missing in the right room, walks crew whose wanted
@@ -189,8 +250,13 @@ namespace
             {
                 // Only steer the crew both sides already agree on.
                 for (size_t i = 0; i < remote.size(); ++i)
-                    if (paired[i] && applyMoves && CrewDestRoom(paired[i]) != remote[i].room)
+                {
+                    if (!paired[i]) continue;
+                    DressCrew(paired[i], remote[i]);
+                    if (paired[i]->crewAnim) g_crewAction[paired[i]->crewAnim] = remote[i].action;
+                    if (applyMoves && CrewDestRoom(paired[i]) != remote[i].room)
                         paired[i]->MoveToRoom(remote[i].room, remote[i].slot, true);
+                }
                 return;
             }
 
@@ -229,6 +295,8 @@ namespace
                 if (!c) continue;
                 placed.insert(c);
                 const RemoteCrew &rc = remote[i];
+                DressCrew(c, rc);
+                if (c->crewAnim) g_crewAction[c->crewAnim] = rc.action;
                 if (applyHealth)
                 {
                     c->health.second = rc.maxHealth;
@@ -249,7 +317,8 @@ namespace
     //   U8 nSystems; per system U8 type, power, maxPower, health, maxHealth, ionLock
     //   U8 shieldLayers, shieldMax, super, superMax; U16 charge x1000
     //   U8 nRooms; U8 oxygen % per room
-    //   U8 nCrew; per crew Str species, I32 room, U8 slot, U16 hp x10, U16 maxHp x10
+    //   U8 nCrew; per crew Str species, I32 room, U8 slot, U16 hp x10, U16 maxHp x10,
+    //     looks (Str name, U8 male, U8 n, U8 colour pick each), U8 action
     //   U8 cloakOn, U8 cloaked, U8 batteryOn
     //   U8 nDoors; U8 open per door
     //   U8 nRooms; U8 fires per room
@@ -303,8 +372,12 @@ namespace
         std::vector<CrewMember*> crew = OwnCrew(me, shipId);
         w.U8(Clamp8((int)crew.size()));
         for (CrewMember *c : crew)
+        {
             w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId))
              .U16((uint16_t)(std::max(0.f, c->health.first) * 10.f)).U16((uint16_t)(c->health.second * 10.f));
+            WriteCrewLooks(w, c);
+            w.U8(c->Repairing() ? ACT_REPAIR : 0);
+        }
 
         w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0)
          .U8(me->batterySystem && me->batterySystem->bTurnedOn ? 1 : 0);
@@ -355,6 +428,8 @@ namespace
             rc.slot = r.U8();
             rc.health = r.U16() / 10.f;
             rc.maxHealth = r.U16() / 10.f;
+            ReadCrewLooks(r, rc);
+            rc.action = r.U8();
         }
         s.cloakOn = r.U8() != 0;
         s.cloaked = r.U8() != 0;
@@ -823,7 +898,7 @@ namespace
         std::vector<WantWeapon> weapons(r.U8());
         for (WantWeapon &w : weapons) { w.powered = r.U8() != 0; w.autofire = r.U8() != 0; }
         std::vector<RemoteCrew> crew(r.U8());
-        for (RemoteCrew &c : crew) { c.species = r.Str(); c.room = r.I32(); c.slot = r.U8(); c.health = c.maxHealth = 0.f; }
+        for (RemoteCrew &c : crew) { c.species = r.Str(); c.room = r.I32(); c.slot = r.U8(); c.health = c.maxHealth = 0.f; ReadCrewLooks(r, c); }
         std::vector<int> doorWish(r.U8());
         for (int &d : doorWish) d = r.U8();
         uint8_t cloakPresses = r.U8(), batteryPresses = r.U8();
@@ -941,7 +1016,7 @@ namespace
         for (int i = 0; i < nw; ++i) w.U8((*ws)[i] && (*ws)[i]->powered ? 1 : 0).U8((*ws)[i] && (*ws)[i]->autoFiring ? 1 : 0);
         std::vector<CrewMember*> crew = OwnCrew(me, 0);
         w.U8(Clamp8((int)crew.size()));
-        for (CrewMember *c : crew) w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId));
+        for (CrewMember *c : crew) { w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId)); WriteCrewLooks(w, c); }
         const std::vector<Door*> &doors = me->ship.vDoorList;
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
@@ -981,6 +1056,7 @@ namespace
         ReadShipState(r, guestShip);
         if (!r.Ok()) { Net().Note("guest: malformed World"); return; }
         g_lastAck = ack;
+        g_crewAction.clear();
 
         ShipManager *mine = G_->GetShipManager(0);
         ShipManager *theirs = G_->GetShipManager(1);
@@ -1304,6 +1380,7 @@ void PvpCombatReset()
     g_lastIntentBody.clear();
     g_lastAck = 0;
     g_guestOwnCrew.Clear();
+    g_crewAction.clear();
     g_guestTheirCrew.Clear();
     g_audit[0] = AuditShip();
     g_audit[1] = AuditShip();
@@ -1595,4 +1672,17 @@ HOOK_METHOD(BatteryBox, MouseClick, (bool force) -> bool)
     bool ret = super(force);
     GuestCountPress(true, wasOn);
     return ret;
+}
+
+// Guest: crew show the repair work the host's crew are doing, whatever the
+// guest's own copy of the fight thinks (Robert saw no repairing, 2026-12-02).
+HOOK_METHOD(CrewAnimation, OnUpdate, (Pointf position, bool moving, bool fighting, bool repairing, bool dying, bool onFire) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CrewAnimation::OnUpdate -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight())
+    {
+        auto it = g_crewAction.find(this);
+        if (it != g_crewAction.end()) repairing = !moving && !fighting && (it->second & ACT_REPAIR);
+    }
+    super(position, moving, fighting, repairing, dying, onFire);
 }
