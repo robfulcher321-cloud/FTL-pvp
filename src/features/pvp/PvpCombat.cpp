@@ -567,6 +567,8 @@ namespace
         float speed;           // px/ms, measured
         bool beamOrBomb;
         uint64_t createdMs;
+        float baseMag;         // the projectile's own speed_magnitude
+        bool sped;             // flying faster while still in its own ship's space
     };
     std::vector<Ghost> g_ghosts;
     struct PendingId { uint32_t id; uint64_t hostFireMs; int flightMs; };
@@ -916,9 +918,6 @@ namespace
             if (pf->chargeLevel < 1) pf->chargeLevel = 1;
             g_armedUntil[pf] = pvp::NowMs() + 1500;
             g_armDebug.insert(pf);
-            g_updateDebug.insert(pf);
-            g_trace[pf] = 10;
-            g_getProjCalls[pf] = 0;
             char b[200];
             snprintf(b, sizeof(b), "guest: replaying shot #%u on our ship %d weapon %d (%s) at ship %d room %d",
                      id, owner, idx, weapon.c_str(), target, pts.empty() ? -1 : pts[0].room);
@@ -935,7 +934,37 @@ namespace
         g_results[id] = Result{kind == 1, hostMs};
     }
 
+    // How far the projectile still has to fly before it hits something: the
+    // target ship's shield bubble if its shields are up (that's where FTL
+    // resolves a laser - and where the host's GetDodged fired), else its aim
+    // point. Ray-ellipse found by bisection with the game's own shield test.
+    float DistanceToImpact(Projectile *p)
+    {
+        float dx = p->position.x - p->target.x, dy = p->position.y - p->target.y;
+        float len = std::sqrt(dx * dx + dy * dy);
+        ShipManager *ship = G_->GetShipManager(p->destinationSpace);
+        if (len < 1.f || !ship || !ship->shieldSystem) return len;
+        float ux = dx / len, uy = dy / len;
+        Damage dmg = p->damage;
+        Shields *sh = ship->shieldSystem;
+        auto inside = [&](float s) {
+            return sh->CollisionTest(p->target.x + ux * s, p->target.y + uy * s, dmg).collision_type != 0;
+        };
+        if (!inside(0.f)) return len;  // shields down
+        if (inside(len)) return 0.f;   // already inside the bubble
+        float lo = 0.f, hi = len;
+        for (int i = 0; i < 14; ++i)
+        {
+            float mid = 0.5f * (lo + hi);
+            if (inside(mid)) lo = mid; else hi = mid;
+        }
+        return len - hi;
+    }
+
     // Re-time a ghost so it lands when the host's shot did (+ our delay).
+    // FTL moves a projectile toward its target at speed_magnitude every frame
+    // (Projectile::OnUpdate1, FTLGame.exe 0x44eed0), so changing that speed
+    // re-times it without any visible jump.
     void PlaceGhost(Ghost &g, uint64_t now)
     {
         Projectile *p = g.proj;
@@ -944,21 +973,19 @@ namespace
         if (g.id && res != g_results.end()) landAt = GuestShowAt(res->second.hostMs);
         else if (g.id) landAt = GuestShowAt(g.hostFireMs + (uint64_t)g.flightMs);
         else return;
+        if (g.speed <= 0.f || g.baseMag <= 0.f) return;
 
-        float dx = p->position.x - p->target.x, dy = p->position.y - p->target.y;
-        float len = std::sqrt(dx * dx + dy * dy);
-        if (len < 1.f || g.speed <= 0.f) return;
-        float remaining = landAt > now ? (float)(landAt - now) : 0.f;
-        float d = std::max(10.f, std::min(g.speed * remaining, 700.f));
-        char b[220];
-        snprintf(b, sizeof(b), "guest: place ghost #%u (%s): speed %.3f px/ms, was %.0f px out, now %.0f px = %.0f ms to land (result %s)",
-                 g.id, res != g_results.end() ? "final" : "predicted", g.speed, len, d, remaining, res != g_results.end() ? "known" : "not yet");
+        float dist = DistanceToImpact(p);
+        float remaining = landAt > now ? (float)(landAt - now) : 1.f;
+        float ratio = (dist / remaining) / g.speed;
+        float clamped = std::max(0.35f, std::min(ratio, 3.5f));
+        p->speed_magnitude = g.baseMag * clamped;
+
+        char b[240];
+        snprintf(b, sizeof(b), "guest: time ghost #%u (%s): %.0f px to impact in %.0f ms -> speed x%.2f%s",
+                 g.id, res != g_results.end() ? "host result" : "predicted", dist, remaining, clamped,
+                 clamped != ratio ? " (limited)" : "");
         Net().Note(b);
-        Pointf pos(p->target.x + dx / len * d, p->target.y + dy / len * d);
-        p->position = pos;
-        p->last_position = pos;
-        g.lastPos = pos;
-        g.lastPosMs = now;
     }
 
     void GuestTrackGhosts()
@@ -987,9 +1014,20 @@ namespace
                 continue;
             }
 
+            // Still leaving its own ship: go fast. The guest replays every shot
+            // late (our delay + the weapon's fire animation), so this is where
+            // the time is made back; the shot is re-timed exactly once it's in
+            // the target's space.
+            if (!g.beamOrBomb && g.proj->currentSpace != g.proj->destinationSpace && !g.sped && g.baseMag > 0.f)
+            {
+                g.proj->speed_magnitude = g.baseMag * 2.5f;
+                g.sped = true;
+            }
+
             if (!g.beamOrBomb && g.proj->currentSpace == g.proj->destinationSpace)
             {
                 Projectile *p = g.proj;
+                if (g.sped && g.speed <= 0.f && g.lastPosMs == 0) p->speed_magnitude = g.baseMag; // back to normal to measure
                 if (g.speed <= 0.f)
                 {
                     // Measure speed over a couple of frames in the target's space.
@@ -1243,6 +1281,8 @@ HOOK_METHOD(ProjectileFactory, GetProjectile, () -> Projectile*)
     g.lastPosMs = 0;
     g.speed = 0.f;
     g.beamOrBomb = beamOrBomb;
+    g.baseMag = proj->speed_magnitude;
+    g.sped = false;
     g.createdMs = pvp::NowMs();
     std::deque<PendingId> &q = g_pendingIds[this];
     if (!q.empty())
