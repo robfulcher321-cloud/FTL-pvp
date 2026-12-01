@@ -573,6 +573,8 @@ namespace
     std::map<ProjectileFactory*, std::deque<PendingId>> g_pendingIds;
     std::map<ProjectileFactory*, uint64_t> g_armedUntil; // weapon may fire until this local time
     std::set<ProjectileFactory*> g_armDebug, g_updateDebug;
+    std::map<ProjectileFactory*, int> g_trace;      // frames left to trace after arming
+    std::map<ProjectileFactory*, int> g_getProjCalls;
     struct Result { bool dodged; uint64_t hostMs; };
     std::map<uint32_t, Result> g_results;
     bool g_applyingShot = false;
@@ -910,6 +912,8 @@ namespace
             g_armedUntil[pf] = pvp::NowMs() + 1500;
             g_armDebug.insert(pf);
             g_updateDebug.insert(pf);
+            g_trace[pf] = 25;
+            g_getProjCalls[pf] = 0;
             char b[200];
             snprintf(b, sizeof(b), "guest: replaying shot #%u on our ship %d weapon %d (%s) at ship %d room %d",
                      id, owner, idx, weapon.c_str(), target, pts.empty() ? -1 : pts[0].room);
@@ -1008,8 +1012,26 @@ namespace
             }
     }
 
+    void GuestTrace()
+    {
+        for (auto it = g_trace.begin(); it != g_trace.end();)
+        {
+            ProjectileFactory *pf = it->first;
+            ShipManager *ship = G_->GetShipManager(pf->iShipId);
+            bool functioning = ship && ship->weaponSystem && ship->weaponSystem->Functioning();
+            char b[220];
+            snprintf(b, sizeof(b), "guest: trace weapon (ship %d): queued=%d firing=%d fireShot=%d sysFunctioning=%d getProjCalls=%d cd=%.2f charge=%d powered=%d",
+                     pf->iShipId, (int)pf->queuedProjectiles.size(), pf->weaponVisual.bFiring ? 1 : 0, pf->weaponVisual.bFireShot ? 1 : 0,
+                     functioning ? 1 : 0, g_getProjCalls[pf], pf->cooldown.first, pf->chargeLevel, pf->powered ? 1 : 0);
+            Net().Note(b);
+            if (--it->second <= 0) it = g_trace.erase(it);
+            else ++it;
+        }
+    }
+
     void GuestTick()
     {
+        GuestTrace();
         uint64_t now = pvp::NowMs();
         // Apply everything that's due, oldest first.
         while (!g_shotBuf.empty() && GuestShowAt(g_shotBuf.front().hostMs) <= now)
@@ -1066,6 +1088,8 @@ void PvpCombatReset()
     g_pendingIds.clear();
     g_armedUntil.clear();
     g_armDebug.clear();
+    g_trace.clear();
+    g_getProjCalls.clear();
     g_updateDebug.clear();
     g_results.clear();
     g_haveOffset = false;
@@ -1151,6 +1175,7 @@ HOOK_METHOD(ProjectileFactory, GetProjectile, () -> Projectile*)
 {
     LOG_HOOK("HOOK_METHOD -> ProjectileFactory::GetProjectile -> Begin (PvpCombat.cpp)\n")
     Projectile *proj = super();
+    if (!IsHost() && g_trace.count(this)) ++g_getProjCalls[this];
     if (!proj || !PvpArenaFighting() || !blueprint || (iShipId != 0 && iShipId != 1)) return proj;
 
     ShipManager *owner = G_->GetShipManager(iShipId);
