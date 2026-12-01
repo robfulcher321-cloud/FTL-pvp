@@ -27,6 +27,7 @@ namespace
     // Size of the enemy window while the arena opponent is shown (0,0 = use
     // FTL's own size). Fed to FTL through CombatControl::GetHostileBoxSize.
     Point g_boxSize(0, 0);
+    int g_boxLogCount = 0;
 
     void LeaveArena(const char *why)
     {
@@ -273,6 +274,7 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     int frameW = (contentRight - contentLeft) + 2 * padX;
     int frameH = std::max(base.y, img.h + 2 * padY);
     g_boxSize = Point(frameW, frameH);
+    g_boxLogCount = 0;
 
     targetPosition.x = boxPosition.x + padX - rooms.x - contentLeft;
     targetPosition.y = boxPosition.y + (frameH - img.h) / 2 - img.y;
@@ -301,12 +303,40 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
 }
 
 // Enemy window size while the arena opponent is shown (see above).
+static bool ArenaBoxActive(CombatControl *cc)
+{
+    return g_state != ArenaState::Inactive && g_boxSize.x > 0 && cc->currentTarget && IsArenaOpponent(cc->currentTarget);
+}
+
 HOOK_METHOD(CombatControl, GetHostileBoxSize, () -> Point)
 {
     LOG_HOOK("HOOK_METHOD -> CombatControl::GetHostileBoxSize -> Begin (PvpArena.cpp)\n")
-    if (g_state != ArenaState::Inactive && g_boxSize.x > 0 && currentTarget && IsArenaOpponent(currentTarget))
+    if (ArenaBoxActive(this))
+    {
+        if (g_boxLogCount < 6) { ++g_boxLogCount; PvpGetSession().Note("arena: GetHostileBoxSize -> override"); }
         return g_boxSize;
+    }
     return super();
+}
+
+// FTL (re)builds the enemy window frame here. GetHostileBoxSize is tiny and
+// may be inlined into its callers, so also override the size at this point.
+HOOK_METHOD(CombatControl, UpdateHostileBoxFrame, (WindowFrame **pFrame, Point loc, Point size) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CombatControl::UpdateHostileBoxFrame -> Begin (PvpArena.cpp)\n")
+    if (ArenaBoxActive(this) && pFrame == &hostileBoxFrame)
+    {
+        if (g_boxLogCount < 12)
+        {
+            ++g_boxLogCount;
+            char b[160];
+            snprintf(b, sizeof(b), "arena: UpdateHostileBoxFrame loc=%d,%d size=%dx%d -> %dx%d",
+                     loc.x, loc.y, size.x, size.y, g_boxSize.x, g_boxSize.y);
+            PvpGetSession().Note(b);
+        }
+        size = g_boxSize;
+    }
+    super(pFrame, loc, size);
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
