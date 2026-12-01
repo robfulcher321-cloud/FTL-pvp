@@ -17,5 +17,6 @@ bool PvpArenaFighting();
 
 // Live combat (PvpCombat.cpp).
 void PvpCombatTick();
+void PvpCombatPreUpdate(); // before FTL's own update
 void PvpCombatReset();
 std::string PvpCombatStatus();

@@ -43,6 +43,7 @@ const char *NameOf(MsgType t)
     case MsgType::Loadout: return "Loadout";
     case MsgType::Frame: return "Frame";
     case MsgType::CrewOrder: return "CrewOrder";
+    case MsgType::SysCmd: return "SysCmd";
     }
     return "Unknown";
 }

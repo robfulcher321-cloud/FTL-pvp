@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 11;
-static const char *const PVP_MOD_VERSION = "0.7.1";
+static const uint16_t PROTOCOL_VERSION = 12;
+static const char *const PVP_MOD_VERSION = "0.8.0";
 
 enum class MsgType : uint8_t
 {
@@ -54,6 +54,7 @@ enum class MsgType : uint8_t
     // 13-15 (World / Shot / ShotResult) are retired.
     Frame = 17,      // state:   host -> guest: one host frame = events that happened in it + both ships' state + projectiles
     CrewOrder = 18,  // command: guest -> host: crew member N was ordered to room R (slot S)
+    SysCmd = 19,     // command: guest -> host: a press that isn't a level: teleport, mind control, hacking target / pulse, crew ability, time dilation
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;
@@ -97,6 +98,7 @@ public:
     int32_t I32() { return (int32_t)U32(); }
     std::string Str();
     bool Ok() const { return ok; }
+    size_t Left() const { return pos <= data.size() ? data.size() - pos : 0; }
 
 private:
     uint64_t Take(int bytes);

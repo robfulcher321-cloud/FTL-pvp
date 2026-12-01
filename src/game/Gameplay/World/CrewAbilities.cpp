@@ -1,3 +1,4 @@
+#include "features/pvp/PvpPower.h"
 #include "CrewMember_Extend.h"
 #include "CrewBox_Extend.h"
 #include "CustomCrew.h"
@@ -494,6 +495,8 @@ void ActivatedPower::PrepareTemporaryAnimation()
 
 void ActivatedPower::PreparePower()
 {
+    if (PvpInterceptPower(this)) return; // FTL PvP: on the guest, abilities start when the host's did (features/pvp/PvpPower.h)
+
     // Lua callback - has one argument: ActivatedPower
     auto context = Global::GetInstance()->getLuaContext();
     SWIG_NewPointerObj(context->GetLua(), this, context->getLibScript()->types.pActivatedPower, 0);

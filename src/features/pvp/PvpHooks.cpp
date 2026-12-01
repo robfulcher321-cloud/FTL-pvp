@@ -50,6 +50,7 @@ HOOK_METHOD(CApp, GenInputEvents, () -> void)
 HOOK_METHOD(CApp, OnLoop, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnLoop -> Begin (PvpHooks.cpp)\n")
+    PvpCombatPreUpdate();
     g_pvpInGameLoop = true;
     super();
     g_pvpInGameLoop = false;
