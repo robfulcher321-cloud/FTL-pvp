@@ -572,6 +572,7 @@ namespace
     struct PendingId { uint32_t id; uint64_t hostFireMs; int flightMs; };
     std::map<ProjectileFactory*, std::deque<PendingId>> g_pendingIds;
     std::map<ProjectileFactory*, uint64_t> g_armedUntil; // weapon may fire until this local time
+    std::set<ProjectileFactory*> g_armDebug, g_updateDebug;
     struct Result { bool dodged; uint64_t hostMs; };
     std::map<uint32_t, Result> g_results;
     bool g_applyingShot = false;
@@ -907,6 +908,12 @@ namespace
             pf->cooldown.first = pf->cooldown.second;
             if (pf->chargeLevel < 1) pf->chargeLevel = 1;
             g_armedUntil[pf] = pvp::NowMs() + 1500;
+            g_armDebug.insert(pf);
+            g_updateDebug.insert(pf);
+            char b[200];
+            snprintf(b, sizeof(b), "guest: replaying shot #%u on our ship %d weapon %d (%s) at ship %d room %d",
+                     id, owner, idx, weapon.c_str(), target, pts.empty() ? -1 : pts[0].room);
+            Net().Note(b);
         }
     }
 
@@ -1058,6 +1065,8 @@ void PvpCombatReset()
     g_ghosts.clear();
     g_pendingIds.clear();
     g_armedUntil.clear();
+    g_armDebug.clear();
+    g_updateDebug.clear();
     g_results.clear();
     g_haveOffset = false;
     g_clockOffset = 0;
@@ -1222,8 +1231,30 @@ HOOK_METHOD(ProjectileFactory, FireNextShot, () -> bool)
     auto it = g_armedUntil.find(this);
     if (it == g_armedUntil.end() || pvp::NowMs() > it->second) return false;
     bool fire = super();
+    if (g_armDebug.count(this))
+    {
+        // First check after arming: say why it does / doesn't fire.
+        g_armDebug.erase(this);
+        char b[240];
+        snprintf(b, sizeof(b), "guest: armed weapon (ship %d) check: fire=%d charge=%d powered=%d auto=%d whenReady=%d targets=%d cd=%.2f/%.2f ammo=%d",
+                 iShipId, fire ? 1 : 0, chargeLevel, powered ? 1 : 0, autoFiring ? 1 : 0, fireWhenReady ? 1 : 0, (int)targets.size(),
+                 cooldown.first, cooldown.second, iAmmo);
+        Net().Note(b);
+    }
     if (fire) g_armedUntil.erase(it);
     return fire;
+}
+
+// Guest: is FTL updating the weapons we arm at all?
+HOOK_METHOD(ProjectileFactory, Update, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> ProjectileFactory::Update -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight() && g_updateDebug.count(this))
+    {
+        g_updateDebug.erase(this);
+        Net().Note("guest: armed weapon (ship " + std::to_string(iShipId) + ") is being updated");
+    }
+    super();
 }
 
 // Guest: aiming our own weapon -> tell the host (it does the real firing).
