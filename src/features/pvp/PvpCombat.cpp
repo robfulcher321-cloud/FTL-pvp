@@ -503,6 +503,9 @@ namespace
     // latest Intent, so our own clicks don't flicker back.
     void ApplyShipState(ShipManager *ship, int shipId, const ShipStateData &s, bool controls, CrewMirror &crew)
     {
+        // A destroyed ship is past syncing: its crew die locally with it, and
+        // mirroring them would re-add crew to the wreck (seen 2026-12-02).
+        if (ship->bDestroyed) return;
         ship->ship.hullIntegrity.second = s.maxHull;
         ship->ship.hullIntegrity.first = s.hull;
 
@@ -912,7 +915,7 @@ namespace
         if (!r.Ok()) { Net().Note("host: malformed Intent"); return; }
 
         ShipManager *ship = G_->GetShipManager(1);
-        if (!ship) return;
+        if (!ship || ship->bDestroyed) return;
 
         g_wantPower = systems;
         HostEnforcePower();
