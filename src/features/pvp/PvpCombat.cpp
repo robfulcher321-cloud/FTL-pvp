@@ -579,6 +579,15 @@ namespace
     std::map<ProjectileFactory*, int> g_getProjCalls;
     struct Result { bool dodged; uint64_t hostMs; };
     std::map<uint32_t, Result> g_results;
+    // Guest: host flight time (fire -> impact) seen per weapon, from results.
+    // Predicts a shot's landing better than the host's own guess, which
+    // doesn't know whether the shields will stop it early.
+    std::map<ProjectileFactory*, int> g_seenFlightMs;
+    // Guest: speed factor for a weapon's shots while still in their own
+    // ship's space, learned so the whole flight is evenly faster/slower
+    // instead of a sudden change at the end (host and guest fly the same shot
+    // over different distances: the guest's ship 0 is the host's ship 1).
+    std::map<ProjectileFactory*, float> g_srcFactor;
     bool g_applyingShot = false;
     int64_t g_clockOffset = 0;      // local - host, smallest seen
     bool g_haveOffset = false;
@@ -970,8 +979,17 @@ namespace
         Projectile *p = g.proj;
         uint64_t landAt;
         auto res = g_results.find(g.id);
-        if (g.id && res != g_results.end()) landAt = GuestShowAt(res->second.hostMs);
-        else if (g.id) landAt = GuestShowAt(g.hostFireMs + (uint64_t)g.flightMs);
+        if (g.id && res != g_results.end())
+        {
+            landAt = GuestShowAt(res->second.hostMs);
+            if (res->second.hostMs > g.hostFireMs) g_seenFlightMs[g.weapon] = (int)(res->second.hostMs - g.hostFireMs);
+        }
+        else if (g.id)
+        {
+            auto seen = g_seenFlightMs.find(g.weapon);
+            int flight = seen != g_seenFlightMs.end() ? seen->second : g.flightMs;
+            landAt = GuestShowAt(g.hostFireMs + (uint64_t)flight);
+        }
         else return;
         if (g.speed <= 0.f || g.baseMag <= 0.f) return;
 
@@ -980,6 +998,12 @@ namespace
         float ratio = (dist / remaining) / g.speed;
         float clamped = std::max(0.35f, std::min(ratio, 3.5f));
         p->speed_magnitude = g.baseMag * clamped;
+        if (!g.placed && (res != g_results.end() || g_seenFlightMs.count(g.weapon)))
+        {
+            // Learn: next time spend this correction in the shot's own space.
+            float &f = g_srcFactor.insert(std::make_pair(g.weapon, g.weapon->iShipId == 1 ? 1.8f : 1.f)).first->second;
+            f = std::max(0.4f, std::min(f * clamped, 3.f));
+        }
 
         char b[240];
         snprintf(b, sizeof(b), "guest: time ghost #%u (%s): %.0f px to impact in %.0f ms -> speed x%.2f%s",
@@ -1020,7 +1044,9 @@ namespace
             // the target's space.
             if (!g.beamOrBomb && g.proj->currentSpace != g.proj->destinationSpace && !g.sped && g.baseMag > 0.f)
             {
-                g.proj->speed_magnitude = g.baseMag * 2.5f;
+                auto f = g_srcFactor.find(g.weapon);
+                float factor = f != g_srcFactor.end() ? f->second : (g.weapon->iShipId == 1 ? 1.8f : 1.f);
+                g.proj->speed_magnitude = g.baseMag * factor;
                 g.sped = true;
             }
 
@@ -1139,6 +1165,8 @@ void PvpCombatReset()
     g_getProjCalls.clear();
     g_updateDebug.clear();
     g_results.clear();
+    g_seenFlightMs.clear();
+    g_srcFactor.clear();
     g_haveOffset = false;
     g_clockOffset = 0;
     g_worldBuf.clear();
