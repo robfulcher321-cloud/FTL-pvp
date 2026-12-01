@@ -131,7 +131,12 @@ checks). Milestone 3.
   the opponent's ship blueprint, so its weapons/systems/power can differ from
   what the opponent actually has (and are scaled for sector 1). Milestone 4
   replaces it with an exact mirror of the opponent's real ship.
-* **Not mirrored yet:** fires, hull breaches, the opponent's weapon and drone
-  loadout/charge, boarders (crew on the other ship), doors. Incoming shots
+* **Shot timing:** the attacker measures each weapon's flight time on its own
+  screen and sends it with every Fire. The defender spawns the real shot far
+  out, measures its speed once it moves, then places it to land on time
+  (first attempt placed it by a speed read at creation, which is 0 then -
+  shots landed after ~50 ms instead of ~975 ms).
+* **Not mirrored yet:** the opponent's weapon and drone loadout/charge,
+  boarders (crew on the other ship), hacking, mind control. Incoming shots
   leave from the centre of the opponent's copy, not its real weapon mounts.
   Systems the generated copy doesn't have can't be shown.

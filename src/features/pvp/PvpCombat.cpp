@@ -53,9 +53,49 @@ namespace
         uint64_t startMs;
         int shotNo;
         bool outgoing;      // true: our cosmetic shot; false: real shot spawned for the opponent
+        // Incoming only: land at landAtMs. We can't know the projectile's
+        // speed when it's created, so it starts far away and, once it has
+        // moved, gets placed at exactly speed x remaining-time from target.
+        Pointf start;
+        Pointf target;
+        uint64_t landAtMs;
+        bool calibrated;
     };
     std::vector<TrackedShot> g_tracked;
     int g_shotCounter = 0;
+
+    void CalibrateIncoming(TrackedShot &t, uint64_t now)
+    {
+        Projectile *p = t.proj;
+        float mx = p->position.x - t.start.x, my = p->position.y - t.start.y;
+        float moved = std::sqrt(mx * mx + my * my);
+        uint64_t dt = now - t.startMs;
+        if (moved < 2.f || dt < 8)
+        {
+            if (dt > 500)
+            {
+                t.calibrated = true;
+                PvpGetSession().Note("combat: their shot #" + std::to_string(t.shotNo) + " never moved - not retimed");
+            }
+            return;
+        }
+
+        float pxPerMs = moved / (float)dt;
+        float remainingMs = t.landAtMs > now ? (float)(t.landAtMs - now) : 0.f;
+        float dx = t.start.x - t.target.x, dy = t.start.y - t.target.y;
+        float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1.f) { t.calibrated = true; return; }
+        float d = pxPerMs * remainingMs;
+        Pointf pos(t.target.x + dx / len * d, t.target.y + dy / len * d);
+        p->position = pos;
+        p->last_position = pos;
+        t.calibrated = true;
+
+        char buf[160];
+        snprintf(buf, sizeof(buf), "combat: their shot #%d speed %.3f px/ms, placed %.0f px out to land in %.0f ms",
+                 t.shotNo, pxPerMs, d, remainingMs);
+        PvpGetSession().Note(buf);
+    }
 
     void TrackShots()
     {
@@ -70,6 +110,9 @@ namespace
             bool present = std::find(live.begin(), live.end(), t.proj) != live.end();
             bool landed = !present || t.proj->hitTarget || t.proj->missed || t.proj->startedDeath || t.proj->dead;
             bool stale = now - t.startMs > 10000;
+
+            if (present && !landed && !t.outgoing && !t.calibrated) CalibrateIncoming(t, now);
+
             if (landed || stale)
             {
                 int ms = (int)(now - t.startMs);
@@ -86,52 +129,13 @@ namespace
         }
     }
 
-    // Move a just-spawned shot so it flies straight at its target from the
-    // right-hand side (where the opponent is) and arrives after flightMs.
-    void RetimeShot(Projectile *proj, const Pointf &target, int flightMs)
+    // Start point for an incoming shot: far out on the right-hand side (where
+    // the opponent is), +/-15 degrees. CalibrateIncoming fixes the distance.
+    Pointf FarStart(const Pointf &target)
     {
-        if (!proj || proj->speed_magnitude <= 0.f) return;
-        float dist = proj->speed_magnitude * (flightMs / 1000.f);
-        float angle = ((random32() % 31) - 15) * 0.01745329f; // +/-15 degrees around "from the right"
-        Pointf start(target.x + dist * std::cos(angle), target.y + dist * std::sin(angle));
-        proj->position = start;
-        proj->last_position = start;
-        proj->currentSpace = 0;
-        proj->destinationSpace = 0;
-        proj->ComputeHeading();
-    }
-
-    bool EncodePoint(ShipManager *ship, const Pointf &p, ShotPoint &out)
-    {
-        int room = ship->GetSelectedRoom((int)p.x, (int)p.y, true);
-        if (room < 0) room = 0; // aimed between rooms: anchor to room 0, keep the offset
-        Pointf c = ship->GetRoomCenter(room);
-        out.room = room;
-        out.dx = p.x - c.x;
-        out.dy = p.y - c.y;
-        return true;
-    }
-
-    Pointf DecodePoint(ShipManager *ship, const ShotPoint &sp)
-    {
-        Pointf c = ship->GetRoomCenter(sp.room);
-        return Pointf(c.x + sp.dx, c.y + sp.dy);
-    }
-
-    void ZeroDamage(Damage &d)
-    {
-        d.iDamage = 0;
-        d.iShieldPiercing = 0;
-        d.fireChance = 0;
-        d.breachChance = 0;
-        d.stunChance = 0;
-        d.iIonDamage = 0;
-        d.iSystemDamage = 0;
-        d.iPersDamage = 0;
-        d.bHullBuster = false;
-        d.bLockdown = false;
-        d.crystalShard = false;
-        d.iStun = 0;
+        const float far = 1200.f;
+        float angle = ((random32() % 31) - 15) * 0.01745329f;
+        return Pointf(target.x + far * std::cos(angle), target.y + far * std::sin(angle));
     }
 
     void SpawnIncomingShot(const std::string &weaponName, const std::string &type, const std::vector<ShotPoint> &pts,
@@ -172,18 +176,23 @@ namespace
         }
         else
         {
-            // Lasers, flak fragments, missiles: spawn in our own space and
-            // place them so they land when the attacker saw theirs land.
+            // Lasers, flak fragments, missiles: spawn in our own space, far
+            // out, then CalibrateIncoming() places them to land when the
+            // attacker saw theirs land.
+            Pointf start = FarStart(t1);
             if (type == "MISSILES")
-                proj = space.CreateMissile(bp, t1, toSpace, owner, t1, toSpace, heading);
+                proj = space.CreateMissile(bp, start, toSpace, owner, t1, toSpace, heading);
             else
-                proj = space.CreateLaserBlast(bp, t1, toSpace, owner, t1, toSpace, heading);
-            RetimeShot(proj, t1, flightMs);
+                proj = space.CreateLaserBlast(bp, start, toSpace, owner, t1, toSpace, heading);
+            if (proj) proj->ComputeHeading();
+            if (proj)
+            {
+                uint64_t now = pvp::NowMs();
+                g_tracked.push_back({proj, weaponName, now, shotNo, false, start, t1, now + (uint64_t)flightMs, false});
+            }
         }
 
         ++g_shotsReceived;
-        if (proj && type != "BOMB" && type != "BEAM")
-            g_tracked.push_back({proj, weaponName, pvp::NowMs(), shotNo, false});
         session.Note("combat: incoming #" + std::to_string(shotNo) + " " + type + " " + weaponName + " -> room " +
                      std::to_string(pts[0].room) + " timed " + std::to_string(flightMs) + " ms");
     }
@@ -223,6 +232,10 @@ namespace
     //   U8 nRooms, then U8 oxygen percent per room
     //   U8 nCrew, then per crew: Str species, I32 room, U8 slot,
     //       U16 health (x10), U16 maxHealth (x10)
+    //   U8 cloakOn, U8 cloaked
+    //   U8 nDoors, then U8 open per door
+    //   U8 nRooms, then U8 fire count per room
+    //   U8 nBreaches, then I32 x, I32 y per breach (hull grid location)
     // Only crew standing on their own ship are sent; boarders come later.
 
     struct RemoteCrew
@@ -292,6 +305,25 @@ namespace
             w.Str(c->species).I32(c->iRoomId).U8(Clamp8(c->currentSlot.slotId))
              .U16((uint16_t)(c->health.first * 10.f)).U16((uint16_t)(c->health.second * 10.f));
         }
+
+        // Cloak
+        w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0);
+
+        // Doors
+        const std::vector<Door*> &doors = me->ship.vDoorList;
+        w.U8(Clamp8((int)doors.size()));
+        for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
+
+        // Fires per room
+        int rooms = (int)me->ship.vRoomList.size();
+        w.U8(Clamp8(rooms));
+        for (int i = 0; i < rooms && i < 255; ++i) w.U8(Clamp8(me->GetFireCount(i)));
+
+        // Hull breaches
+        std::vector<Repairable*> breaches = me->ship.GetHullBreaches(true);
+        w.U8(Clamp8((int)breaches.size()));
+        for (size_t i = 0; i < breaches.size() && i < 255; ++i) w.I32(breaches[i]->pLoc.x).I32(breaches[i]->pLoc.y);
+
         return w.Data();
     }
 
@@ -333,6 +365,74 @@ namespace
         }
     }
 
+    bool g_warnedNoCloak = false;
+
+    void ApplyCloak(ShipManager *them, bool on, bool cloaked)
+    {
+        if (!them->cloakSystem)
+        {
+            if (on && !g_warnedNoCloak)
+            {
+                PvpGetSession().Note("combat: opponent cloaked but their copy has no cloaking system - can't show it");
+                g_warnedNoCloak = true;
+            }
+            return;
+        }
+        them->cloakSystem->bTurnedOn = on;
+        them->ship.bCloaked = cloaked;
+    }
+
+    void ApplyDoors(ShipManager *them, const std::vector<int> &open)
+    {
+        std::vector<Door*> &doors = them->ship.vDoorList;
+        if (doors.size() != open.size()) return; // different layout: skip
+        for (size_t i = 0; i < doors.size(); ++i) if (doors[i]) doors[i]->bOpen = open[i] != 0;
+    }
+
+    void ApplyFires(ShipManager *them, const std::vector<int> &fires)
+    {
+        int rooms = (int)them->ship.vRoomList.size();
+        for (int room = 0; room < rooms && room < (int)fires.size(); ++room)
+        {
+            int have = them->GetFireCount(room);
+            int want = fires[room];
+            if (want > have)
+            {
+                them->fireSpreader.StartInRoom(room, want - have);
+            }
+            else if (want < have)
+            {
+                // Put out the extra fires.
+                int excess = have - want;
+                for (Repairable *f : them->fireSpreader.GetSquares(room))
+                {
+                    if (excess <= 0) break;
+                    if (f && f->fDamage > 0.f) { f->fDamage = 0.f; --excess; }
+                }
+            }
+        }
+    }
+
+    void ApplyBreaches(ShipManager *them, const std::vector<Point> &want)
+    {
+        std::vector<Repairable*> have = them->ship.GetHullBreaches(true);
+        // Close breaches the real ship doesn't have.
+        for (Repairable *b : have)
+        {
+            bool keep = false;
+            for (const Point &p : want) if (p.x == b->pLoc.x && p.y == b->pLoc.y) { keep = true; break; }
+            if (!keep) b->fDamage = 0.f;
+        }
+        // Open the ones it does.
+        for (const Point &p : want)
+        {
+            bool exists = false;
+            for (Repairable *b : have) if (p.x == b->pLoc.x && p.y == b->pLoc.y) { exists = true; break; }
+            if (!exists && !them->ship.BreachSpecificHull(p.x, p.y))
+                PvpGetSession().Note("combat: couldn't open breach at " + std::to_string(p.x) + "," + std::to_string(p.y));
+        }
+    }
+
     void HandleShipState(pvp::Reader &r)
     {
         int hull = r.I32();
@@ -361,6 +461,19 @@ namespace
             rc.health = r.U16() / 10.f;
             rc.maxHealth = r.U16() / 10.f;
         }
+
+        bool cloakOn = r.U8() != 0;
+        bool cloaked = r.U8() != 0;
+
+        std::vector<int> doorsOpen(r.U8());
+        for (int &d : doorsOpen) d = r.U8();
+
+        std::vector<int> fires(r.U8());
+        for (int &f : fires) f = r.U8();
+
+        std::vector<Point> breaches(r.U8());
+        for (Point &b : breaches) { b.x = r.I32(); b.y = r.I32(); }
+
         if (!r.Ok())
         {
             PvpGetSession().Note("combat: malformed ShipState");
@@ -409,6 +522,10 @@ namespace
         }
 
         ApplyCrew(them, crew);
+        ApplyCloak(them, cloakOn, cloaked);
+        ApplyDoors(them, doorsOpen);
+        ApplyFires(them, fires);
+        ApplyBreaches(them, breaches);
     }
 }
 
@@ -425,6 +542,7 @@ void PvpCombatReset()
     g_crewOrders.clear();
     g_crewSignature.clear();
     g_tracked.clear();
+    g_warnedNoCloak = false;
     std::vector<uint8_t> drop;
     while (PvpGetSession().PopGame(drop)) {}
 }
@@ -502,6 +620,6 @@ HOOK_METHOD(ProjectileFactory, GetProjectile, () -> Projectile*)
     PR_EX(proj)->customDamage.Clear();
     ++g_shotsSent;
     if (blueprint->typeName != "BEAM" && blueprint->typeName != "BOMB")
-        g_tracked.push_back({proj, blueprint->name, pvp::NowMs(), shotNo, true});
+        g_tracked.push_back({proj, blueprint->name, pvp::NowMs(), shotNo, true, Pointf(0.f, 0.f), Pointf(0.f, 0.f), 0, true});
     return proj;
 }
