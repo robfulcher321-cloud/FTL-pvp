@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 3;
-static const char *const PVP_MOD_VERSION = "0.3.0";
+static const uint16_t PROTOCOL_VERSION = 4;
+static const char *const PVP_MOD_VERSION = "0.4.0";
 
 enum class MsgType : uint8_t
 {
@@ -37,7 +37,7 @@ enum class MsgType : uint8_t
 
     // ---- Game messages (9+). The session only routes these; PvpArena.cpp
     // encodes/decodes them. See pvp/DESIGN.md "ownership rule".
-    Fire = 9,        // command: I fired weapon W at rooms R(+offsets) of YOUR ship - you resolve it
+    Fire = 9,        // command: I fired weapon W (shot #, expected flight ms) at rooms R(+offsets) of YOUR ship - you resolve it
     ShipState = 10,  // state:   my real ship's state (hull, ...) for your puppet copy
 };
 

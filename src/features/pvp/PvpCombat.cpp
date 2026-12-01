@@ -18,7 +18,9 @@
 #include "Projectile_Extend.h"
 #include "features/pvp/PvpGame.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 
 using pvp::MsgType;
 
@@ -35,6 +37,69 @@ namespace
         int room;
         float dx, dy;
     };
+
+    // ---------------------------------------------------------- flight timing
+    // A shot should land at the same moment in both games. The attacker times
+    // how long each weapon's (cosmetic) shot takes to land on their own
+    // screen and sends that with every Fire. The defender starts its real shot
+    // at the distance that makes it arrive after the same time.
+    const int DEFAULT_FLIGHT_MS = 1000; // first shot of a weapon, before we've measured it
+    std::map<std::string, int> g_learnedFlightMs;
+
+    struct TrackedShot
+    {
+        Projectile *proj;   // compared by address only; never dereferenced unless still in the projectile list
+        std::string weapon;
+        uint64_t startMs;
+        int shotNo;
+        bool outgoing;      // true: our cosmetic shot; false: real shot spawned for the opponent
+    };
+    std::vector<TrackedShot> g_tracked;
+    int g_shotCounter = 0;
+
+    void TrackShots()
+    {
+        WorldManager *world = G_->GetWorld();
+        if (!world || g_tracked.empty()) return;
+        uint64_t now = pvp::NowMs();
+        const std::vector<Projectile*> &live = world->space.projectiles;
+
+        for (size_t i = 0; i < g_tracked.size();)
+        {
+            TrackedShot &t = g_tracked[i];
+            bool present = std::find(live.begin(), live.end(), t.proj) != live.end();
+            bool landed = !present || t.proj->hitTarget || t.proj->missed || t.proj->startedDeath || t.proj->dead;
+            bool stale = now - t.startMs > 10000;
+            if (landed || stale)
+            {
+                int ms = (int)(now - t.startMs);
+                if (landed && t.outgoing && ms > 50) g_learnedFlightMs[t.weapon] = ms;
+                PvpGetSession().Note(std::string("combat: ") + (t.outgoing ? "my shot #" : "their shot #") +
+                                     std::to_string(t.shotNo) + " " + t.weapon + (landed ? " landed after " : " lost after ") +
+                                     std::to_string(ms) + " ms");
+                g_tracked.erase(g_tracked.begin() + i);
+            }
+            else
+            {
+                ++i;
+            }
+        }
+    }
+
+    // Move a just-spawned shot so it flies straight at its target from the
+    // right-hand side (where the opponent is) and arrives after flightMs.
+    void RetimeShot(Projectile *proj, const Pointf &target, int flightMs)
+    {
+        if (!proj || proj->speed_magnitude <= 0.f) return;
+        float dist = proj->speed_magnitude * (flightMs / 1000.f);
+        float angle = ((random32() % 31) - 15) * 0.01745329f; // +/-15 degrees around "from the right"
+        Pointf start(target.x + dist * std::cos(angle), target.y + dist * std::sin(angle));
+        proj->position = start;
+        proj->last_position = start;
+        proj->currentSpace = 0;
+        proj->destinationSpace = 0;
+        proj->ComputeHeading();
+    }
 
     bool EncodePoint(ShipManager *ship, const Pointf &p, ShotPoint &out)
     {
@@ -69,7 +134,8 @@ namespace
         d.iStun = 0;
     }
 
-    void SpawnIncomingShot(const std::string &weaponName, const std::string &type, const std::vector<ShotPoint> &pts)
+    void SpawnIncomingShot(const std::string &weaponName, const std::string &type, const std::vector<ShotPoint> &pts,
+                           int flightMs, int shotNo)
     {
         pvp::Session &session = PvpGetSession();
         WorldManager *world = G_->GetWorld();
@@ -89,31 +155,45 @@ namespace
         }
 
         SpaceManager &space = world->space;
-        Pointf origin = them->GetRoomCenter(0); // leaves from the opponent's copy (enemy space)
+        Pointf origin = them->GetRoomCenter(0);
         Pointf t1 = DecodePoint(me, pts[0]);
         const float heading = 180.f;
-        const int fromSpace = 1, owner = 1, toSpace = 0;
+        const int owner = 1, toSpace = 0;
+        Projectile *proj = nullptr;
 
-        if (type == "MISSILES")
-            space.CreateMissile(bp, origin, fromSpace, owner, t1, toSpace, heading);
-        else if (type == "BOMB")
-            space.CreateBomb(bp, owner, t1, toSpace);
+        if (type == "BOMB")
+        {
+            proj = space.CreateBomb(bp, owner, t1, toSpace); // bombs teleport in; no flight to match
+        }
         else if (type == "BEAM")
         {
             Pointf t2 = pts.size() > 1 ? DecodePoint(me, pts[1]) : t1;
-            space.CreateBeam(bp, origin, fromSpace, owner, t1, t2, toSpace, bp->length, heading);
+            proj = space.CreateBeam(bp, origin, 1, owner, t1, t2, toSpace, bp->length, heading);
         }
-        else // LASER, BURST (flak fragments) and anything else: a laser-style shot
-            space.CreateLaserBlast(bp, origin, fromSpace, owner, t1, toSpace, heading);
+        else
+        {
+            // Lasers, flak fragments, missiles: spawn in our own space and
+            // place them so they land when the attacker saw theirs land.
+            if (type == "MISSILES")
+                proj = space.CreateMissile(bp, t1, toSpace, owner, t1, toSpace, heading);
+            else
+                proj = space.CreateLaserBlast(bp, t1, toSpace, owner, t1, toSpace, heading);
+            RetimeShot(proj, t1, flightMs);
+        }
 
         ++g_shotsReceived;
-        session.Note("combat: incoming " + type + " " + weaponName + " -> room " + std::to_string(pts[0].room));
+        if (proj && type != "BOMB" && type != "BEAM")
+            g_tracked.push_back({proj, weaponName, pvp::NowMs(), shotNo, false});
+        session.Note("combat: incoming #" + std::to_string(shotNo) + " " + type + " " + weaponName + " -> room " +
+                     std::to_string(pts[0].room) + " timed " + std::to_string(flightMs) + " ms");
     }
 
     void HandleFire(pvp::Reader &r)
     {
         std::string weapon = r.Str();
         std::string type = r.Str();
+        int shotNo = (int)r.U32();
+        int flightMs = r.U16();
         int n = r.U8();
         std::vector<ShotPoint> pts;
         for (int i = 0; i < n && i < 8; ++i)
@@ -129,7 +209,7 @@ namespace
             PvpGetSession().Note("combat: malformed Fire message");
             return;
         }
-        SpawnIncomingShot(weapon, type, pts);
+        SpawnIncomingShot(weapon, type, pts, flightMs > 0 ? flightMs : DEFAULT_FLIGHT_MS, shotNo);
     }
 
     // ---------------------------------------------------------- ship state
@@ -344,6 +424,7 @@ void PvpCombatReset()
     g_lastRemoteHull = -1;
     g_crewOrders.clear();
     g_crewSignature.clear();
+    g_tracked.clear();
     std::vector<uint8_t> drop;
     while (PvpGetSession().PopGame(drop)) {}
 }
@@ -361,6 +442,8 @@ void PvpCombatTick()
         while (session.PopGame(frame)) {}
         return;
     }
+
+    TrackShots();
 
     while (session.PopGame(frame))
     {
@@ -403,8 +486,12 @@ HOOK_METHOD(ProjectileFactory, GetProjectile, () -> Projectile*)
         EncodePoint(them, proj->target, sp); pts.push_back(sp);
     }
 
+    int shotNo = ++g_shotCounter;
+    auto learned = g_learnedFlightMs.find(blueprint->name);
+    int flightMs = learned != g_learnedFlightMs.end() ? learned->second : DEFAULT_FLIGHT_MS;
+
     pvp::Writer w(MsgType::Fire);
-    w.Str(blueprint->name).Str(blueprint->typeName).U8((uint8_t)pts.size());
+    w.Str(blueprint->name).Str(blueprint->typeName).U32((uint32_t)shotNo).U16((uint16_t)flightMs).U8((uint8_t)pts.size());
     for (const ShotPoint &p : pts) w.I32(p.room).I32((int32_t)std::lround(p.dx * 100.f)).I32((int32_t)std::lround(p.dy * 100.f));
     PvpGetSession().SendGame(w.Data());
 
@@ -414,5 +501,7 @@ HOOK_METHOD(ProjectileFactory, GetProjectile, () -> Projectile*)
     ZeroDamage(proj->damage);
     PR_EX(proj)->customDamage.Clear();
     ++g_shotsSent;
+    if (blueprint->typeName != "BEAM" && blueprint->typeName != "BOMB")
+        g_tracked.push_back({proj, blueprint->name, pvp::NowMs(), shotNo, true});
     return proj;
 }
