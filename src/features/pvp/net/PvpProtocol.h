@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 5;
-static const char *const PVP_MOD_VERSION = "0.5.0";
+static const uint16_t PROTOCOL_VERSION = 6;
+static const char *const PVP_MOD_VERSION = "0.6.0";
 
 enum class MsgType : uint8_t
 {
@@ -37,8 +37,18 @@ enum class MsgType : uint8_t
 
     // ---- Game messages (9+). The session only routes these; PvpArena.cpp
     // encodes/decodes them. See pvp/DESIGN.md "ownership rule".
-    Fire = 9,        // command: I fired weapon W (shot #, expected flight ms) at rooms R(+offsets) of YOUR ship - you resolve it
-    ShipState = 10,  // state:   my real ship's state (hull, ...) for your puppet copy
+    // 9 and 10 were the 0.5 "each side owns its ship" messages (retired).
+    Fire = 9,
+    ShipState = 10,
+
+    // Host-authoritative fight (0.6+): the host runs the real fight for both
+    // ships; the guest sends its player's actions and shows the host's result.
+    Intent = 11,     // state:   guest -> host: power, weapon power/autofire, crew orders (with sequence no.)
+    WeaponCmd = 12,  // command: guest -> host: weapon N aimed at points / aim cleared
+    World = 13,      // state:   host -> guest: both ships' state, stamped with host time
+    Shot = 14,       // command: host -> guest: weapon N of ship S fired projectile #id at points
+    ShotResult = 15, // command: host -> guest: projectile #id hit or missed (dodged), at host time T
+    Loadout = 16,    // command: both ways at fight start: my weapons per slot + reactor
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;

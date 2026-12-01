@@ -325,9 +325,10 @@ void Session::Tick()
 
 void Session::OnConnected()
 {
+    isHost = (phase == Phase::WaitingForPeer);
     phase = Phase::Handshaking;
     phaseStartMs = lastHeardMs = lastPingSentMs = NowMs();
-    LogLine("connected to " + transport.PeerAddress());
+    LogLine("connected to " + transport.PeerAddress() + (isHost ? " (we are HOST)" : " (we are GUEST)"));
     Send(EncodeHello(mine));
     sentHello = true;
 }
@@ -407,7 +408,7 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
     default:
         if ((uint8_t)type >= FIRST_GAME_MSG && phase == Phase::Ready)
         {
-            if (cfg.logPings || type != MsgType::ShipState) Log("RECV", frame);
+            if (cfg.logPings || DeliveryOf(type) != Delivery::State) Log("RECV", frame);
             gameInbox.push_back(frame);
             if (gameInbox.size() > 2000) gameInbox.pop_front(); // game not reading: don't grow forever
         }
@@ -466,7 +467,7 @@ void Session::SendArenaLeave()
 void Session::Send(const std::vector<uint8_t> &frame)
 {
     MsgType t = frame.empty() ? (MsgType)0 : (MsgType)frame[0];
-    if (cfg.logPings || (t != MsgType::Ping && t != MsgType::Pong && t != MsgType::ShipState)) Log("SEND", frame);
+    if (cfg.logPings || DeliveryOf(t) != Delivery::State) Log("SEND", frame);
     transport.SendFrame(frame);
 }
 

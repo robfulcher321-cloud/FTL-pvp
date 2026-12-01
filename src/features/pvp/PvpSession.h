@@ -59,6 +59,10 @@ public:
 
     Phase GetPhase() const { return phase; }
     bool IsReady() const { return phase == Phase::Ready; }
+    // True when this copy accepted the connection (it was listening). The
+    // host runs the authoritative fight; the guest only sends its player's
+    // actions and shows what the host decided.
+    bool IsHost() const { return isHost; }
     std::string StatusText() const;
     int LastPingMs() const { return lastPingMs; }
     const std::string &PeerAddress() const { return transport.PeerAddress(); }
@@ -97,6 +101,7 @@ private:
     Config cfg;
     Transport transport;
     Phase phase = Phase::Off;
+    bool isHost = false;
     std::string detail;
 
     HelloInfo mine;

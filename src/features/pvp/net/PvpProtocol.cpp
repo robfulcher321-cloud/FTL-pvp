@@ -12,6 +12,8 @@ Delivery DeliveryOf(MsgType t)
     case MsgType::Ping:
     case MsgType::Pong:
     case MsgType::ShipState:
+    case MsgType::Intent:
+    case MsgType::World:
         return Delivery::State;
     default:
         return Delivery::Command;
@@ -32,6 +34,12 @@ const char *NameOf(MsgType t)
     case MsgType::ArenaLeave: return "ArenaLeave";
     case MsgType::Fire: return "Fire";
     case MsgType::ShipState: return "ShipState";
+    case MsgType::Intent: return "Intent";
+    case MsgType::WeaponCmd: return "WeaponCmd";
+    case MsgType::World: return "World";
+    case MsgType::Shot: return "Shot";
+    case MsgType::ShotResult: return "ShotResult";
+    case MsgType::Loadout: return "Loadout";
     }
     return "Unknown";
 }
