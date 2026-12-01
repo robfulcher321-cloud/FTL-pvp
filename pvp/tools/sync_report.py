@@ -7,7 +7,8 @@ two games are (host-authoritative build, 0.6+).
     the guest delay (150 ms) plus a few ms.
   * Guest -> host: changes the guest makes to its own ship (host ship 1) are
     matched to when the host applies them (the guest's input lag).
-  * Shots: how far each guest copy landed from the host's landing (+ delay).
+  * Shots: every impact the host logs ("shot N hit/shield") is matched to the
+    guest replaying it; problems the guest logged while replaying are listed.
 
 Usage: sync_report.py pvp_netlog.txt [--since TIMESTAMP]
 """
@@ -16,9 +17,8 @@ import sys
 from collections import defaultdict
 
 LINE = re.compile(r"^\[(\d+)\]\[([0-9A-F]+)\] (.*)$")
-SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull|door|cloak|battery) (\d+)(?: (.*?))? = (-?\d+)$")
-GHOST = re.compile(r"^guest: ghost #(\d+) landed ([+-]\d+) ms vs host")
-LATE = re.compile(r"^guest: ghost #(\d+) reached its target before")
+SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull|door|cloak|battery|shot|fire) (\d+)(?: (.*?))? = (-?\d+)$")
+PROBLEM = re.compile(r"^guest: (REPLAY MISMATCH|impact of shot|shot #\d+ never left|shot #\d+ reached its target before|our copy of the weapon never fired|volley #\d+: host made)")
 
 
 def match(events, src_role, dst_role, ship_filter=None, window=5000):
@@ -56,7 +56,7 @@ def show(title, rows):
 def main():
     path = sys.argv[1]
     since = int(sys.argv[sys.argv.index("--since") + 1]) if "--since" in sys.argv else 0
-    events, ghosts, late = [], [], 0
+    events, problems = [], []
     with open(path, errors="replace") as f:
         for raw in f:
             m = LINE.match(raw.strip())
@@ -66,21 +66,16 @@ def main():
             s = SYNC.match(msg)
             if s:
                 events.append((t, s.group(1), int(s.group(2)), s.group(3), int(s.group(4)), s.group(5) or "", int(s.group(6))))
-            g = GHOST.match(msg)
-            if g:
-                ghosts.append(int(g.group(2)))
-            if LATE.match(msg):
-                late += 1
+            if PROBLEM.match(msg):
+                problems.append((t, msg))
 
-    show("== host -> guest (expect ~150 ms: the guest's deliberate delay) ==", match(events, "host", "guest"))
+    show("== host -> guest (expect ~150 ms: the guest's deliberate delay; 'shot' = impacts) ==", match(events, "host", "guest"))
     print()
     show("== guest's own actions -> host (guest input lag) ==", match(events, "guest", "host", ship_filter=1))
     print()
-    print("== shots: guest landing vs host landing + delay ==")
-    if ghosts:
-        ok = [d for d in ghosts if abs(d) <= 50]
-        print(f"  n={len(ghosts)}  within 50 ms: {len(ok)}  avg {sum(ghosts)/len(ghosts):+.0f} ms  worst {max(ghosts, key=abs):+d} ms")
-    print(f"  shown before the host's result arrived: {late}")
+    print(f"== shot playback problems logged by the guest: {len(problems)} ==")
+    for t, msg in problems[:20]:
+        print(f"  [{t}] {msg}")
 
 
 if __name__ == "__main__":

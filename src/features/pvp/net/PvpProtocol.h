@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 9;
-static const char *const PVP_MOD_VERSION = "0.6.3";
+static const uint16_t PROTOCOL_VERSION = 10;
+static const char *const PVP_MOD_VERSION = "0.7.0";
 
 enum class MsgType : uint8_t
 {
@@ -49,6 +49,11 @@ enum class MsgType : uint8_t
     Shot = 14,       // command: host -> guest: weapon N of ship S fired projectile #id at points
     ShotResult = 15, // command: host -> guest: projectile #id hit or missed (dodged), at host time T
     Loadout = 16,    // command: both ways at fight start: my weapons per slot + reactor
+
+    // Frame stream (0.7+): the guest replays the host's fight frame by frame.
+    // 13-15 (World / Shot / ShotResult) are retired.
+    Frame = 17,      // state:   host -> guest: one host frame = events that happened in it + both ships' state + projectiles
+    CrewOrder = 18,  // command: guest -> host: crew member N was ordered to room R (slot S)
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;

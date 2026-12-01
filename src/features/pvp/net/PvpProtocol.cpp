@@ -14,6 +14,7 @@ Delivery DeliveryOf(MsgType t)
     case MsgType::ShipState:
     case MsgType::Intent:
     case MsgType::World:
+    case MsgType::Frame:
         return Delivery::State;
     default:
         return Delivery::Command;
@@ -40,6 +41,8 @@ const char *NameOf(MsgType t)
     case MsgType::Shot: return "Shot";
     case MsgType::ShotResult: return "ShotResult";
     case MsgType::Loadout: return "Loadout";
+    case MsgType::Frame: return "Frame";
+    case MsgType::CrewOrder: return "CrewOrder";
     }
     return "Unknown";
 }

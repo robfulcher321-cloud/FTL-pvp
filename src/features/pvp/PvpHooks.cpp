@@ -20,6 +20,8 @@ namespace
 
 pvp::Session &PvpGetSession() { return g_session; }
 
+extern bool g_pvpInGameLoop; // PvpCombat.cpp
+
 
 
 HOOK_METHOD(CApp, OnInit, () -> bool)
@@ -48,7 +50,9 @@ HOOK_METHOD(CApp, GenInputEvents, () -> void)
 HOOK_METHOD(CApp, OnLoop, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnLoop -> Begin (PvpHooks.cpp)\n")
+    g_pvpInGameLoop = true;
     super();
+    g_pvpInGameLoop = false;
     g_session.Tick();
     PvpArenaTick();
     PvpCombatTick();
