@@ -454,10 +454,19 @@ namespace
 
         // Cloak and doors on our own ship are our own buttons: like power,
         // take the host's word only once it has seen our latest Intent.
-        if (ship->cloakSystem && controls)
+        // Our own cloak only ever starts from our own press (locally, at
+        // once), so the host can only switch it off (refused, or its timer
+        // ran out). Taking "on" from a 150 ms old snapshot re-cloaked us for
+        // a moment after our own timer ended (tested 2026-12-01).
+        if (ship->cloakSystem && shipId != 0)
         {
             ship->cloakSystem->bTurnedOn = s.cloakOn;
             ship->ship.bCloaked = s.cloaked;
+        }
+        else if (ship->cloakSystem && controls && !s.cloakOn && ship->cloakSystem->bTurnedOn)
+        {
+            ship->cloakSystem->bTurnedOn = false;
+            ship->ship.bCloaked = false;
         }
 
         std::vector<Door*> &doors = ship->ship.vDoorList;
