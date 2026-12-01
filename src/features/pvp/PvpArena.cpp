@@ -24,6 +24,9 @@ namespace
     uint32_t g_spawnedForEntry = 0;
     std::string g_problem;
     bool g_skippedStartBox = false;
+    // Size of the enemy window while the arena opponent is shown (0,0 = use
+    // FTL's own size). Fed to FTL through CombatControl::GetHostileBoxSize.
+    Point g_boxSize(0, 0);
 
     void LeaveArena(const char *why)
     {
@@ -36,6 +39,7 @@ namespace
         g_spawnedShip.clear();
         g_problem.clear();
         g_skippedStartBox = false;
+        g_boxSize = Point(0, 0);
         PvpCombatReset();
     }
 
@@ -214,7 +218,7 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     const int screenWidth = 1280, rightMargin = 2, gap = 0, maxOffLeft = 80;
     const ImageDesc &pImg = shipComplete->shipManager->ship.shipImage;
     int playerW = pImg.w;
-    int frameW = combatControl.hostileBoxFrame ? combatControl.hostileBoxFrame->rect.w : 560;
+    int frameW = g_boxSize.x > 0 ? g_boxSize.x : combatControl.GetHostileBoxSize().x;
     int frameLeft = screenWidth - rightMargin - frameW;
     int left = frameLeft - gap - playerW;
     if (left > 10) left = 10 + (left - 10) / 2; // spare room: split it
@@ -245,30 +249,30 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     boxPosition.x = 5;
     boxPosition.y = 7;
 
-    // The enemy window's frame has a mask: anything outside it is hidden.
-    // FTL sizes it for enemy ships (~520 px wide), so a player ship's hull
-    // gets cut off. Replace it with a frame sized to the opponent's hull
-    // image plus generous padding. (The old frame is left alone rather than
-    // deleted, in case FTL still holds a pointer to it.)
+    // The enemy window clips anything outside it. Its size comes from
+    // CombatControl::GetHostileBoxSize(), which FTL calls every frame to
+    // draw the box, set the clipping stencil and rebuild hostileBoxFrame.
+    // (Earlier builds replaced hostileBoxFrame directly; FTL ignored that
+    // and kept drawing its fixed ~522 px boss box - confirmed on screen
+    // 2026-12-01: the box was 522 wide while our frame said 639.)
+    // So: work out the size the opponent's hull needs and hand it to FTL
+    // through the GetHostileBoxSize hook below.
     //
-    // Horizontal placement, from measuring a screenshot of the previous
-    // build (2026-12-01): FTL draws the room grid at origin + shipBox.x and
-    // the hull image at origin + shipBox.x + image.x. (Earlier builds left out
-    // shipBox.x, which pushed the Kestrel's nose ~30 px past the frame.)
-    // So to put the hull image's left edge `padX` inside the frame:
+    // Horizontal placement, measured from screenshots: FTL draws the room
+    // grid at origin + shipBox.x and the hull image at origin + shipBox.x +
+    // image.x. To put the hull image's left edge `padX` inside the box:
     //   origin = box + padX - shipBox.x - image.x
     const ImageDesc &img = ship->shipManager->ship.shipImage;
     const int padX = 40, padY = 20;
-    Globals::Rect old;
-    old.x = 0; old.y = 0; old.w = 522; old.h = 400;
-    if (hostileBoxFrame) old = hostileBoxFrame->rect;
+    g_boxSize = Point(0, 0);
+    Point base = GetHostileBoxSize(); // FTL's own boss-box size
     const Globals::Rect &rooms = ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox;
     // Wide enough for whichever sticks out further, hull art or room grid.
     int contentLeft = std::min(img.x, 0);
     int contentRight = std::max(img.x + img.w, rooms.w);
     int frameW = (contentRight - contentLeft) + 2 * padX;
-    int frameH = std::max(old.h, img.h + 2 * padY);
-    hostileBoxFrame = new WindowFrame(old.x, old.y, frameW, frameH);
+    int frameH = std::max(base.y, img.h + 2 * padY);
+    g_boxSize = Point(frameW, frameH);
 
     targetPosition.x = boxPosition.x + padX - rooms.x - contentLeft;
     targetPosition.y = boxPosition.y + (frameH - img.h) / 2 - img.y;
@@ -290,10 +294,19 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
 
     char buf[220];
     snprintf(buf, sizeof(buf),
-             "arena: enemy frame old=%dx%d new=%dx%d hull_img=%dx%d at %d,%d rooms=%d,%d %dx%d target=%d,%d",
-             old.w, old.h, frameW, frameH, img.w, img.h, img.x, img.y,
+             "arena: enemy box ftl=%dx%d new=%dx%d hull_img=%dx%d at %d,%d rooms=%d,%d %dx%d target=%d,%d",
+             base.x, base.y, frameW, frameH, img.w, img.h, img.x, img.y,
              rooms.x, rooms.y, rooms.w, rooms.h, targetPosition.x, targetPosition.y);
     PvpGetSession().Note(buf);
+}
+
+// Enemy window size while the arena opponent is shown (see above).
+HOOK_METHOD(CombatControl, GetHostileBoxSize, () -> Point)
+{
+    LOG_HOOK("HOOK_METHOD -> CombatControl::GetHostileBoxSize -> Begin (PvpArena.cpp)\n")
+    if (g_state != ArenaState::Inactive && g_boxSize.x > 0 && currentTarget && IsArenaOpponent(currentTarget))
+        return g_boxSize;
+    return super();
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
