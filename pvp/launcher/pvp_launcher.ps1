@@ -26,8 +26,27 @@ function Fail($text) {
     exit 1
 }
 
+# Release info from the GitHub API. Downloading through the API (by asset id)
+# avoids the github.com/.../releases/download cache, which kept serving the
+# previous build for several minutes after a new one was published.
+$Release = $null
+function Get-Release {
+    try {
+        $script:Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/pvp-latest" `
+            -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 15
+    } catch { $script:Release = $null }
+}
+
 function Download($name, $dest) {
-    Invoke-WebRequest -Uri "$Base/$name" -OutFile $dest -UseBasicParsing -TimeoutSec 60
+    $asset = $null
+    if ($Release) { $asset = $Release.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1 }
+    if ($asset) {
+        Invoke-WebRequest -Uri $asset.url -Headers @{ Accept = 'application/octet-stream' } `
+            -OutFile $dest -UseBasicParsing -TimeoutSec 60
+    }
+    else {
+        Invoke-WebRequest -Uri "$Base/$name" -OutFile $dest -UseBasicParsing -TimeoutSec 60
+    }
 }
 
 Say '=== FTL PvP launcher ===' Cyan
@@ -44,6 +63,7 @@ else {
     $tmp = Join-Path $env:TEMP ('ftlpvp_' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
+        Get-Release
         Download 'version.txt' (Join-Path $tmp 'version.txt')
         $remote = (Get-Content (Join-Path $tmp 'version.txt') -Raw).Trim()
         $local = ''
@@ -66,10 +86,7 @@ else {
             Set-Content 'pvp_build.txt' $remote -Encoding ASCII
             Say "Updated to PvP build $remote." Green
 
-            try {
-                $rel = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/pvp-latest" -TimeoutSec 15
-                if ($rel.body) { Say "What's new:" Cyan; Say $rel.body }
-            } catch { }
+            if ($Release -and $Release.body) { Say "What's new:" Cyan; Say $Release.body }
         }
         else {
             Say "PvP build $local is up to date." Green
