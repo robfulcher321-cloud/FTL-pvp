@@ -203,7 +203,7 @@ simulation (including Lua), every mechanic already *works* on the host and its
 effect on anything in the state (hull, systems, crew health, fires...) already
 reaches the guest. What each category still needs is listed here.
 
-| Category | Channel | Wired up? (0.8.1 code; nothing in this column added in 0.8 has been run in a fight) |
+| Category | Channel | Wired up? (0.8.2 code; nothing in this column added in 0.8 has been run in a fight) |
 |---|---|---|
 | Weapons fired from the weapon system: laser, burst, chain, charge, flak, ion, missile, crystal | events (volley, shield contact, impact) + projectile positions | Yes, one generic path. Verified on screen for lasers only (0.7.0). |
 | Beams, bombs | volley event, then the guest's own copy runs | Yes. Damage numbers now shown (copies keep their damage). Untested. |
@@ -271,7 +271,7 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.8.1, protocol 12)
+## Status (code as of 0.8.2, protocol 12)
 
 Last in-game test: 2026-12-02 on **0.7.0** (two copies on one PC, two short
 fights). 0.7.1 (delta frames) and everything in 0.8.0 have **never been run in

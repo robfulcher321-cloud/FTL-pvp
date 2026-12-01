@@ -1042,7 +1042,8 @@ namespace
         FrameCrewInfo info; // by local owner
         for (int hs = 0; hs < 2; ++hs)
         {
-            for (const RemoteCrew &rc : a[hs].crew) info.wanted[Mirror(rc.owner) & 1].insert(rc.id);
+            // (a crew member the host lists with no health is dying there, not back)
+            for (const RemoteCrew &rc : a[hs].crew) if (rc.health > 0.f) info.wanted[Mirror(rc.owner) & 1].insert(rc.id);
             for (uint16_t id : a[hs].cloneWaiting) info.waiting[Mirror(hs)].insert(id);
             info.hasClone[Mirror(hs)] = a[hs].hasClone;
             info.cloningId[Mirror(hs)] = a[hs].cloningId;
@@ -1066,6 +1067,9 @@ namespace
                 CrewMember *c = ids.Find(rc.id);
                 if (c && !live.count(c))
                 {
+                    // The host's is still dying (it is listed with no health
+                    // until its animation ends); ours already has.
+                    if (rc.health <= 0.f) continue;
                     // Ours is dead and in our clone bay's queue: it will be
                     // back in a moment through FTL's own cloning.
                     bool pending = InFactory(c) && c->bDead && !c->bOutOfGame && c->clone_ready;
@@ -1814,9 +1818,13 @@ namespace
             // What CommandGui::OnLoop calls for a local player (FTLGame.exe 0x4090a0).
             CompleteShip *cs = world->playerShip ? world->playerShip->enemyShip : nullptr;
             TeleportSystem *tp = ship->teleportSystem;
-            bool ok = cs && cs->shipManager == ship && tp && a >= 0;
+            // The guest's button is only live when its copy of the teleporter
+            // is charged; ours is the real one, so ask it too.
+            bool have = cs && cs->shipManager == ship && tp && a >= 0;
+            bool ok = have && tp->Charged() && !tp->GetLocked();
             if (ok) cs->InitiateTeleport(a, b);
-            snprintf(buf, sizeof(buf), "host: guest teleporter: room %d command %d -> %s", a, b, ok ? "done" : "refused (no teleporter / ship)");
+            snprintf(buf, sizeof(buf), "host: guest teleporter: room %d command %d -> %s", a, b,
+                     ok ? "done" : (have ? "refused (not charged / locked)" : "refused (no teleporter / ship)"));
         }
         else if (kind == SC_MIND)
         {
@@ -2271,6 +2279,7 @@ namespace
         int kind;
         bool launched, seen;
         uint64_t createdMs;
+        uint64_t flyingSince; // first seen in our projectile list (0 = not yet)
     };
 
     std::deque<FrameData> g_frames;  // received, not yet due
@@ -2712,14 +2721,17 @@ namespace
                 continue;
             }
             g.launched = true;
+            if (!g.flyingSince) g.flyingSince = now;
             if (g.kind != PK_SHOT) { ++i; continue; }
             Projectile *p = g.proj;
             const ProjState *pa = nullptr, *pb = nullptr;
             for (const ProjState &s : a.projs) if (s.id == g.id) { pa = &s; break; }
             if (!pa)
             {
-                // The host's is gone (flew off, shot down): so is ours.
-                if (g.seen && !p->startedDeath && !p->dead) p->Kill();
+                // The host's is gone (flew off, shot down): so is ours. One
+                // the host never listed at all (gone in the frame it
+                // appeared) would otherwise fly on here for ever.
+                if ((g.seen || now - g.flyingSince > 1000) && !p->startedDeath && !p->dead) p->Kill();
                 ++i;
                 continue;
             }
