@@ -159,6 +159,7 @@ namespace
 
     struct RemoteCrew
     {
+        uint16_t id = 0; // the owner's number for this crew member
         std::string species;
         int room;
         int slot;
@@ -227,74 +228,127 @@ namespace
         if (changed) anim->SetupStrips();
     }
 
-    // Makes `ship`'s crew match `remote`: pairs by race in order, removes the
-    // unpaired, adds the missing in the right room, walks crew whose wanted
-    // room/slot changed. One instance per ship we mirror.
+    // Stable crew numbers. Each side numbers its own crew (1, 2, ...); a
+    // mirror remembers which local crew member is the other side's number N
+    // (numbers it has to make up itself start at 0x8000). Pairing by race in
+    // list order mixed up two crew of the same race: they kept swapping
+    // spots, so their repairs kept restarting (Robert, 2026-12-02).
+    struct CrewIds
+    {
+        std::map<uint16_t, CrewMember*> byId;
+        std::map<CrewMember*, uint16_t> idOf;
+        uint16_t first, next;
+        explicit CrewIds(uint16_t start) : first(start), next(start) {}
+        void Clear() { byId.clear(); idOf.clear(); next = first; }
+        CrewMember *Find(uint16_t id) const { auto it = byId.find(id); return it == byId.end() ? nullptr : it->second; }
+        bool Has(CrewMember *c) const { return idOf.count(c) != 0; }
+        void Forget(CrewMember *c)
+        {
+            auto it = idOf.find(c);
+            if (it == idOf.end()) return;
+            byId.erase(it->second);
+            idOf.erase(it);
+        }
+        void Set(uint16_t id, CrewMember *c)
+        {
+            Forget(c);
+            auto it = byId.find(id);
+            if (it != byId.end()) idOf.erase(it->second);
+            byId[id] = c;
+            idOf[c] = id;
+        }
+        uint16_t Get(CrewMember *c)
+        {
+            auto it = idOf.find(c);
+            if (it != idOf.end()) return it->second;
+            uint16_t id = next++;
+            Set(id, c);
+            return id;
+        }
+    };
+
+    CrewIds g_ownIds(1); // our own crew (both sides)
+
+    // Makes `ship`'s crew match `remote` by crew number: first sight pairs a
+    // number with an unclaimed local crew member of the same race in the same
+    // room (else makes a new one there); removes crew the other side no
+    // longer has; walks crew whose wanted room/slot changed. One per ship we
+    // mirror.
     struct CrewMirror
     {
-        std::vector<std::pair<int, int>> orders;
-        std::set<CrewMember*> placed;
+        CrewIds own;
+        CrewIds *ids;
+        std::map<uint16_t, std::pair<int, int>> orders;
 
-        void Clear() { orders.clear(); placed.clear(); }
+        explicit CrewMirror(CrewIds *shared = nullptr) : own(0x8000), ids(shared ? shared : &own) {}
+        void Clear() { own.Clear(); orders.clear(); }
 
         void Apply(ShipManager *ship, int shipId, const std::vector<RemoteCrew> &remote, bool applyHealth, bool applyMoves,
                    bool applyRoster, const char *who)
         {
             std::vector<CrewMember*> local = OwnCrew(ship, shipId);
+            std::set<CrewMember*> localSet(local.begin(), local.end());
             std::vector<CrewMember*> paired(remote.size(), nullptr);
-            std::vector<bool> used(local.size(), false);
-            for (size_t i = 0; i < remote.size(); ++i)
-                for (size_t j = 0; j < local.size(); ++j)
-                    if (!used[j] && local[j]->species == remote[i].species) { paired[i] = local[j]; used[j] = true; break; }
+            std::set<CrewMember*> used;
+            std::set<uint16_t> wanted;
+            for (const RemoteCrew &rc : remote) wanted.insert(rc.id);
 
-            if (!applyRoster)
+            for (size_t i = 0; i < remote.size(); ++i)
             {
-                // Only steer the crew both sides already agree on.
+                CrewMember *c = ids->Find(remote[i].id);
+                if (c && localSet.count(c) && !used.count(c)) { paired[i] = c; used.insert(c); }
+            }
+
+            if (applyRoster)
+            {
+                // New numbers: claim a local crew member nobody else owns, of the
+                // same race, standing in the same room (no walking across the ship).
                 for (size_t i = 0; i < remote.size(); ++i)
                 {
-                    if (!paired[i]) continue;
-                    DressCrew(paired[i], remote[i]);
-                    if (paired[i]->crewAnim) g_crewAction[paired[i]->crewAnim] = remote[i].action;
-                    if (applyMoves && CrewDestRoom(paired[i]) != remote[i].room)
-                        paired[i]->MoveToRoom(remote[i].room, remote[i].slot, true);
+                    if (paired[i]) continue;
+                    for (CrewMember *c : local)
+                    {
+                        if (used.count(c) || c->species != remote[i].species || c->iRoomId != remote[i].room) continue;
+                        auto it = ids->idOf.find(c);
+                        if (it != ids->idOf.end() && wanted.count(it->second)) continue; // someone else's
+                        paired[i] = c;
+                        used.insert(c);
+                        ids->Set(remote[i].id, c);
+                        break;
+                    }
                 }
-                return;
-            }
 
-            // First pairing but standing somewhere else: re-create in place
-            // instead of walking across the ship.
-            for (size_t i = 0; i < remote.size(); ++i)
-            {
-                CrewMember *c = paired[i];
-                if (c && !placed.count(c) && c->iRoomId != remote[i].room)
+                std::string removed, added;
+                for (CrewMember *c : local)
+                    if (!used.count(c))
+                    {
+                        removed += c->species + " ";
+                        ids->Forget(c);
+                        ship->RemoveCrewmember(c);
+                        // RemoveCrewmember is FTL's "kill and drop": the clone bay
+                        // then cloned the removed crew back (seen 2026-12-02: two
+                        // extra crew appeared in the clone bay on the host).
+                        c->clone_ready = false;
+                        c->bOutOfGame = true;
+                    }
+                for (size_t i = 0; i < remote.size(); ++i)
                 {
-                    for (size_t j = 0; j < local.size(); ++j) if (local[j] == c) used[j] = false;
-                    paired[i] = nullptr;
-                }
-            }
-
-            std::string removed, added;
-            for (size_t j = 0; j < local.size(); ++j)
-                if (!used[j]) { removed += local[j]->species + " "; placed.erase(local[j]); ship->RemoveCrewmember(local[j]); }
-            for (size_t i = 0; i < remote.size(); ++i)
-                if (!paired[i])
-                {
-                    paired[i] = ship->AddCrewMemberFromString("", remote[i].species, false, remote[i].room, true, true);
+                    if (paired[i]) continue;
+                    CrewMember *c = ship->AddCrewMemberFromString("", remote[i].species, false, remote[i].room, true, remote[i].male);
+                    if (!c) continue;
+                    paired[i] = c;
+                    ids->Set(remote[i].id, c);
                     added += remote[i].species + " ";
                 }
-            if (!removed.empty() || !added.empty())
-            {
-                orders.assign(remote.size(), std::make_pair(-1, -1));
-                Net().Note(std::string("crew: ") + who + " ship " + std::to_string(shipId) + " roster fixed" +
-                           (removed.empty() ? "" : ", removed " + removed) + (added.empty() ? "" : ", added " + added));
+                if (!removed.empty() || !added.empty())
+                    Net().Note(std::string("crew: ") + who + " ship " + std::to_string(shipId) + " roster fixed" +
+                               (removed.empty() ? "" : ", removed " + removed) + (added.empty() ? "" : ", added " + added));
             }
-            if (orders.size() != remote.size()) orders.assign(remote.size(), std::make_pair(-1, -1));
 
             for (size_t i = 0; i < remote.size(); ++i)
             {
                 CrewMember *c = paired[i];
                 if (!c) continue;
-                placed.insert(c);
                 const RemoteCrew &rc = remote[i];
                 DressCrew(c, rc);
                 if (c->crewAnim) g_crewAction[c->crewAnim] = rc.action;
@@ -303,11 +357,15 @@ namespace
                     c->health.second = rc.maxHealth;
                     c->health.first = rc.health;
                 }
-                if (applyMoves && (orders[i].first != rc.room || orders[i].second != rc.slot))
-                {
-                    if (CrewDestRoom(c) != rc.room || c->currentSlot.slotId != rc.slot) c->MoveToRoom(rc.room, rc.slot, true);
-                    orders[i] = std::make_pair(rc.room, rc.slot);
-                }
+                if (!applyMoves) continue;
+                // A new order (room or slot) is followed once; being in the
+                // wrong room is always corrected.
+                std::pair<int, int> want(rc.room, rc.slot);
+                auto it = orders.find(rc.id);
+                bool newOrder = it == orders.end() || it->second != want;
+                if ((newOrder && (CrewDestRoom(c) != rc.room || c->currentSlot.slotId != rc.slot)) || CrewDestRoom(c) != rc.room)
+                    c->MoveToRoom(rc.room, rc.slot, true);
+                orders[rc.id] = want;
             }
         }
     };
@@ -315,10 +373,10 @@ namespace
     // ------------------------------------------------------------ ship state
     //
     // Per ship: I32 hull, I32 maxHull
-    //   U8 nSystems; per system U8 type, power, maxPower, health, maxHealth, ionLock
+    //   U8 nSystems; per system U8 type, power, maxPower, health, maxHealth, ionLock, U16 repair x10, U16 damage x10
     //   U8 shieldLayers, shieldMax, super, superMax; U16 charge x1000
     //   U8 nRooms; U8 oxygen % per room
-    //   U8 nCrew; per crew Str species, I32 room, U8 slot, U16 hp x10, U16 maxHp x10,
+    //   U8 nCrew; per crew U16 id, Str species, I32 room, U8 slot, U16 hp x10, U16 maxHp x10,
     //     looks (Str name, U8 male, U8 n, U8 colour pick each), U8 action
     //   U8 cloakOn, U8 cloaked, U8 batteryOn
     //   U8 nDoors; U8 open per door
@@ -326,7 +384,7 @@ namespace
     //   U8 nBreaches; I32 x, I32 y each
     //   U8 nWeapons; per weapon U8 powered, U8 autofire, U16 cooldown x100, U16 cooldownMax x100
 
-    struct SysState { int type, power, maxPower, health, maxHealth, lock; };
+    struct SysState { int type, power, maxPower, health, maxHealth, lock; float repair, damage; };
     struct WeaponState { bool powered, autofire; float cd, cdMax; };
 
     struct ShipStateData
@@ -343,7 +401,7 @@ namespace
         std::vector<WeaponState> weapons;
     };
 
-    void WriteShipState(pvp::Writer &w, ShipManager *me, int shipId)
+    void WriteShipState(pvp::Writer &w, ShipManager *me, int shipId, CrewIds &ids)
     {
         w.I32(me->ship.hullIntegrity.first).I32(me->ship.hullIntegrity.second);
 
@@ -352,7 +410,9 @@ namespace
         w.U8(Clamp8((int)systems.size()));
         for (ShipSystem *sys : systems)
             w.U8(Clamp8(sys->iSystemType)).U8(Clamp8(sys->powerState.first)).U8(Clamp8(sys->powerState.second))
-             .U8(Clamp8(sys->healthState.first)).U8(Clamp8(sys->healthState.second)).U8(Clamp8(sys->iLockCount));
+             .U8(Clamp8(sys->healthState.first)).U8(Clamp8(sys->healthState.second)).U8(Clamp8(sys->iLockCount))
+             .U16((uint16_t)std::min(6000.f, std::max(0.f, sys->fRepairOverTime) * 10.f))
+             .U16((uint16_t)std::min(6000.f, std::max(0.f, sys->fDamageOverTime) * 10.f));
 
         Shields *sh = me->shieldSystem;
         if (sh)
@@ -374,7 +434,7 @@ namespace
         w.U8(Clamp8((int)crew.size()));
         for (CrewMember *c : crew)
         {
-            w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId))
+            w.U16(ids.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId))
              .U16((uint16_t)(std::max(0.f, c->health.first) * 10.f)).U16((uint16_t)(c->health.second * 10.f));
             WriteCrewLooks(w, c);
             w.U8(c->Repairing() ? ACT_REPAIR : 0);
@@ -416,6 +476,7 @@ namespace
         {
             st.type = r.U8(); st.power = r.U8(); st.maxPower = r.U8();
             st.health = r.U8(); st.maxHealth = r.U8(); st.lock = r.U8();
+            st.repair = r.U16() / 10.f; st.damage = r.U16() / 10.f;
         }
         s.layers = r.U8(); s.maxLayers = r.U8(); s.superUp = r.U8(); s.superMax = r.U8();
         s.charge = r.U16() / 1000.f;
@@ -424,6 +485,7 @@ namespace
         s.crew.resize(r.U8());
         for (RemoteCrew &rc : s.crew)
         {
+            rc.id = r.U16();
             rc.species = r.Str();
             rc.room = r.I32();
             rc.slot = r.U8();
@@ -518,6 +580,10 @@ namespace
             sys->healthState.second = st.maxHealth;
             sys->healthState.first = st.health;
             sys->iLockCount = st.lock;
+            // Repair / fire-damage progress bars come from the host too (our
+            // own copy filled them up and then snapped back - Robert, 2026-12-02).
+            sys->fRepairOverTime = st.repair;
+            sys->fDamageOverTime = st.damage;
         }
 
         if (Shields *sh = ship->shieldSystem)
@@ -707,7 +773,7 @@ namespace
     std::vector<uint8_t> g_lastIntentBody;
     uint32_t g_lastAck = 0;
     uint32_t LastAck() { return g_lastAck; }
-    CrewMirror g_guestOwnCrew, g_guestTheirCrew;
+    CrewMirror g_guestOwnCrew(&g_ownIds), g_guestTheirCrew;
 
     // ---- sync audit (host numbering on both sides)
     struct AuditShip
@@ -807,8 +873,8 @@ namespace
         if (!s0 || !s1) return;
         pvp::Writer w(MsgType::World);
         w.U64(pvp::NowMs()).U32(g_ackSeq);
-        WriteShipState(w, s0, 0);
-        WriteShipState(w, s1, 1);
+        WriteShipState(w, s0, 0, g_ownIds);
+        WriteShipState(w, s1, 1, *g_hostCrew.ids);
         Net().SendGame(w.Data());
     }
 
@@ -908,7 +974,7 @@ namespace
         std::vector<WantWeapon> weapons(r.U8());
         for (WantWeapon &w : weapons) { w.powered = r.U8() != 0; w.autofire = r.U8() != 0; }
         std::vector<RemoteCrew> crew(r.U8());
-        for (RemoteCrew &c : crew) { c.species = r.Str(); c.room = r.I32(); c.slot = r.U8(); c.health = c.maxHealth = 0.f; ReadCrewLooks(r, c); }
+        for (RemoteCrew &c : crew) { c.id = r.U16(); c.species = r.Str(); c.room = r.I32(); c.slot = r.U8(); c.health = c.maxHealth = 0.f; ReadCrewLooks(r, c); }
         std::vector<int> doorWish(r.U8());
         for (int &d : doorWish) d = r.U8();
         uint8_t cloakPresses = r.U8(), batteryPresses = r.U8();
@@ -1026,7 +1092,7 @@ namespace
         for (int i = 0; i < nw; ++i) w.U8((*ws)[i] && (*ws)[i]->powered ? 1 : 0).U8((*ws)[i] && (*ws)[i]->autoFiring ? 1 : 0);
         std::vector<CrewMember*> crew = OwnCrew(me, 0);
         w.U8(Clamp8((int)crew.size()));
-        for (CrewMember *c : crew) { w.Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId)); WriteCrewLooks(w, c); }
+        for (CrewMember *c : crew) { w.U16(g_ownIds.Get(c)).Str(c->species).I32(CrewDestRoom(c)).U8(Clamp8(c->currentSlot.slotId)); WriteCrewLooks(w, c); }
         const std::vector<Door*> &doors = me->ship.vDoorList;
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
@@ -1367,6 +1433,7 @@ void PvpCombatReset()
     g_lastShotMs.clear();
     g_ackSeq = 0;
     g_hostCrew.Clear();
+    g_ownIds.Clear();
     g_hostRosterDone = false;
     g_wantPower.clear();
     g_hostDoorWish.clear();
