@@ -192,17 +192,26 @@ HOOK_METHOD(ShipAI, OnLoop, (bool hostile) -> void)
 }
 
 // ---- No pausing in the arena: both games must keep running in real time.
+// Exception: event windows (choice boxes). FTL's event flow relies on its own
+// pause while a choice is open; blocking it froze the "Proceed with your
+// mission" box (tested 2026-12-01). Arena runs only see the start event, so
+// leave FTL alone while a choice box is open.
+static bool ArenaBlocksPause(CommandGui *gui)
+{
+    return g_state != ArenaState::Inactive && gui && !gui->choiceBox.bOpen;
+}
+
 HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::SetPaused -> Begin (PvpArena.cpp)\n")
-    if (val && g_state != ArenaState::Inactive) return;
+    if (val && ArenaBlocksPause(this)) return;
     super(val, isAutoPause);
 }
 
 HOOK_METHOD(CommandGui, IsPaused, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::IsPaused -> Begin (PvpArena.cpp)\n")
-    if (g_state != ArenaState::Inactive) return false;
+    if (ArenaBlocksPause(this)) return false;
     return super();
 }
 
