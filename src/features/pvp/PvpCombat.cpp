@@ -1724,6 +1724,45 @@ namespace
         }
     }
 
+    // Guest: who mans what is the host's. FTL works manning out again in every
+    // update (ShipManager::UpdateCrewmembers, FTLGame.exe 0x49ee10: it clears
+    // bManned / iActiveManned of every system and lets each crew member claim
+    // the station it stands on, CrewMember::SetCurrentSystem 0x46e210) and
+    // then uses the result in the same update: ShipManager::CheckVision
+    // (0x491620) asks the sensors for GetEffectivePower (0x615390: power +
+    // bonus + battery + 1 when manned) to decide whether the other ship's
+    // rooms are shown. Our crew aren't run by our copy (no walking, no
+    // repairs: SetCurrentSystem refuses a crew member with a repair target,
+    // crew+0x68, which our copy never clears), so our own result was often
+    // "unmanned" and sensors manned to level 2 didn't reveal the opponent on
+    // the guest. Written after our frame only, the host's value was gone
+    // again before FTL looked at it.
+    std::map<std::pair<int, int>, int> g_manDiff; // (ship, system label) -> last local-vs-host difference logged
+    void GuestApplyManning(ShipManager *ship, const ShipStateData &s, bool note)
+    {
+        for (size_t si = 0; si < s.systems.size(); ++si)
+        {
+            const SysState &st = s.systems[si];
+            ShipSystem *sys = SysNth(ship, si, st.type);
+            if (!sys) continue;
+            int level = st.manned >> 1;
+            if (note)
+            {
+                int diff = (sys->iActiveManned << 8) | level;
+                int &last = g_manDiff[std::make_pair(ship->iShipId, (int)si)];
+                if (sys->iActiveManned != level && last != diff)
+                {
+                    last = diff;
+                    Net().Note("manning: guest's own copy of ship " + std::to_string(Mirror(ship->iShipId)) + " had system " + std::to_string(st.type) +
+                               " manned at " + std::to_string(sys->iActiveManned) + ", the host says " + std::to_string(level) + " - the host's is used");
+                }
+                else if (sys->iActiveManned == level) last = 0;
+            }
+            sys->bManned = (st.manned & 1) != 0;
+            sys->iActiveManned = level;
+        }
+    }
+
     // Guest: write a host ship's state over our copy. `controls` = also take
     // the player-controlled parts (power, weapon power/autofire, doors): always
     // for the opponent's ship; for our own only once the host has seen our
@@ -1736,6 +1775,7 @@ namespace
         ship->ship.hullIntegrity.second = s.maxHull;
         ship->ship.hullIntegrity.first = s.hull;
 
+        GuestApplyManning(ship, s, false);
         for (size_t si = 0; si < s.systems.size(); ++si)
         {
             const SysState &st = s.systems[si];
@@ -1748,8 +1788,6 @@ namespace
             sys->iLockCount = st.lock;
             sys->fRepairOverTime = st.repair;
             sys->fDamageOverTime = st.damage;
-            sys->bManned = (st.manned & 1) != 0;
-            sys->iActiveManned = st.manned >> 1;
             sys->iHackEffect = st.hack & 0x7f;
             sys->bUnderAttack = (st.hack & 0x80) != 0;
         }
@@ -3562,8 +3600,9 @@ namespace
     struct AuditShip
     {
         std::map<std::string, int> crewRoom, crewSlot, crewRepair;
-        std::map<int, int> power, health;
+        std::map<int, int> power, health, manned;
         std::map<int, int> fires;
+        int view = -1;
         int shields = -1, hull = -1, cloak = -1, battery = -1;
         std::vector<int> doors;
         std::map<int, int> drones, misc; // drone slot -> flags; misc: see AuditMisc
@@ -3645,6 +3684,35 @@ namespace
             {
                 a.health[label] = sys->healthState.first;
                 snprintf(b, sizeof(b), "sync: %s ship %d system %d health = %d", who, hostId, label, sys->healthState.first);
+                Net().Note(b);
+            }
+        }
+        for (ShipSystem *sys : ship->vSystemList)
+        {
+            if (!sys) continue;
+            int label = SysLabel(ship, sys);
+            auto it = a.manned.find(label);
+            if (it == a.manned.end() || it->second != sys->iActiveManned)
+            {
+                a.manned[label] = sys->iActiveManned;
+                snprintf(b, sizeof(b), "sync: %s ship %d system %d manned = %d", who, hostId, label, sys->iActiveManned);
+                Net().Note(b);
+            }
+        }
+        // What this player sees of the other ship (each player's own sensors
+        // decide, so the two copies differ by design: not a "sync:" line).
+        if (localId == 1)
+        {
+            int hidden = 0, rooms = (int)ship->ship.vRoomList.size();
+            for (Room *rm : ship->ship.vRoomList) if (rm && rm->bBlackedOut) ++hidden;
+            ShipManager *me = G_->GetShipManager(0);
+            ShipSystem *sens = me ? me->GetSystem(7) : nullptr;
+            int key = hidden * 1000 + (sens ? sens->GetEffectivePower() * 10 + sens->iActiveManned : 999);
+            if (key != a.view)
+            {
+                a.view = key;
+                snprintf(b, sizeof(b), "view: %s sees %d of %d rooms of the other ship (own sensors: effective power %d, manned %d)", who, rooms - hidden, rooms,
+                         sens ? sens->GetEffectivePower() : -1, sens ? sens->iActiveManned : -1);
                 Net().Note(b);
             }
         }
@@ -4479,6 +4547,17 @@ HOOK_METHOD_PRIORITY(ShipManager, OnLoop, 1000, () -> void)
         (!g_haveShown || g_shown.ship[Mirror(iShipId)].hull > 0))
         ship.hullIntegrity.first = 1;
     super();
+}
+
+// Guest: see GuestApplyManning. Everything FTL does with manning later in
+// this update (sensors / CheckVision, and whatever else asks a system for its
+// effective power) gets the host's.
+HOOK_METHOD_PRIORITY(ShipManager, UpdateCrewmembers, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::UpdateCrewmembers -> Begin (PvpCombat.cpp)\n")
+    super();
+    if (IsGuestFight() && g_haveShown && (iShipId == 0 || iShipId == 1) && !bDestroyed)
+        GuestApplyManning(this, g_shown.ship[Mirror(iShipId)], true);
 }
 
 // ============================================================ hooks: system buttons (guest -> host)
