@@ -50,6 +50,14 @@ namespace
         PvpCombatReset();
     }
 
+    // What EventGenerator::GetImageFromList answers while the arena picks its
+    // scenery: noted (the host's own random pick) or dictated (the guest
+    // showing the host's pick). SpaceManager::SwitchBackground / SwitchPlanet
+    // (FTLGame.exe 0x416e85 / 0x4169bd) ask it for one image of a list.
+    std::string *g_imageNote = nullptr;
+    const std::string *g_imageForce = nullptr;
+    PvpScenery g_scenery;
+
     // Swap the starting beacon's scenery (Multiverse's hangar is a set of
     // Hyperspace background objects) for a random open-space backdrop.
     void PrepareArenaSpace(WorldManager *world)
@@ -66,10 +74,19 @@ namespace
             }
         }
 
+        g_scenery = PvpScenery();
+        g_imageNote = &g_scenery.back;
         ImageDesc back = world->space.SwitchBackground("BACKGROUND");
+        g_imageNote = &g_scenery.planet;
         ImageDesc planet = world->space.SwitchPlanet("PLANET");
+        g_imageNote = nullptr;
+        g_scenery.planetX = world->space.currentPlanet.x;
+        g_scenery.planetY = world->space.currentPlanet.y;
+        g_scenery.planetRot = world->space.currentPlanet.rot;
         PvpGetSession().Note("arena: scenery - cleared " + std::to_string(cleared) + " background objects, backdrop " +
                              (back.tex ? "ok" : "MISSING") + ", planet " + (planet.tex ? "ok" : "none"));
+        PvpGetSession().Note("arena: scenery picked here: backdrop '" + g_scenery.back + "', planet '" + g_scenery.planet + "' at " + std::to_string(g_scenery.planetX) + "," +
+                             std::to_string(g_scenery.planetY) + " turned " + std::to_string(g_scenery.planetRot) + (PvpGetSession().IsHost() ? " (the guest gets the same)" : " (until the host's arrives)"));
     }
 
     bool SpawnOpponent(WorldManager *world, const std::string &blueprint)
@@ -103,6 +120,38 @@ namespace
 }
 
 bool PvpArenaFighting() { return g_state == ArenaState::Fighting; }
+
+HOOK_METHOD(EventGenerator, GetImageFromList, (const std::string &listName) -> std::string)
+{
+    LOG_HOOK("HOOK_METHOD -> EventGenerator::GetImageFromList -> Begin (PvpArena.cpp)\n")
+    if (g_imageForce) return *g_imageForce;
+    std::string got = super(listName);
+    if (g_imageNote) *g_imageNote = got;
+    return got;
+}
+
+const PvpScenery &PvpArenaScenery() { return g_scenery; }
+
+// Guest: show the backdrop and planet the host picked, through the same two
+// FTL functions, with the list's answer dictated; the planet's place and turn
+// (rolled inside SwitchPlanet) are then set to the host's.
+void PvpArenaSetScenery(const PvpScenery &s)
+{
+    WorldManager *world = G_->GetWorld();
+    if (g_state != ArenaState::Fighting || !world || s.back.empty() || s == g_scenery) return;
+    g_imageForce = &s.back;
+    world->space.SwitchBackground("BACKGROUND");
+    g_imageForce = &s.planet;
+    world->space.SwitchPlanet("PLANET");
+    g_imageForce = nullptr;
+    world->space.currentPlanet.x = s.planetX;
+    world->space.currentPlanet.y = s.planetY;
+    world->space.currentPlanet.rot = s.planetRot;
+    world->space.UpdatePlanetImage();
+    g_scenery = s;
+    PvpGetSession().Note("arena: scenery is the host's: backdrop '" + s.back + "', planet '" + s.planet + "' at " + std::to_string(s.planetX) + "," + std::to_string(s.planetY) +
+                         " turned " + std::to_string(s.planetRot));
+}
 
 std::string PvpArenaStatus()
 {

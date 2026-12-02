@@ -350,6 +350,7 @@ namespace
         bool flashRunning = false;
         float flashT = 0.f, flashGoal = 0.f;
         std::vector<std::pair<std::string, int>> vars;
+        PvpScenery scenery;          // backdrop and planet (protocol 22): the host's pick, shown by both
     };
     int g_envApplied = -1;           // hazard our copy of the beacon has been given (-1 = not yet)
     bool IsEnvVar(const std::string &name) { return name.compare(0, 16, "loc_environment_") == 0 || name.compare(0, 11, "loc_hazard_") == 0; }
@@ -393,6 +394,7 @@ namespace
         for (const auto &kv : playerVariables)
             if (kv.second != 0 && IsEnvVar(kv.first) && e.vars.size() < 32) e.vars.push_back(kv);
         std::sort(e.vars.begin(), e.vars.end());
+        e.scenery = PvpArenaScenery();
         return e;
     }
     void ZeroEnvVars()
@@ -2761,6 +2763,7 @@ namespace
         WF32(w, e.flashGoal);
         w.U8((uint8_t)e.vars.size());
         for (const auto &kv : e.vars) w.Str(kv.first).I32(kv.second);
+        w.Str(e.scenery.back).Str(e.scenery.planet).I32(e.scenery.planetX).I32(e.scenery.planetY).I32(e.scenery.planetRot);
     }
     void ReadEnv(pvp::Reader &r, EnvState &e)
     {
@@ -2770,6 +2773,8 @@ namespace
         e.flashGoal = RF32(r);
         e.vars.resize(std::min<int>(r.U8(), 32));
         for (auto &kv : e.vars) { kv.first = r.Str(); kv.second = r.I32(); if (!r.Ok()) break; }
+        e.scenery.back = r.Str(); e.scenery.planet = r.Str();
+        e.scenery.planetX = r.I32(); e.scenery.planetY = r.I32(); e.scenery.planetRot = r.I32();
     }
 
     uint16_t FrameSum(const std::vector<uint8_t> &b)
@@ -4358,6 +4363,7 @@ namespace
     void GuestApplyEnv(const EnvState &e)
     {
         if ((int)e.hazard != g_envApplied) ApplyHazard(e.hazard, "guest: the host's");
+        PvpArenaSetScenery(e.scenery);
         if (WorldManager *world = G_->GetWorld())
         {
             // FTL's sun / pulsar flash runs on this timer: ours shows the host's.

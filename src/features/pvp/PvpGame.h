@@ -25,3 +25,15 @@ std::string PvpCombatStatus();
 // (PvpCombat.cpp decides; PvpArena.cpp holds FTL's pause).
 bool PvpLinkPaused();
 void PvpArenaLinkPause(bool on);
+
+// The arena's scenery (PvpArena.cpp): the backdrop and planet this copy shows.
+// The host picks them when the opponent's ship spawns; the guest is given the
+// host's in every Frame (PvpCombat.cpp) and shows the same.
+struct PvpScenery
+{
+    std::string back, planet; // image paths as EventGenerator::GetImageFromList gave them ("" = not chosen yet)
+    int planetX = 0, planetY = 0, planetRot = 0;
+    bool operator==(const PvpScenery &o) const { return back == o.back && planet == o.planet && planetX == o.planetX && planetY == o.planetY && planetRot == o.planetRot; }
+};
+const PvpScenery &PvpArenaScenery();
+void PvpArenaSetScenery(const PvpScenery &s);

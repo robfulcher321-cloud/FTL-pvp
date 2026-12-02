@@ -484,6 +484,18 @@ namespace
             j.K("type").I(sys->iSystemType);
             j.K("name").S(SysName(sys->iSystemType)[0] ? std::string(SysName(sys->iSystemType)) : ShipSystem::SystemIdToName(sys->iSystemType));
             j.K("room").I(sys->roomId);
+            // Medbay / clone bay: the square their machine stands on, which FTL never
+            // gives to crew (ShipManager::AddSystem, FTLGame.exe 0x49cf36-0x49d4cd:
+            // the blueprint's <slot><number>, 1 when it has none, nothing when -2;
+            // Ship::FillRoomSlot for crew and for intruders).
+            if (sys->iSystemType == 5 || sys->iSystemType == 13)
+            {
+                int slot = -1;
+                auto ti = ship->myBlueprint.systemInfo.find(sys->iSystemType);
+                if (ti != ship->myBlueprint.systemInfo.end()) slot = ti->second.slot;
+                if (slot == -1) slot = 1;
+                if (slot >= 0) j.K("blocked_square").I(slot); else j.K("blocked_square").Nul();
+            }
             j.K("power").I(sys->powerState.first).K("power_max").I(sys->powerState.second);
             j.K("health").I(sys->healthState.first).K("health_max").I(sys->healthState.second);
             j.K("manned").B(sys->bManned).K("manned_level").I(sys->iActiveManned);
@@ -673,6 +685,8 @@ namespace
             j.K("pulsar").B(world->space.pulsarLevel);
             j.K("nebula").B(world->space.bNebula);
             j.K("storm").B(world->space.bStorm);
+            const PvpScenery &sc = PvpArenaScenery();
+            j.K("background").S(sc.back).K("planet").S(sc.planet).K("planet_x").I(world->space.currentPlanet.x).K("planet_y").I(world->space.currentPlanet.y).K("planet_rot").I(world->space.currentPlanet.rot);
         }
         j.EndObj();
     }
