@@ -816,21 +816,29 @@ namespace
         }
         if (!g_shopOpen || !Gui()) return;
 
-        // The shop: READY, the opponent, the host's verdict. To the right of FTL's store window.
-        int x = 928, y = 96, w = 346, h = 186;
+        // The shop: READY, the opponent, the host's verdict.
+        // In the column LEFT of FTL's store window, under the crew list. The
+        // column right of the store is where FTL shows what the mouse is on:
+        // the item's info box (Store / InfoBox: from about x 930, y 150, down
+        // to y 610 with a weapon's tip under it) and, in the SHIP screen, the
+        // system's upgrade table. Until 0.11.0 this panel sat there (x 928,
+        // y 96) and covered the top of every info box (Robert). Everything is
+        // drawn in FTL's own 1280 x 720 frame, which FTL scales to the window
+        // as a whole, so the two can't meet at another resolution either.
+        int x = 8, y = 296, w = 316, h = 226;
         Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
         CSurface::GL_SetColor(text);
         freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP SHOP  -  round " + std::to_string(g_shopRound));
-        freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "You:  " + PlayerLine(MyId(), true));
-        freetype::easy_print(10, (float)(x + 10), (float)(y + 52), "Opponent:  " + PlayerLine(OtherId(), true));
-        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 74), w - 20, "The host refused this ship: " + me.auditWhy); }
-        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_print(10, (float)(x + 10), (float)(y + 74), "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
-        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 74), "Starting scrap: " + std::to_string(g_set.scrap)); }
+        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
+        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, "Opponent:  " + PlayerLine(OtherId(), true));
+        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "The host refused this ship: " + me.auditWhy); }
+        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
+        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
         CSurface::GL_SetColor(dim);
         if (me.audit != 2)
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 96), w - 20, noteOn ? g_note : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
-        DrawButton(g_btnShop, x + 10, y + 148, 120, 28, "OPEN SHOP", false);
-        DrawButton(g_btnReady, x + 140, y + 148, 196, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 126), w - 20, noteOn ? g_note : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
+        DrawButton(g_btnShop, x + 10, y + 188, 112, 28, "OPEN SHOP", false);
+        DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
