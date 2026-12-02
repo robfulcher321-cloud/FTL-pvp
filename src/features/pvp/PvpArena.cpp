@@ -790,7 +790,7 @@ namespace
         return Point(v.o.x + (int)std::lround(lx * v.s), v.o.y + (int)std::lround(ly * v.s));
     }
 
-    const int kBoxTopStrip = 70, kBoxBottomStrip = 50; // the window's bars / its system icons (1280 x 720 points)
+    const int kBoxTopStrip = 80, kBoxBottomStrip = 50; // the window's bars / its system icons (1280 x 720 points)
 
     bool OnMappedShip(CommandGui *gui, int ship, int x, int y)
     {

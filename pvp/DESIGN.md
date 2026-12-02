@@ -922,7 +922,7 @@ functions as scale to fit (`MapMouse`): FTL is handed
 opponent that is done in the whole of its window - a beam's second point and
 a selection box may leave the room grid - except the two strips that are
 FTL's interface and get the same mouse position (`CombatControl::MouseMove`
-0x567840): 70 px at the top (hull and shield bars) and 50 px at the bottom
+0x567840): 80 px at the top (hull and shield bars) and 50 px at the bottom
 (the system icons), unless a room is drawn there. Without the mirror it is
 the room grid plus 14 px, as in 0.12. The crew selection box is drawn through
 the forward transform. FTL then sees our room grid where it would be at full
