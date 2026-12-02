@@ -1,7 +1,8 @@
 # FTL PvP launcher
 # Put this file (and the .bat files next to it) in your FTL folder, next to
 # FTLGame.exe. Each launch it:
-#   1. checks GitHub for a newer PvP build and installs it (keeps a backup),
+#   1. checks GitHub for a newer PvP build and, if you say yes, installs it
+#      (keeps a backup),
 #   2. makes sure pvp_config.txt exists,
 #   3. starts FTL through Steam (and a second copy with -TwoCopies).
 # If GitHub can't be reached, it just starts FTL with the build you have.
@@ -24,6 +25,30 @@ try { Set-Content -Path $LogPath -Value ("FTL PvP launcher " + (Get-Date -Format
 function Say($text, $color = 'Gray') {
     Write-Host $text -ForegroundColor $color
     try { Add-Content -Path $LogPath -Value $text -Encoding ASCII } catch { }
+}
+
+# Asks before installing an update: a Yes / No window (or a Y / N question in
+# this window if no window can be shown). Returns $true for yes.
+function Ask-Update($title, $text) {
+    Say $text White
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $r = [System.Windows.Forms.MessageBox]::Show($text, $title,
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Question)
+        $yes = ($r -eq [System.Windows.Forms.DialogResult]::Yes)
+    }
+    catch {
+        $a = Read-Host 'Download and install it now? (Y/N)'
+        $yes = ($a -match '^\s*[yY]')
+    }
+    Say ('Answer: ' + $(if ($yes) { 'yes' } else { 'no' }))
+    return $yes
+}
+
+function Skip-Update($have) {
+    Say "Keeping the build you have ($have)." Yellow
+    Say 'Both players need the SAME build to play together - if your friend updated, update too (next launch will ask again).' Yellow
 }
 
 function Fail($text) {
@@ -102,8 +127,14 @@ else {
             $want = $M.files.'Hyperspace.dll'.sha256.ToLower()
             $have = ''
             if (Test-Path 'Hyperspace.dll') { $have = (Get-FileHash 'Hyperspace.dll' -Algorithm SHA256).Hash.ToLower() }
-            if ($have -ne $want) {
-                Say "Stable PvP build $($M.build) available (signature OK). Downloading..." White
+            $haveBuild = if (Test-Path 'pvp_build.txt') { (Get-Content 'pvp_build.txt' -Raw).Trim() } else { 'unknown' }
+            $skipped = $false
+            if ($have -ne $want -and -not (Ask-Update 'FTL PvP update' ("A new FTL PvP update is available (build $($M.build); you have $haveBuild).`n`nDo you want to download it now?"))) {
+                Skip-Update $haveBuild
+                $skipped = $true
+            }
+            elseif ($have -ne $want) {
+                Say "Stable PvP build $($M.build) (signature OK). Downloading..." White
                 $dll = Join-Path $tmp 'Hyperspace.dll'
                 Save-PvpAsset $M._release 'pvp-stable' 'Hyperspace.dll' $dll
                 if ((Get-FileHash $dll -Algorithm SHA256).Hash.ToLower() -ne $want) { throw 'the downloaded build is not the one the signed manifest names' }
@@ -112,8 +143,10 @@ else {
                 Say "Updated to stable PvP build $($M.build)." Green
             }
             else { Say "Stable PvP build $($M.build) is up to date (signature OK)." Green }
-            Set-Content 'pvp_build.txt' $M.build -Encoding ASCII
-            Set-Content 'pvp_stable_serial.txt' $M.serial -Encoding ASCII
+            if (-not $skipped) {
+                Set-Content 'pvp_build.txt' $M.build -Encoding ASCII
+                Set-Content 'pvp_stable_serial.txt' $M.serial -Encoding ASCII
+            }
             # The game data must be the release's too (the game checks it again when two players connect).
             if ((Test-Path 'ftl.dat') -and $M.files.'ftl.dat' -and ((Get-Item 'ftl.dat').Length -ne [int64]$M.files.'ftl.dat'.size)) {
                 Say 'Your game data (ftl.dat: Multiverse / addons) is not the one the stable release was made with. Run the FTL PvP installer again to match it.' Yellow
@@ -126,8 +159,14 @@ else {
         $local = ''
         if (Test-Path 'pvp_build.txt') { $local = (Get-Content 'pvp_build.txt' -Raw).Trim() }
 
-        if ($remote -and $remote -ne $local) {
-            Say "New PvP build $remote available (you have: $(if ($local) { $local } else { 'unknown' })). Downloading..." White
+        $localName = if ($local) { $local } else { 'unknown' }
+        $notes = ''
+        if ($Release -and $Release.body) { $notes = "`n`nWhat's new:`n" + ($Release.body -split "`n" | Where-Object { $_ -notmatch '^(Co-Authored-By|Claude-Session):' } | Select-Object -First 12 | Out-String).Trim() }
+        if ($remote -and $remote -ne $local -and -not (Ask-Update 'FTL PvP update' ("A new FTL PvP update is available (build $remote; you have $localName).$notes`n`nDo you want to download it now?"))) {
+            Skip-Update $localName
+        }
+        elseif ($remote -and $remote -ne $local) {
+            Say "New PvP build $remote (you have: $localName). Downloading..." White
             $dll = Join-Path $tmp 'Hyperspace.dll'
             Download 'Hyperspace.dll' $dll
             Download 'Hyperspace.dll.sha256' (Join-Path $tmp 'Hyperspace.dll.sha256')
@@ -142,8 +181,6 @@ else {
             Copy-Item $dll 'Hyperspace.dll' -Force
             Set-Content 'pvp_build.txt' $remote -Encoding ASCII
             Say "Updated to PvP build $remote." Green
-
-            if ($Release -and $Release.body) { Say "What's new:" Cyan; Say $Release.body }
         }
         else {
             Say "PvP build $local is up to date." Green
