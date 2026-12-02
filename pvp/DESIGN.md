@@ -132,7 +132,7 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 14)
+### Messages (protocol 15)
 
 | Message | Direction | Content |
 |---|---|---|
@@ -219,10 +219,10 @@ reaches the guest. What each category still needs is listed here.
 | Crew abilities (MV races) | input (`SysCmd`) + event (ability started) + state (cooldown, duration, charges) | Yes (0.8). The guest runs the ability's effect on its own copy for the visuals; anything it changes that is in the state is overwritten, anything that is not (see Lua row) is not. Untested. |
 | Time dilation (Hyperspace temporal system) | input (`SysCmd`) + state | Yes (0.8). Untested. |
 | Stun | crew state (`fStunTime`) | Yes (0.8). Untested. |
-| Lockdown crystals, crystal shards and other custom damage (`CustomDamage`) | effect arrives as state; the guest's copy has the random / crew parts stripped | Partly: hull/system/ion/stun yes. **Lockdown crystals are not in the state.** |
-| Shields, Zoltan / super shields, custom shield types | state (layers, super shield) + shield-contact event | State yes. Custom super-shield variants (`CustomSuperShield`) not checked. |
+| Lockdown crystals, crystal shards and other custom damage (`CustomDamage`) | effect arrives as state; lockdowns as an event (`EV_LOCK`, 0.8.7); the guest's copy has the random / crew parts stripped | Hull/system/ion/stun yes. Lockdown: written, untested. |
+| Shields, Zoltan / super shields, custom shield types | state (layers, super shield) + shield-contact event; the bubble's shape comes from its owner (`Loadout`) | State yes, bubble yes (0.8.5, by log). A shot dodged at the bubble (Hyperspace rolls evasion there) is replayed as a miss since 0.8.4, untested. Custom super-shield variants (`CustomSuperShield`) not checked. |
 | Other Hyperspace custom systems / system buttons | input (`SysCmd`) + state from `ShipSystem` / `*_Extend` | **No**, except what shows up as power / health / lock / hack effect, which is generic. Each needs one `SC_*` number at the function its button calls. |
-| Augments | none needed where they only change the host's simulation; state where they show something | Start-of-fight augments come with the ship blueprint on both sides. Not checked beyond that. |
+| Augments, system levels, systems / weapons / drones added after the blueprint | `Loadout`, sent again whenever the sender's ship changes (0.8.6); the receiver rebuilds its copy (`AddSystem`, `UpgradeSystem`, weapons, drones, augment list) | Written, untested: arena fights start from the blueprint, so nothing differs yet. |
 | Hull / room effects, erosion, room statboosts (`Room_Extend`) | state | **No.** |
 | Lua-driven content (script variables, custom effects drawn by Lua) | The host's Lua runs for real. The guest's Lua also runs, on the guest's copy, so anything it *draws* from synced state is right, and anything it keeps in private variables is not synced. Projectiles made by Lua are covered (spawn event). | **No generic answer yet for variables.** Plan: sync Hyperspace's `playerVariables` and the per-object `_Extend` Lua tables as state. |
 
@@ -271,7 +271,7 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.8.6, protocol 14)
+## Status (code as of 0.8.7, protocol 15)
 
 Last in-game tests: 2026-12-02, builds 0.8.2 - 0.8.5, two copies on one PC,
 seven fights driven on screen (Kestrel v Kestrel; flagship v Engi both ways
@@ -306,7 +306,8 @@ round; Engi v stealth cruiser; flagship v Kestrel; Federation v Engi). Logs:
 | Rematch without restarting the game | **on screen**, 0.8.4 (was broken: the second fight spawned the old ship; fixed in 0.8.3) |
 | Opponent's systems / levels / augments / weapons / drones changing mid-fight | implemented 0.8.6 (`Loadout` re-sent on change), **untested** |
 | Cloning, hacking, time dilation, stun, asteroids / Lua projectiles | implemented 0.8, **untested** (no ship with them was picked yet) |
-| Lockdown, room effects, Lua variables, other custom systems | **not done** |
+| Lockdown crystals | implemented 0.8.7 as an event (`EV_LOCK`: the host announces each `Ship::LockdownRoom` with Hyperspace's lockdown definition, the guest replays it and blocks its own), **untested**. A door crystal broken early by crew on the host stays up on the guest until its timer ends |
+| Room effects / erosion, Lua variables, other custom system buttons, custom super-shield variants | **not done** |
 | Internet play | not done (direct TCP, needs port forwarding or a VPN) |
 
 Known oddities seen in these tests (not fixed):
@@ -316,8 +317,15 @@ Known oddities seen in these tests (not fixed):
   dropped, and counts them as sync problems (s6).
 * `fire square x,y not found by position` once per fight on the guest: the
   first fire is matched by room instead of by square.
-* The winner gets no "victory" window; the fight just stops and the host keeps
+* The winner gets no "victory" window from FTL. Since 0.8.7 the status line
+  says `Arena: VICTORY - opponent destroyed` (untested); the host keeps
   sending frames until someone leaves.
+* **Resources the guest's copy needs for FTL's own animation calls.** The
+  guest starts things through FTL's own functions (power a drone, launch the
+  hacking drone, fire a weapon), and those check bars / drone parts / missiles
+  that already hold the host's values from *after* the host did it. Fixed for
+  drones (0.8.5) and the hacking drone (0.8.7, untested). **Not checked for a
+  missile weapon firing the host's last missile.**
 
 ### What the log shows for each 0.8 mechanic
 
@@ -344,10 +352,20 @@ delay and none are left over.
 3. **No pause** - done.
 4. **Host-authoritative fight (0.6)** - done.
 5. **Frame stream: guest replays the host's fight (0.7)** - core fight done, see Status.
-6. **All systems through the three channels (0.8)** - written, untested; see Status. <- current: test, then fix what the logs show.
+6. **All systems through the three channels (0.8)** - weapons, artillery, drones, boarding tested 2026-12-02 (see Status); hacking, mind control, cloning, abilities, time dilation, lockdown still untested. <- current.
 7. Internet play (delta-encoded frames, relay or Steam networking), installer.
 
 ## Testing
+
+Hyperspace's console (`\\` in a fight; Multiverse has it on) can give a ship
+what the test needs: `SYS hacking`, `WEAPON <blueprint>`, `DRONE <blueprint>`,
+`AUG <name>`, `CREW <race>`. Since 0.8.6 the opponent's copy follows
+(`loadout: our ship changed - sent again` / `opponent has system N ... added`).
+This route is **untested**.
+
+On one PC: each fight between starting ships is over in 1-3 minutes (the
+flagship's artillery kills an Engi in about 60 s), so switch artillery /
+autofire off first when testing something slow.
 
 * `pvp/tests/run.sh` — runs two sessions against each other over localhost
   without the game: handshake, mod mismatch, version mismatch, late host,
@@ -382,6 +400,4 @@ delay and none are left over.
   on things that are in the state are overwritten; an ability that spawns
   crew, transforms a crew member or sets Lua variables may look different on
   the guest until those are synced as state.
-* **The opponent's system levels and augments** still come from the blueprint
-  (weapons, drones, reactor, missiles, drone parts and crew are exchanged).
 * **Bandwidth**: delta-encoded since 0.7.1; real figure not measured yet.

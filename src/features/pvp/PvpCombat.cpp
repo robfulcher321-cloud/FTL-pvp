@@ -1329,6 +1329,9 @@ namespace
                     hs->queuedSystem = target;
                     Net().Note("hack: guest launches ship " + std::to_string(shipId) + "'s hacking drone at system " + std::to_string(s.hackTarget) + " (the host's is out)");
                 }
+                // Until ours is out: FTL's launch takes a drone part, and the
+                // host's count (already written over ours) may be down to none.
+                if (target && hostOut && !hs->drone.deployed && ship->GetDroneCount() < 1) ship->ModifyDroneCount(1 - ship->GetDroneCount());
                 if (hs->drone.deployed || !hostOut)
                 {
                     if (hs->bHacking != s.hacking)
