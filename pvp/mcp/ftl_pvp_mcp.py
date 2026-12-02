@@ -39,6 +39,7 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TEST_PORT = 27100          # the first copy's test port; the second takes the next
 PVP_PORT = 27015
 RELAY_PORT = 27016
+START_WAIT_S = 150.0       # a copy opens its test port once FTL has loaded its data (Multiverse: the better part of a minute on a slow disk)
 STEAM_APP = "212680"
 REPO = "robfulcher321-cloud/FTL-pvp"   # where CI publishes the rolling pvp-latest build (the launcher follows the same)
 DEFAULT_DIRS = [
@@ -314,7 +315,7 @@ class Session:
 
     def relaunch(self, relay=False, extra=None):
         """Scenarios that need another config (relay, hazard): close both, start both again."""
-        res = self.launch_pair(restart=True, relay=relay, extra=extra, wait_s=60.0)
+        res = self.launch_pair(restart=True, relay=relay, extra=extra, wait_s=START_WAIT_S)
         if not res.get("ready"):
             raise scenarios.Blocked("could not relaunch the two copies: %s" % json.dumps(res.get("copies")))
         return res
@@ -455,7 +456,7 @@ def text(obj):
        "wait_s": {"type": "number", "description": "How long to wait in this call (default 40; the work goes on in the background)."}})
 def t_launch_pair(a):
     extra = {"hazard": a["hazard"]} if a.get("hazard") and a["hazard"] != "none" else None
-    rid = RUNS.start("launch", lambda progress: SESSION.launch_pair(bool(a.get("restart")), bool(a.get("relay")), extra, bool(a.get("via_steam")), 60.0, progress))
+    rid = RUNS.start("launch", lambda progress: SESSION.launch_pair(bool(a.get("restart")), bool(a.get("relay")), extra, bool(a.get("via_steam")), START_WAIT_S, progress))
     return text(RUNS.wait(rid, a.get("wait_s", 40)))
 
 
