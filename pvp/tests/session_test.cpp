@@ -2,6 +2,7 @@
 // Build: see pvp/tests/run.sh
 #include "features/pvp/PvpSession.h"
 
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -130,6 +131,51 @@ int main()
         WriteFile("pvp_test_cfg2.txt", "mode=banana\n");
         Config::Load("pvp_test_cfg2.txt", &problem);
         CHECK(!problem.empty(), "bad mode reported");
+    }
+
+    // Needs pvp/relay/relay.py running on port 27190 (run.sh starts it).
+    if (std::getenv("PVP_TEST_RELAY"))
+    {
+        std::printf("7) two players through the relay, same room -> READY, first one hosts\n");
+        Session a, b, c;
+        Config ca = MakeCfg(Config::Mode::Relay, 0, "pvp_test_data_a.dat", "pvp_test_log_a.txt");
+        ca.relayHost = "localhost"; ca.relayPort = 27190; ca.room = "test-room";
+        Config cb = ca; cb.dataFile = "pvp_test_data_b.dat"; cb.logFile = "pvp_test_log_b.txt";
+        a.Start(ca, "1.23.2");
+        RunUntil(a, c, 600, [](Session &, Session &) { return false; });
+        CHECK(a.GetPhase() == Session::Phase::Searching, "first player waits at the relay");
+        std::printf("     A: %s\n", a.StatusText().c_str());
+        b.Start(cb, "1.23.2");
+        bool ok = RunUntil(a, b, 8000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+        CHECK(ok, "both sides reach READY through the relay");
+        CHECK(a.IsHost() && !b.IsHost(), "first in the room is the host");
+        std::printf("     A: %s\n     B: %s\n", a.StatusText().c_str(), b.StatusText().c_str());
+        a.SendText("through the relay");
+        RunUntil(a, b, 1000, [](Session &, Session &y) { return y.LastText() == "through the relay"; });
+        CHECK(b.LastText() == "through the relay", "text message A -> B through the relay");
+        std::vector<uint8_t> big(200000, 7);
+        big[0] = 12; // a game message type
+        a.SendGame(big);
+        std::vector<uint8_t> got;
+        bool arrived = false;
+        for (int i = 0; i < 300 && !arrived; ++i) { a.Tick(); b.Tick(); arrived = b.PopGame(got); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+        CHECK(arrived && got == big, "a 200 kB game message arrives whole");
+        a.Stop("test over");
+        RunUntil(a, b, 1500, [](Session &, Session &y) { return y.GetPhase() == Session::Phase::Lost; });
+        CHECK(b.GetPhase() == Session::Phase::Lost, "B notices A leaving (relay closes the pair)");
+
+        std::printf("8) relay mode without a room is a config problem; Steam mode without Steam says so\n");
+        std::string problem;
+        WriteFile("pvp_test_cfg3.txt", "mode=relay\nrelay=example.org:1234\n");
+        Config r = Config::Load("pvp_test_cfg3.txt", &problem);
+        CHECK(!problem.empty() && r.relayHost == "example.org" && r.relayPort == 1234, "relay=host:port read, missing room reported");
+        Session s;
+        Config cs = MakeCfg(Config::Mode::Steam, 0, "pvp_test_data_a.dat", "pvp_test_log_a.txt");
+        cs.steamPeer = "76561198000000000";
+        s.Start(cs, "1.23.2");
+        RunUntil(s, c, 500, [](Session &, Session &) { return false; });
+        CHECK(s.GetPhase() == Session::Phase::Lost, "no Steam here -> not connected, with the reason");
+        std::printf("     S: %s\n", s.StatusText().c_str());
     }
 
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED", failures, failures == 1 ? "" : "s");

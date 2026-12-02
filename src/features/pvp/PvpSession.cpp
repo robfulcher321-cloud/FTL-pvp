@@ -49,6 +49,8 @@ Config Config::Load(const std::string &path, std::string *problem)
             else if (v == "host") c.mode = Mode::Host;
             else if (v == "join") c.mode = Mode::Join;
             else if (v == "off") c.mode = Mode::Off;
+            else if (v == "relay") c.mode = Mode::Relay;
+            else if (v == "steam") c.mode = Mode::Steam;
             else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": unknown mode '" + val + "'";
         }
         else if (key == "ip" || key == "peer_ip" || key == "host_ip") c.peerIp = val;
@@ -58,9 +60,24 @@ Config Config::Load(const std::string &path, std::string *problem)
             if (p > 0 && p < 65536) c.port = (uint16_t)p;
             else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": bad port";
         }
+        else if (key == "relay")
+        {
+            size_t colon = val.rfind(':');
+            c.relayHost = Trim(colon == std::string::npos ? val : val.substr(0, colon));
+            int p = colon == std::string::npos ? 0 : std::atoi(val.c_str() + colon + 1);
+            if (p > 0 && p < 65536) c.relayPort = (uint16_t)p;
+        }
+        else if (key == "room") c.room = val;
+        else if (key == "steam" || key == "steam_id" || key == "steam_friend") c.steamPeer = val;
         else if (key == "data_file") c.dataFile = val;
         else if (key == "log_file") c.logFile = val;
         else if (key == "log_pings") c.logPings = (val == "1" || Lower(val) == "true");
+        else if (key == "fair_delay") c.fairDelay = !(val == "0" || Lower(val) == "false" || Lower(val) == "off");
+    }
+    if (problem && problem->empty())
+    {
+        if (c.mode == Mode::Relay && (c.relayHost.empty() || c.room.empty())) *problem = "pvp_config.txt: mode=relay needs relay=<server> and room=<a name you both use>";
+        if (c.mode == Mode::Steam && c.steamPeer.empty()) *problem = "pvp_config.txt: mode=steam needs steam=<the other player's Steam ID or friend name>";
     }
     return c;
 }
@@ -188,6 +205,20 @@ void Session::BeginSearch()
         return;
     }
 
+    if (cfg.mode == Config::Mode::Relay || cfg.mode == Config::Mode::Steam)
+    {
+        bool ok = cfg.mode == Config::Mode::Relay ? transport.ConnectRelay(cfg.relayHost, cfg.relayPort, cfg.room) : transport.ConnectSteam(cfg.steamPeer);
+        if (cfg.mode == Config::Mode::Steam && !steamSelfLogged)
+        {
+            steamSelfLogged = true;
+            std::string self = Transport::SteamSelf();
+            LogLine(self.empty() ? "steam: " + transport.LastError() : "steam: you are " + self + " - the other player puts that number (or your Steam name) in their pvp_config.txt");
+        }
+        phase = ok ? Phase::Searching : Phase::Lost;
+        detail = ok ? std::string() : transport.LastError();
+        return;
+    }
+
     // Auto and Join both start by trying to reach the opponent.
     transport.Connect(cfg.peerIp, cfg.port);
     phase = Phase::Searching;
@@ -234,6 +265,12 @@ void Session::Tick()
     case Phase::Searching:
         transport.Poll();
         if (transport.GetState() == Transport::State::Connected) { OnConnected(); return; }
+        if (cfg.mode == Config::Mode::Relay || cfg.mode == Config::Mode::Steam)
+        {
+            // Waiting for the other player can take as long as it takes.
+            if (transport.GetState() == Transport::State::Failed) Drop(Phase::Lost, transport.LastError());
+            return;
+        }
         if (transport.GetState() == Transport::State::Failed || now - phaseStartMs > CONNECT_TRY_MS)
         {
             if (cfg.mode == Config::Mode::Auto)
@@ -325,7 +362,7 @@ void Session::Tick()
 
 void Session::OnConnected()
 {
-    isHost = (phase == Phase::WaitingForPeer);
+    isHost = transport.Role() != 0 ? transport.Role() == 1 : (phase == Phase::WaitingForPeer);
     phase = Phase::Handshaking;
     phaseStartMs = lastHeardMs = lastPingSentMs = NowMs();
     LogLine("connected to " + transport.PeerAddress() + (isHost ? " (we are HOST)" : " (we are GUEST)"));
@@ -504,7 +541,10 @@ std::string Session::StatusText() const
     {
     case Phase::Off: return std::string();
     case Phase::HashingData: return "PvP: checking game data...";
-    case Phase::Searching: return "PvP: looking for opponent at " + where + "...";
+    case Phase::Searching:
+        if (cfg.mode == Config::Mode::Relay || cfg.mode == Config::Mode::Steam)
+            return "PvP: waiting for " + (transport.WaitingFor().empty() ? std::string("the opponent") : transport.WaitingFor()) + "...";
+        return "PvP: looking for opponent at " + where + "...";
     case Phase::WaitingForPeer: return "PvP: hosting on port " + std::to_string(cfg.port) + ", waiting for opponent...";
     case Phase::Handshaking: return "PvP: connected to " + transport.PeerAddress() + ", verifying...";
     case Phase::Ready:

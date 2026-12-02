@@ -14,6 +14,29 @@ ip=127.0.0.1
 # Both players must use the same port.
 port=27015
 
+# ---- Playing over the internet without port forwarding (pick one) ----
+#
+# 1) Through Steam (nothing to set up; both own FTL on Steam and start it
+#    through Steam). Each player writes the OTHER player's Steam friend name
+#    or 17-digit Steam ID. Your own is shown in pvp_netlog.txt ("steam: you
+#    are ...").
+#mode=steam
+#steam=YourFriendsSteamName
+#
+# 2) Through a relay server (pvp/relay/relay.py running somewhere with a
+#    public address). Both players use the same server and room name.
+#mode=relay
+#relay=relay.example.org:27016
+#room=any-name-you-both-type
+#
+# 3) A virtual LAN (Tailscale, ZeroTier, Radmin VPN): use host / join above
+#    with the address the VPN gives the host.
+
+# The host's own orders (weapon aim, crew orders, teleporter...) are held for
+# as long as the guest's take to arrive (round trip + the guest's buffer), so
+# neither player is quicker. 0 switches that off.
+fair_delay=1
+
 # Every PvP message is written here, for tracking down desyncs.
 log_file=pvp_netlog.txt
 # Set to 1 to include the once-per-second ping messages in the log.

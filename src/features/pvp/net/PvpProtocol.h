@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 17;
-static const char *const PVP_MOD_VERSION = "0.9.2";
+static const uint16_t PROTOCOL_VERSION = 18;
+static const char *const PVP_MOD_VERSION = "0.9.3";
 
 enum class MsgType : uint8_t
 {
@@ -56,6 +56,7 @@ enum class MsgType : uint8_t
     CrewOrder = 18,  // command: guest -> host: crew member N was ordered to room R (slot S)
     SysCmd = 19,     // command: guest -> host: one press / click with a sequence number: teleport, mind control, hacking, crew ability, time dilation,
                      //          and (0.9) system power, weapon power / autofire, drone, door, cloak, battery
+    Timing = 20,     // state:   guest -> host, once a second: its jitter buffer (ms) and the jitter it measured (ms)
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;

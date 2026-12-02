@@ -11,4 +11,12 @@ g++ -std=c++17 -Wall -Wextra -O1 -pthread -I "$ROOT/src" \
     -o /tmp/pvp_session_test
 # Tests write scratch files to the current folder.
 cd "$(mktemp -d)"
+# The relay (pvp/relay/relay.py) for the relay tests, if Python is there.
+if command -v python3 >/dev/null; then
+    python3 "$ROOT/pvp/relay/relay.py" --port 27190 --bind 127.0.0.1 > relay.log 2>&1 &
+    RELAY_PID=$!
+    trap 'kill $RELAY_PID 2>/dev/null' EXIT
+    sleep 0.5
+    export PVP_TEST_RELAY=1
+fi
 /tmp/pvp_session_test

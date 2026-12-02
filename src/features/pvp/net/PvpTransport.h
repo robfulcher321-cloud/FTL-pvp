@@ -37,6 +37,28 @@ public:
     // Start a non-blocking connect. Result shows up in State() after Poll().
     bool Connect(const std::string &ip, uint16_t port);
 
+    // Internet play without port forwarding, two ways (0.9.3):
+    //
+    // Relay: both players connect OUT to a small relay server (pvp/relay) and
+    // name the same room; the relay pairs them and from then on copies bytes
+    // between the two connections. The first one in the room is the host.
+    bool ConnectRelay(const std::string &host, uint16_t port, const std::string &room);
+
+    // Steam: packets go through Steam's own peer-to-peer networking
+    // (ISteamNetworking, from the steam_api.dll FTL already loads; Steam
+    // punches through routers or relays by itself). `peer` is the other
+    // player's 17-digit Steam ID or their Steam friend name. Both players do
+    // the same; the lower Steam ID is the host.
+    bool ConnectSteam(const std::string &peer);
+
+    // 0 = decided by who connected / listened (plain TCP); 1 = we are the
+    // host, 2 = we are the guest (relay, Steam).
+    int Role() const { return role; }
+    // Relay / Steam: what we are waiting for, for the status line.
+    const std::string &WaitingFor() const { return waitingFor; }
+    // Our own Steam ID and name ("" when Steam isn't there), to tell the opponent.
+    static std::string SteamSelf();
+
     // Listen for one incoming peer on all interfaces.
     bool Listen(uint16_t port);
 
@@ -66,6 +88,8 @@ private:
     void PollConnected();
     void SplitFrames();
     void OnConnected();
+    void PollRelayHello();
+    void PollSteam();
 
     intptr_t listenSock;
     intptr_t sock;
@@ -76,6 +100,13 @@ private:
     std::vector<uint8_t> sendBuf;
     std::vector<uint8_t> recvBuf;
     std::deque<std::vector<uint8_t>> inbox;
+
+    int role = 0;
+    std::string waitingFor;
+    int relayStage = 0;        // 0 not a relay link, 1 connecting to the relay, 2 waiting for the other player
+    std::string relayRoom, relayLine;
+    bool steam = false;
+    uint64_t steamPeer = 0, steamLastKnock = 0;
 };
 
 // Milliseconds from a steady clock, for timeouts and ping.

@@ -22,13 +22,19 @@ namespace pvp
 
 struct Config
 {
-    enum class Mode { Off, Auto, Host, Join };
+    enum class Mode { Off, Auto, Host, Join, Relay, Steam };
     Mode mode = Mode::Off;
     std::string peerIp = "127.0.0.1";
     uint16_t port = 27015;
+    // Internet play without port forwarding (see DESIGN.md "Internet play"):
+    std::string relayHost;          // mode=relay: the relay server (name or IP), relay=host[:port]
+    uint16_t relayPort = 27016;
+    std::string room;               // mode=relay: both players use the same room name
+    std::string steamPeer;          // mode=steam: the other player's Steam ID or Steam friend name
     std::string dataFile = "ftl.dat";
     std::string logFile = "pvp_netlog.txt";
     bool logPings = false;
+    bool fairDelay = true; // host: hold its own orders as long as the guest's take (fair_delay=0 switches it off)
 
     // Reads "key=value" lines. Missing file => PvP stays off, so a normal
     // Hyperspace/Multiverse install is untouched unless the player opts in.
@@ -65,6 +71,7 @@ public:
     bool IsHost() const { return isHost; }
     std::string StatusText() const;
     int LastPingMs() const { return lastPingMs; }
+    const Config &GetConfig() const { return cfg; }
     const std::string &PeerAddress() const { return transport.PeerAddress(); }
 
     void SendText(const std::string &text);
@@ -105,6 +112,7 @@ private:
     std::string detail;
 
     HelloInfo mine;
+    bool steamSelfLogged = false;
     bool sentHello = false;
     bool theirHelloOk = false;   // we accepted their Hello
     bool ourHelloAccepted = false; // they accepted ours

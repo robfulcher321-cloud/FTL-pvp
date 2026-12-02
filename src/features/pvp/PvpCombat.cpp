@@ -3,7 +3,7 @@
 // The host (the copy that accepted the connection) runs the one real fight:
 // its own ship is ship 0, the guest's ship is ship 1, and FTL resolves
 // everything for both. The guest's game decides nothing. It is a player of
-// the host's fight, shown GUEST_DELAY_MS late:
+// the host's fight, shown a little late (a jitter buffer, 40-400 ms):
 //
 //   host -> guest   Frame      after every host game frame: the events that
 //                              happened in it (a weapon started a volley, a
@@ -52,18 +52,27 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 
 using pvp::MsgType;
 
+extern bool g_pvpInGameLoop; // set around FTL's own update (PvpHooks.cpp)
+
 namespace
 {
     const uint64_t FRAME_MIN_MS = 10;    // host: never more than 100 frames a second
     const uint64_t INTENT_EVERY_MS = 100;
-    const uint64_t GUEST_DELAY_MS = 150; // guest shows the host's fight this far behind
+    // Guest: how far behind the host's clock the fight is shown. Since 0.9.3
+    // this is measured (a jitter buffer, see GuestSeeHostTime): just enough to
+    // cover how unevenly the host's frames arrive, between these two limits.
+    const int GUEST_DELAY_MIN_MS = 40, GUEST_DELAY_MAX_MS = 400, GUEST_DELAY_START_MS = 100;
+    const int GUEST_DELAY_MARGIN_MS = 22; // one frame + a little, on top of the measured spread
 
     pvp::Session &Net() { return PvpGetSession(); }
+    bool IsHostFight();
+    bool IsGuestFight();
     bool IsHost() { return PvpGetSession().IsHost(); }
     int Mirror(int shipId) { return shipId == 0 ? 1 : (shipId == 1 ? 0 : shipId); }
 
@@ -2206,6 +2215,7 @@ namespace
     uint32_t g_nextShotId = 1;
     uint32_t g_ackSeq = 0;
     bool g_hostRosterDone = false;
+    uint32_t g_hostIntentTaken = 0; // which of the guest's Intents (its number) the starting state was taken from
     uint32_t g_framesSent = 0;
     uint64_t g_bytesSent = 0;
     std::vector<uint8_t> g_hostLastBody; // previous Frame, for the delta
@@ -2337,8 +2347,162 @@ namespace
     //   SC_WEAPON   a = slot, b = powered      SC_AUTOFIRE a = slot, b = on
     //   SC_DRONE    a = slot, b = powered      SC_DOOR     a = door, b = open
     //   SC_CLOAK / SC_BATTERY                  the button
+    //   SC_LUABOX   a script's system button (see HostLuaBox): a = which system (position in the ship's list) + 65536 * its type,
+    //               b = 0 click / 1 key, + 2 if shift, + 256 * key; c = mouse position relative to the box (x + 32768) + 65536 * (y + 32768)
     enum : uint8_t { SC_TELEPORT = 1, SC_MIND = 2, SC_HACK_TARGET = 3, SC_HACK_PULSE = 4, SC_CREW_POWER = 5, SC_TEMPORAL = 6,
-                     SC_POWER = 7, SC_WEAPON = 8, SC_AUTOFIRE = 9, SC_DRONE = 10, SC_DOOR = 11, SC_CLOAK = 12, SC_BATTERY = 13 };
+                     SC_POWER = 7, SC_WEAPON = 8, SC_AUTOFIRE = 9, SC_DRONE = 10, SC_DOOR = 11, SC_CLOAK = 12, SC_BATTERY = 13, SC_LUABOX = 14 };
+
+    // ---- A script's system button, pressed by the guest (0.9.3).
+    // Custom system buttons that aren't Hyperspace's own are Lua: scripts
+    // listening to SYSTEM_BOX_MOUSE_CLICK / SYSTEM_BOX_KEY_DOWN, handed the
+    // player's UI box (lua/InternalEvents.cpp). The host has no UI box for the
+    // guest's ship, so it keeps a hidden one per system of that ship (built
+    // through FTL's constructor, so scripts get their CONSTRUCT_SYSTEM_BOX and
+    // can hang their buttons on it) and runs the scripts' handlers on it:
+    // mouse-move to where the guest's mouse is on the box, then the press.
+    // FTL's own SystemBox::MouseClick is not called (that is the power click,
+    // which travels as SC_POWER).
+    //
+    // While those handlers run, `Hyperspace.ships.player` is the guest's ship
+    // and `.enemy` the host's: the scripts are written for "the player", and
+    // here the player is the guest. Explicit ship numbers (ships(0),
+    // GetShipManager(0), iShipId == 0) can't be turned round from outside.
+    std::map<ShipSystem*, SystemBox*> g_hiddenBoxes;
+    bool g_luaViewPatched = false;
+
+    void LuaSetGuestView(lua_State *L, bool on)
+    {
+        if (!g_luaViewPatched)
+        {
+            g_luaViewPatched = true;
+            static const char *patch =
+                "local mt = Hyperspace and Hyperspace.ships and getmetatable(Hyperspace.ships)\n"
+                "if mt and not mt.__pvp then\n"
+                "  mt.__pvp = true\n"
+                "  mt.__index = function(ships, key)\n"
+                "    local swap = rawget(_G, '__pvp_guest_view')\n"
+                "    if key == 'player' then return Hyperspace.Global.GetInstance():GetShipManager(swap and 1 or 0)\n"
+                "    elseif key == 'enemy' then return Hyperspace.Global.GetInstance():GetShipManager(swap and 0 or 1)\n"
+                "    else error('Unknown ship ' .. tostring(key), 2) end\n"
+                "  end\n"
+                "end\n";
+            if (luaL_dostring(L, patch) != 0)
+            {
+                Net().Note(std::string("lua: couldn't patch Hyperspace.ships for the guest's view: ") + (lua_tostring(L, -1) ? lua_tostring(L, -1) : "?"));
+                lua_pop(L, 1);
+            }
+        }
+        lua_pushboolean(L, on ? 1 : 0);
+        lua_setglobal(L, "__pvp_guest_view");
+    }
+
+    void HostLuaBox(ShipManager *ship, int a, int b, int c, char *buf, size_t bufSize)
+    {
+        int index = a & 0xffff, type = (a >> 16) & 0xff;
+        bool isKey = (b & 1) != 0, shift = (b & 2) != 0;
+        int key = (b >> 8) & 0xffffff;
+        int mx = (c & 0xffff) - 32768, my = ((c >> 16) & 0xffff) - 32768;
+        ShipSystem *sys = SysNth(ship, (size_t)index, type);
+        LuaScriptInit *ctx = G_->getLuaContext();
+        lua_State *L = ctx ? ctx->GetLua() : nullptr;
+        if (!sys || !L || !ctx->getLibScript() || !lua_checkstack(L, 8))
+        {
+            snprintf(buf, bufSize, "host: guest script button: system %d -> no such system / no Lua", type);
+            return;
+        }
+        LuaSetGuestView(L, true);
+        SystemBox *&box = g_hiddenBoxes[sys];
+        if (!box) box = new SystemBox(Point(0, 0), sys, true);
+        int top = lua_gettop(L);
+        SWIG_NewPointerObj(L, box, ctx->getLibScript()->types.pSystemBox, 0);
+        lua_pushinteger(L, mx);
+        lua_pushinteger(L, my);
+        ctx->getLibScript()->call_on_internal_chain_event_callbacks(InternalEvents::SYSTEM_BOX_MOUSE_MOVE, 3, 0);
+        lua_settop(L, top);
+        bool preempt;
+        SWIG_NewPointerObj(L, box, ctx->getLibScript()->types.pSystemBox, 0);
+        if (isKey)
+        {
+            lua_pushinteger(L, key);
+            lua_pushboolean(L, shift);
+            preempt = ctx->getLibScript()->call_on_internal_chain_event_callbacks(InternalEvents::SYSTEM_BOX_KEY_DOWN, 3, 0);
+        }
+        else
+        {
+            lua_pushboolean(L, shift);
+            preempt = ctx->getLibScript()->call_on_internal_chain_event_callbacks(InternalEvents::SYSTEM_BOX_MOUSE_CLICK, 2, 0);
+        }
+        lua_settop(L, top);
+        LuaSetGuestView(L, false);
+        snprintf(buf, bufSize, "host: guest script button: system %d %s%s at %d,%d -> scripts ran%s", type, isKey ? "key " : "click",
+                 isKey ? std::to_string(key).c_str() : "", mx, my, preempt ? " (one took it)" : "");
+    }
+
+    // ---- Host: its own player's orders wait as long as the guest's do (0.9.3).
+    // The guest sees the fight one trip + its buffer late and its orders take
+    // another trip to arrive: reacting to the same moment, its order lands
+    // `round trip + buffer` after the host player's would. So the host's own
+    // orders (weapon aim, crew orders, teleporter, mind control, hacking,
+    // crew abilities, time dilation) are held for that long before FTL gets
+    // them. They are caught at the same FTL functions the guest's are, and
+    // performed later through the same functions. Not delayed: the level
+    // controls (power bars, weapon / drone switches, doors, cloak, battery),
+    // which the guest also sees answer at once on its own screen but which
+    // do take effect a trip earlier for the host.
+    struct Deferred { uint64_t due; std::function<void()> run; };
+    std::deque<Deferred> g_hostDeferred;
+    bool g_runningDeferred = false;
+    int g_guestBufferMs = -1;  // from the guest's Timing message
+    int g_fairDelayMs = 0;
+
+    bool HostDefer(std::function<void()> fn, bool fromGameLoop = false)
+    {
+        if (!IsHostFight() || g_runningDeferred || (g_pvpInGameLoop && !fromGameLoop) || g_fairDelayMs < 10) return false;
+        g_hostDeferred.push_back(Deferred{ pvp::NowMs() + (uint64_t)g_fairDelayMs, std::move(fn) });
+        return true;
+    }
+
+    void HostRunDeferred()
+    {
+        uint64_t now = pvp::NowMs();
+        // The delay follows the line: round trip (our ping) + the guest's buffer.
+        if (Net().GetConfig().fairDelay && g_guestBufferMs >= 0)
+        {
+            int want = std::max(0, std::min(600, std::max(0, Net().LastPingMs()) + g_guestBufferMs));
+            if (std::abs(want - g_fairDelayMs) >= 8)
+            {
+                if (g_fairDelayMs == 0) Net().Note("host: own orders are held " + std::to_string(want) + " ms (ping " + std::to_string(Net().LastPingMs()) + " + guest buffer " + std::to_string(g_guestBufferMs) + "), as long as the guest's take");
+                g_fairDelayMs = want;
+            }
+        }
+        else g_fairDelayMs = 0;
+        // Time dilation is queued by the UI in the system itself: take it out.
+        ShipManager *me = G_->GetShipManager(0);
+        TemporalSystem_Wrapper *ts = me && !me->bDestroyed ? TemporalOf(me) : nullptr;
+        if (ts && ts->queuedRoomId != -1 && ts->queuedShipId != -1)
+        {
+            int ship = ts->queuedShipId, room = ts->queuedRoomId;
+            bool fast = ts->queuedSpeedUp;
+            if (HostDefer([ship, room, fast]()
+                {
+                    ShipManager *m = G_->GetShipManager(0);
+                    TemporalSystem_Wrapper *t = m ? TemporalOf(m) : nullptr;
+                    if (t && t->IsReady()) { t->queuedShipId = ship; t->queuedRoomId = room; t->queuedSpeedUp = fast; }
+                }))
+            {
+                ts->queuedRoomId = -1;
+                ts->queuedShipId = -1;
+            }
+        }
+        g_runningDeferred = true;
+        while (!g_hostDeferred.empty() && g_hostDeferred.front().due <= now)
+        {
+            std::function<void()> fn = std::move(g_hostDeferred.front().run);
+            g_hostDeferred.pop_front();
+            if (me && !me->bDestroyed && G_->GetShipManager(1)) fn();
+        }
+        g_runningDeferred = false;
+    }
 
     void HostApplySysCmd(pvp::Reader &r)
     {
@@ -2466,6 +2630,7 @@ namespace
             if (d && d->bOpen != open) { if (open) d->Open(); else d->Close(); }
             snprintf(buf, sizeof(buf), "host: guest door %d %s%s", a, open ? "opened" : "closed", !d ? " (no such door)" : (d->bOpen == open ? "" : " (refused)"));
         }
+        else if (kind == SC_LUABOX) HostLuaBox(ship, a, b, c, buf, sizeof(buf));
         else if (kind == SC_CLOAK) { HostPressCloak(ship); return; }
         else if (kind == SC_BATTERY) { HostPressBattery(ship); return; }
         else snprintf(buf, sizeof(buf), "host: unknown SysCmd %d", kind);
@@ -2550,7 +2715,8 @@ namespace
         // clicks (SysCmd): what the player pressed, never what the guest's
         // own copy happens to show.
         if (g_hostRosterDone || !hasRoster) return;
-        (void)seq; (void)cloakPresses; (void)batteryPresses;
+        g_hostIntentTaken = seq;
+        (void)cloakPresses; (void)batteryPresses;
 
         g_wantPower = systems;
         HostEnforcePower();
@@ -2772,7 +2938,7 @@ namespace
         ShipManager *s1 = G_->GetShipManager(1);
         if (!s0 || !s1) return;
         pvp::Writer w(MsgType::Frame);
-        w.U64(pvp::NowMs()).U32(g_ackSeq).U8(g_hostRosterDone ? 1 : 0);
+        w.U64(pvp::NowMs()).U32(g_ackSeq).U8(g_hostRosterDone ? 1 : 0).U32(g_hostIntentTaken);
         RegisterDroneCrew(s0, g_ownIds);
         RegisterDroneCrew(s1, g_theirIds);
         WriteShipState(w, s0, 0, g_ownIds);
@@ -2855,6 +3021,7 @@ namespace
         uint64_t hostMs = 0;
         uint32_t ack = 0;      // newest click (SysCmd sequence number) the host had applied
         bool rosterDone = false; // the host has our roster and starting controls
+        uint32_t intentTaken = 0; // ... taken from our Intent with this number
         std::vector<Ev> events;
         ShipStateData ship[2]; // host numbering
         std::vector<ProjState> projs;
@@ -2893,6 +3060,14 @@ namespace
         bool cloak = false, battery = false;
     };
     InputSnap g_snap;
+    // The starting state travels as Intent until the host has taken one; the
+    // host says which (its number). What the player changed after that one
+    // was built goes out as clicks the moment we hear (GuestHandover), so no
+    // click is lost in between (until 0.9.2 one made in that ~0.3 s was).
+    std::map<uint32_t, InputSnap> g_intentSnaps; // Intent number -> our controls when it was built
+    bool g_handover = false;
+    InputSnap TakeSnap(ShipManager *me);
+    void SendDiffAsClicks(const InputSnap &was, const InputSnap &now);
     uint32_t g_lastAck = 0;
     bool g_rosterAcked = false;
     bool RosterAcked() { return g_rosterAcked; }
@@ -2916,14 +3091,67 @@ namespace
         return nullptr;
     }
 
+    // ---- Guest: when to show which host frame (jitter buffer, 0.9.3).
+    // Every frame carries the host's clock. `arrival - host clock` is the
+    // clock difference plus that frame's travel time; its smallest value over
+    // the last few seconds is the fastest trip, and how far the others lie
+    // above it is the jitter the buffer has to cover. We show the host moment
+    // `now - g_lag`, with g_lag = fastest + spread (98th percentile, so one
+    // resent packet doesn't set it) + a margin. Until 0.9.2 this was the
+    // smallest difference ever seen + a fixed 150 ms: far more than a good
+    // line needs, and never corrected when the route got slower or the two
+    // PCs' clocks drifted apart.
+    // g_lag moves towards its target gently (the fight runs at most 5 %
+    // faster or 50 % slower while it does), so the picture never jumps.
+    struct Arrival { uint64_t at; int64_t diff; };
+    std::deque<Arrival> g_arrivals;
+    double g_lag = 0;            // local clock - host moment on screen
+    double g_lagTarget = 0;
+    int g_bufferMs = GUEST_DELAY_START_MS, g_spreadMs = 0;
+    uint64_t g_lagUpdated = 0, g_lagMeasured = 0, g_timingSent = 0;
+    const uint64_t ARRIVAL_WINDOW_MS = 8000;
+
     void GuestSeeHostTime(uint64_t hostMs)
     {
-        int64_t off = (int64_t)pvp::NowMs() - (int64_t)hostMs;
-        if (!g_haveOffset || off < g_clockOffset)
+        uint64_t now = pvp::NowMs();
+        int64_t diff = (int64_t)now - (int64_t)hostMs;
+        g_arrivals.push_back(Arrival{ now, diff });
+        while (!g_arrivals.empty() && now - g_arrivals.front().at > ARRIVAL_WINDOW_MS) g_arrivals.pop_front();
+        if (!g_haveOffset)
         {
-            g_clockOffset = off;
             g_haveOffset = true;
+            g_clockOffset = diff;
+            g_lagTarget = g_lag = (double)diff + GUEST_DELAY_START_MS;
+            g_lagUpdated = now;
         }
+        if (now - g_lagMeasured < 250 && g_lagMeasured != 0) return;
+        g_lagMeasured = now;
+        std::vector<int64_t> d;
+        d.reserve(g_arrivals.size());
+        for (const Arrival &a : g_arrivals) d.push_back(a.diff);
+        std::sort(d.begin(), d.end());
+        g_clockOffset = d.front();
+        int64_t high = d[std::min(d.size() - 1, (size_t)(d.size() * 98 / 100))];
+        g_spreadMs = (int)std::min<int64_t>(2000, high - d.front());
+        // The first second has too few frames to trust a small spread.
+        int want = g_spreadMs + GUEST_DELAY_MARGIN_MS;
+        if (d.size() < 60) want = std::max(want, GUEST_DELAY_START_MS);
+        g_bufferMs = std::max(GUEST_DELAY_MIN_MS, std::min(GUEST_DELAY_MAX_MS, want));
+        g_lagTarget = (double)g_clockOffset + g_bufferMs;
+    }
+
+    // The host moment to show now.
+    int64_t GuestShowTime(uint64_t now)
+    {
+        double dt = (double)(now - g_lagUpdated);
+        g_lagUpdated = now;
+        if (dt > 0 && dt < 1000)
+        {
+            if (g_lagTarget > g_lag) g_lag = std::min(g_lagTarget, g_lag + dt * 0.5);
+            else g_lag = std::max(g_lagTarget, g_lag - dt * 0.05);
+        }
+        else g_lag = g_lagTarget;
+        return (int64_t)now - (int64_t)g_lag;
     }
 
     std::vector<uint8_t> g_guestLastBody; // previous Frame as decoded, for the delta
@@ -2940,6 +3168,7 @@ namespace
         f.hostMs = r.U64();
         f.ack = r.U32();
         f.rosterDone = r.U8() != 0;
+        f.intentTaken = r.U32();
         ReadShipState(r, f.ship[0]);
         ReadShipState(r, f.ship[1]);
         f.projs.resize(r.U8());
@@ -2964,7 +3193,7 @@ namespace
         raw.insert(raw.end(), body.begin(), body.end());
         pvp::Reader r(raw);
         r.Type();
-        r.U64(); r.U32(); r.U8();
+        r.U64(); r.U32(); r.U8(); r.U32();
         ShipStateData a, b;
         ReadShipState(r, a);
         if (!r.Ok()) { why = "ship 0 state runs past the end"; return false; }
@@ -2998,6 +3227,25 @@ namespace
         FrameData f;
         if (!ParseFrame(body, f)) { Net().Note("guest: malformed Frame"); return; }
         GuestSeeHostTime(f.hostMs);
+        if (f.rosterDone && !g_handover)
+        {
+            // Heard as the frame arrives, not when it is shown a buffer later.
+            g_handover = true;
+            g_rosterAcked = true;
+            ShipManager *me = G_->GetShipManager(0);
+            auto it = g_intentSnaps.find(f.intentTaken);
+            if (me && !me->bDestroyed && it != g_intentSnaps.end())
+            {
+                InputSnap now = TakeSnap(me);
+                uint32_t before = g_clickSeq;
+                SendDiffAsClicks(it->second, now);
+                g_snap = now;
+                Net().Note("guest: the host took our starting controls from Intent #" + std::to_string(f.intentTaken) + "; " +
+                           std::to_string(g_clickSeq - before) + " click(s) made since then sent now");
+            }
+            else Net().Note("guest: the host took our starting controls from Intent #" + std::to_string(f.intentTaken) + " (no record of it here)");
+            g_intentSnaps.clear();
+        }
         for (const Ev &e : f.events) if (e.kind == EV_DA) g_results[e.id] = e.hit != 0;
         g_frames.push_back(std::move(f));
         if (g_frames.size() > 2000) g_frames.pop_front();
@@ -3049,6 +3297,8 @@ namespace
         {
             ++g_intentSeq;
             g_lastIntentBody = body;
+            g_intentSnaps[g_intentSeq] = TakeSnap(me);
+            while (g_intentSnaps.size() > 64) g_intentSnaps.erase(g_intentSnaps.begin());
         }
         g_lastIntentSent = now;
         pvp::Writer w(MsgType::Intent);
@@ -3373,7 +3623,7 @@ namespace
     void GuestShowFrame(const FrameData &a, const FrameData *b, float alpha)
     {
         g_lastAck = a.ack;
-        g_rosterAcked = a.rosterDone;
+        g_rosterAcked = g_rosterAcked || a.rosterDone;
         g_anim.clear();
         ShipManager *mine = G_->GetShipManager(0);
         ShipManager *theirs = G_->GetShipManager(1);
@@ -3426,6 +3676,25 @@ namespace
         SendSysCmd(kind, a, b, c, what);
     }
 
+    void SendDiffAsClicks(const InputSnap &was, const InputSnap &now)
+    {
+        if (now.sysType != was.sysType || now.wPow.size() != was.wPow.size() || now.drones.size() != was.drones.size() || now.doors.size() != was.doors.size()) return;
+        for (size_t i = 0; i < now.sysPower.size(); ++i)
+            if (now.sysPower[i] != was.sysPower[i] && now.sysType[i] != 3 && now.sysType[i] != 4) // weapons / drones: per item, below
+                SendClick(SC_POWER, (int)i, now.sysType[i], now.sysPower[i] - was.sysPower[i], "click: system power");
+        for (size_t i = 0; i < now.wPow.size(); ++i)
+        {
+            if (now.wPow[i] != was.wPow[i]) SendClick(SC_WEAPON, (int)i, now.wPow[i], 0, "click: weapon power");
+            if (now.wAuto[i] != was.wAuto[i]) SendClick(SC_AUTOFIRE, (int)i, now.wAuto[i], 0, "click: weapon autofire");
+        }
+        for (size_t i = 0; i < now.drones.size(); ++i)
+            if (now.drones[i] != was.drones[i]) SendClick(SC_DRONE, (int)i, now.drones[i], 0, "click: drone");
+        for (size_t i = 0; i < now.doors.size(); ++i)
+            if (now.doors[i] != was.doors[i]) SendClick(SC_DOOR, (int)i, now.doors[i], 0, "click: door");
+        if (now.cloak && !was.cloak) SendClick(SC_CLOAK, 0, 0, 0, "click: cloak");
+        if (now.battery && !was.battery) SendClick(SC_BATTERY, 0, 0, 0, "click: battery");
+    }
+
     void GuestSendClicks()
     {
         ShipManager *me = G_->GetShipManager(0);
@@ -3436,23 +3705,7 @@ namespace
         bool same = now.sysType == was.sysType && now.wPow.size() == was.wPow.size() && now.drones.size() == was.drones.size() && now.doors.size() == was.doors.size();
         // Before the host has our starting state, that state (still being
         // sent) carries the change.
-        if (same && g_rosterAcked)
-        {
-            for (size_t i = 0; i < now.sysPower.size(); ++i)
-                if (now.sysPower[i] != was.sysPower[i] && now.sysType[i] != 3 && now.sysType[i] != 4) // weapons / drones: per item, below
-                    SendClick(SC_POWER, (int)i, now.sysType[i], now.sysPower[i] - was.sysPower[i], "click: system power");
-            for (size_t i = 0; i < now.wPow.size(); ++i)
-            {
-                if (now.wPow[i] != was.wPow[i]) SendClick(SC_WEAPON, (int)i, now.wPow[i], 0, "click: weapon power");
-                if (now.wAuto[i] != was.wAuto[i]) SendClick(SC_AUTOFIRE, (int)i, now.wAuto[i], 0, "click: weapon autofire");
-            }
-            for (size_t i = 0; i < now.drones.size(); ++i)
-                if (now.drones[i] != was.drones[i]) SendClick(SC_DRONE, (int)i, now.drones[i], 0, "click: drone");
-            for (size_t i = 0; i < now.doors.size(); ++i)
-                if (now.doors[i] != was.doors[i]) SendClick(SC_DOOR, (int)i, now.doors[i], 0, "click: door");
-            if (now.cloak && !was.cloak) SendClick(SC_CLOAK, 0, 0, 0, "click: cloak");
-            if (now.battery && !was.battery) SendClick(SC_BATTERY, 0, 0, 0, "click: battery");
-        }
+        if (same && g_rosterAcked) SendDiffAsClicks(was, now);
         g_snap = now;
     }
 
@@ -3547,11 +3800,18 @@ namespace
         // (and bumps the Intent number), so the frame shown below doesn't
         // write the host's older value back over a fresh click.
         GuestSendIntent(false);
+        if (g_haveOffset && now - g_timingSent >= 1000)
+        {
+            g_timingSent = now;
+            pvp::Writer w(MsgType::Timing);
+            w.U16((uint16_t)g_bufferMs).U16((uint16_t)std::min(65535, g_spreadMs));
+            Net().SendGame(w.Data());
+        }
         GuestDropStrays();
         if (g_haveOffset)
         {
             // The host moment we show now.
-            int64_t show = (int64_t)now - g_clockOffset - (int64_t)GUEST_DELAY_MS;
+            int64_t show = GuestShowTime(now);
             while (!g_frames.empty() && (int64_t)g_frames.front().hostMs <= show)
             {
                 g_shown = std::move(g_frames.front());
@@ -3836,14 +4096,14 @@ std::string PvpCombatStatus()
 {
     if (!PvpArenaFighting()) return std::string();
     if (IsHost())
-        return "HOST | shots " + std::to_string(g_shotsFired) + " | frames " + std::to_string(g_framesSent) + " | " +
+        return "HOST | shots " + std::to_string(g_shotsFired) + (g_fairDelayMs ? " | own orders +" + std::to_string(g_fairDelayMs) + " ms" : "") + " | frames " + std::to_string(g_framesSent) + " | " +
                std::to_string(g_framesSent ? (int)(g_bytesSent / g_framesSent) : 0) + " B/frame" + (g_selfCheckFails ? " | FRAME SELF-CHECK FAILED" : "");
     std::string s = "GUEST | shots " + std::to_string(g_shotsFired);
     uint64_t now = pvp::NowMs();
     if (g_haveShown)
     {
         int64_t behind = (int64_t)now - g_clockOffset - (int64_t)g_shown.hostMs;
-        s += " | " + std::to_string((int)behind) + " ms behind, " + std::to_string((int)g_frames.size()) + " queued";
+        s += " | " + std::to_string((int)behind) + " ms behind (buffer " + std::to_string(g_bufferMs) + ", jitter " + std::to_string(g_spreadMs) + "), " + std::to_string((int)g_frames.size()) + " queued";
     }
     else s += " | waiting for host";
     if (g_haveShown && now - g_lastFrameAt > 1000) s += " | NO FRAMES for " + std::to_string((int)((now - g_lastFrameAt) / 1000)) + " s";
@@ -3887,6 +4147,9 @@ void PvpCombatReset()
     g_results.clear();
     g_replay = Replay();
     g_haveOffset = false;
+    g_arrivals.clear(); g_lag = g_lagTarget = 0; g_bufferMs = GUEST_DELAY_START_MS; g_spreadMs = 0; g_lagUpdated = g_lagMeasured = g_timingSent = 0;
+    g_intentSnaps.clear(); g_handover = false; g_hostIntentTaken = 0;
+    g_hostDeferred.clear(); g_guestBufferMs = -1; g_fairDelayMs = 0;
     g_clockOffset = 0;
     g_intentSeq = 0;
     g_lastIntentBody.clear();
@@ -3906,6 +4169,8 @@ void PvpCombatReset()
     g_droneCrewLate[0].clear();
     g_droneCrewLate[1].clear();
     g_droneNoted.clear();
+    g_hiddenBoxes.clear(); // (the boxes themselves are left: scripts may still hold them)
+    g_manDiff.clear();
     g_hostDroneWish.clear();
     g_applyingState = false;
     g_lastFrameAt = 0;
@@ -3944,7 +4209,7 @@ void PvpCombatTick()
         ShipManager *me = G_->GetShipManager(0);
         if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
-                     (IsHost() ? "" : std::to_string((int)GUEST_DELAY_MS) + " ms behind)"));
+                     (IsHost() ? "" : "a jitter buffer behind)"));
         if (!pendingLoadout.empty())
         {
             pvp::Reader pr(pendingLoadout);
@@ -3965,6 +4230,7 @@ void PvpCombatTick()
             else if (type == MsgType::WeaponCmd) HostApplyWeaponCmd(r);
             else if (type == MsgType::CrewOrder) HostApplyCrewOrder(r);
             else if (type == MsgType::SysCmd) HostApplySysCmd(r);
+            else if (type == MsgType::Timing) { int b = r.U16(); r.U16(); if (r.Ok()) g_guestBufferMs = b; }
         }
         else if (type == MsgType::Frame) GuestReceiveFrame(frame);
     }
@@ -4053,6 +4319,16 @@ HOOK_METHOD(ProjectileFactory, FireNextShot, () -> bool)
 HOOK_METHOD(ProjectileFactory, Fire, (std::vector<Pointf> &points, int target) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> ProjectileFactory::Fire -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred)
+    {
+        ProjectileFactory *pf = this;
+        std::vector<Pointf> pts = points;
+        if (HostDefer([pf, pts, target]()
+            {
+                std::vector<Pointf> p = pts;
+                if (WeaponIndex(G_->GetShipManager(0), pf) >= 0 && G_->GetShipManager(target)) pf->Fire(p, target);
+            })) return;
+    }
     super(points, target);
     if (!IsGuestFight() || g_applyingShot || iShipId != 0) return;
     ShipManager *me = G_->GetShipManager(0);
@@ -4070,6 +4346,11 @@ HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> ProjectileFactory::ClearAiming -> Begin (PvpCombat.cpp)\n")
     bool hadTargets = !targets.empty() || fireWhenReady;
+    if (iShipId == 0 && hadTargets && IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred)
+    {
+        ProjectileFactory *pf = this;
+        if (HostDefer([pf]() { if (WeaponIndex(G_->GetShipManager(0), pf) >= 0) pf->ClearAiming(); })) return;
+    }
     super();
     if (!IsGuestFight() || g_applyingShot || iShipId != 0 || !hadTargets || !targets.empty()) return;
     int idx = WeaponIndex(G_->GetShipManager(0), this);
@@ -4391,6 +4672,14 @@ HOOK_METHOD_PRIORITY(CrewMember, ModifyHealth, -1000, (float healthMod) -> void)
 HOOK_METHOD_PRIORITY(CrewMember, MoveToRoom, -2000, (int roomId, int slotId, bool bForceMove) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewMember::MoveToRoom -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && !bDead && IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred)
+    {
+        CrewMember *c = this;
+        if (HostDefer([c, roomId, slotId, bForceMove]()
+            {
+                if ((CrewOnShip(0, c) || CrewOnShip(1, c)) && !c->bDead) c->MoveToRoom(roomId, slotId, bForceMove);
+            })) return true;
+    }
     if (!IsGuestFight()) return super(roomId, slotId, bForceMove);
     if (g_pvpInGameLoop) return false;
     if (iShipId != 0 || bDead) return false;
@@ -4526,6 +4815,7 @@ HOOK_METHOD_PRIORITY(Fire, UpdateStartTimer, -1000, (int doorLevel) -> void)
 void PvpCombatPreUpdate()
 {
     if (IsGuestFight()) GuestPreUpdate();
+    else if (IsHostFight()) HostRunDeferred();
 }
 
 // Guest: drones don't fire on their own; their shots are the host's
@@ -4562,11 +4852,60 @@ HOOK_METHOD_PRIORITY(ShipManager, UpdateCrewmembers, -1000, () -> void)
 
 // ============================================================ hooks: system buttons (guest -> host)
 
+// Guest: a script's system button (see HostLuaBox). Only when a script
+// listens at all: these two run for every click on / key press over a system
+// box. Our own scripts run too (the button answers on our screen); what they
+// change in the fight is the host's a frame later.
+static void PvpForwardLuaBox(SystemBox *box, bool isKey, int key, bool shift)
+{
+    if (!IsGuestFight() || !box || !box->pSystem || !box->bPlayerUI) return;
+    ShipManager *me = G_->GetShipManager(0);
+    LuaScriptInit *ctx = G_->getLuaContext();
+    if (!me || !ctx || !ctx->getLibScript()) return;
+    if (!ctx->getLibScript()->has_internal_event_callbacks(isKey ? InternalEvents::SYSTEM_BOX_KEY_DOWN : InternalEvents::SYSTEM_BOX_MOUSE_CLICK)) return;
+    int index = -1, n = 0;
+    for (ShipSystem *sys : me->vSystemList) { if (!sys) continue; if (sys == box->pSystem) { index = n; break; } ++n; }
+    if (index < 0) return;
+    // A click only counts on the box under the mouse; keys go to every box, as in FTL.
+    if (!isKey && !box->mouseHover) return;
+    MouseControl *mouse = G_->GetMouseControl();
+    int mx = mouse ? mouse->position.x - box->location.x : 0, my = mouse ? mouse->position.y - box->location.y : 0;
+    mx = std::max(-32768, std::min(32767, mx)); my = std::max(-32768, std::min(32767, my));
+    SendSysCmd(SC_LUABOX, index | (box->pSystem->iSystemType << 16), (isKey ? 1 : 0) | (shift ? 2 : 0) | ((key & 0xffffff) << 8),
+               (mx + 32768) | ((my + 32768) << 16), isKey ? "script button key" : "script button click");
+}
+
+HOOK_METHOD_PRIORITY(SystemBox, MouseClick, 2000, (bool shift) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> SystemBox::MouseClick -> Begin (PvpCombat.cpp)\n")
+    PvpForwardLuaBox(this, false, 0, shift);
+    return super(shift);
+}
+
+HOOK_METHOD_PRIORITY(SystemBox, KeyDown, 2000, (SDLKey key, bool shift) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> SystemBox::KeyDown -> Begin (PvpCombat.cpp)\n")
+    PvpForwardLuaBox(this, true, (int)key, shift);
+    super(key, shift);
+}
+
+
+
 // Teleporter: the player's click ends here (from CommandGui::OnLoop). The
 // host teleports the real crew; ours change ship when the host's have.
 HOOK_METHOD_PRIORITY(CompleteShip, InitiateTeleport, -1000, (int targetRoom, int command) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CompleteShip::InitiateTeleport -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && command != 0 && IsHostFight() && !g_runningDeferred)
+    {
+        CompleteShip *cs = this;
+        if (HostDefer([cs, targetRoom, command]()
+            {
+                WorldManager *world = G_->GetWorld();
+                TeleportSystem *tp = cs->shipManager ? cs->shipManager->teleportSystem : nullptr;
+                if (world && world->playerShip == cs && tp && tp->Charged() && !tp->GetLocked()) cs->InitiateTeleport(targetRoom, command);
+            }, true)) return;
+    }
     if (!IsGuestFight()) return super(targetRoom, command);
     // FTL calls this every frame; command 0 = no button was pressed.
     if (iShipId == 0 && command != 0) SendSysCmd(SC_TELEPORT, targetRoom, command, 0, "teleporter");
@@ -4575,6 +4914,24 @@ HOOK_METHOD_PRIORITY(CompleteShip, InitiateTeleport, -1000, (int targetRoom, int
 HOOK_METHOD_PRIORITY(MindSystem, QueueMindControl, -1000, (std::vector<CrewMember*> *crew, int roomId, int shipId) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> MindSystem::QueueMindControl -> Begin (PvpCombat.cpp)\n")
+    if (IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred && G_->GetShipManager(0) && G_->GetShipManager(0)->mindSystem == this)
+    {
+        MindSystem *ms = this;
+        if (HostDefer([ms, roomId, shipId]()
+            {
+                ShipManager *me = G_->GetShipManager(0), *target = G_->GetShipManager(shipId);
+                if (!me || me->mindSystem != ms || !target || ms->GetLocked() || !ms->Functioning()) return;
+                // Everyone in the room who is against us at that moment.
+                std::vector<CrewMember*> list;
+                for (CrewMember *cm : target->vCrewList)
+                    if (cm && !cm->bDead && cm->iRoomId == roomId && !cm->IsDrone() && ((cm->iShipId != 0) != cm->bMindControlled)) list.push_back(cm);
+                ms->QueueMindControl(&list, roomId, shipId);
+            }))
+        {
+            iArmed = 0;
+            return;
+        }
+    }
     if (!IsGuestFight()) return super(crew, roomId, shipId);
     ShipManager *me = G_->GetShipManager(0);
     if (me && me->mindSystem == this) SendSysCmd(SC_MIND, roomId, shipId, 0, "mind control");
@@ -4584,6 +4941,21 @@ HOOK_METHOD_PRIORITY(MindSystem, QueueMindControl, -1000, (std::vector<CrewMembe
 HOOK_METHOD_PRIORITY(HackingSystem, StartHacking, -1000, (ShipSystem *sys) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> HackingSystem::StartHacking -> Begin (PvpCombat.cpp)\n")
+    if (sys && IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred && G_->GetShipManager(0) && G_->GetShipManager(0)->hackingSystem == this)
+    {
+        HackingSystem *hs = this;
+        int type = sys->iSystemType;
+        if (HostDefer([hs, type]()
+            {
+                ShipManager *me = G_->GetShipManager(0), *them = G_->GetShipManager(1);
+                ShipSystem *target = them ? them->GetSystem(type) : nullptr;
+                if (me && me->hackingSystem == hs && target && hs->CanHack()) hs->StartHacking(target);
+            }))
+        {
+            bArmed = false;
+            return;
+        }
+    }
     if (!IsGuestFight()) return super(sys);
     ShipManager *me = G_->GetShipManager(0);
     if (me && me->hackingSystem == this && sys) SendSysCmd(SC_HACK_TARGET, sys->iSystemType, 0, 0, "hacking target");
@@ -4593,6 +4965,11 @@ HOOK_METHOD_PRIORITY(HackingSystem, StartHacking, -1000, (ShipSystem *sys) -> vo
 HOOK_METHOD_PRIORITY(HackingSystem, InitiatePulse, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> HackingSystem::InitiatePulse -> Begin (PvpCombat.cpp)\n")
+    if (IsHostFight() && !g_pvpInGameLoop && !g_runningDeferred && G_->GetShipManager(0) && G_->GetShipManager(0)->hackingSystem == this)
+    {
+        HackingSystem *hs = this;
+        if (HostDefer([hs]() { ShipManager *me = G_->GetShipManager(0); if (me && me->hackingSystem == hs && hs->CanPulse()) hs->InitiatePulse(); })) return;
+    }
     if (!IsGuestFight()) return super();
     ShipManager *me = G_->GetShipManager(0);
     if (me && me->hackingSystem == this) SendSysCmd(SC_HACK_PULSE, 0, 0, 0, "hacking pulse");
@@ -4686,6 +5063,19 @@ bool PvpInterceptPower(ActivatedPower *power)
     if (IsHost())
     {
         if (!known) return false;
+        // Our own player's press waits like the guest's (see HostDefer).
+        if (c->iShipId == 0 && !g_pvpInGameLoop && !g_runningDeferred)
+        {
+            int crewId = it->second;
+            if (HostDefer([crewId, idx]()
+                {
+                    CrewMember *cm = g_ownIds.Find((uint16_t)crewId);
+                    bool there = cm && (CrewOnShip(0, cm) || CrewOnShip(1, cm)) && !cm->bDead && !cm->IsDrone();
+                    CrewMember_Extend *cex = there ? CM_EX(cm) : nullptr;
+                    ActivatedPower *pw = cex && idx < (int)cex->crewPowers.size() ? cex->crewPowers[idx] : nullptr;
+                    if (pw && pw->enabled && pw->PowerReady() == PowerReadyState::POWER_READY) pw->PreparePower();
+                })) return true;
+        }
         Ev e;
         e.kind = EV_POWER;
         e.ship = c->iShipId;

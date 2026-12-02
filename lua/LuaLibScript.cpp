@@ -397,6 +397,13 @@ int LuaLibScript::call_on_internal_event_callbacks(InternalEvents::Identifiers i
 // Chain::CONTINUE will run the next callback
 // Chain::HALT or Chain::PREEMPT will break out of the callback loop
 // Remaining nRet return values will overwrite the last nRet arguments from nArg (unless nil is returned)
+// (FTL PvP) does any script listen to this event?
+bool LuaLibScript::has_internal_event_callbacks(InternalEvents::Identifiers id)
+{
+    auto vecIt = m_on_internal_event_callbacks.find(id);
+    return vecIt != m_on_internal_event_callbacks.end() && !vecIt->second.empty();
+}
+
 // bool return true if pre-empt requested
 // The lua stack will be in the same configuration as when this function was called, except with argument values potentially replaced
 bool LuaLibScript::call_on_internal_chain_event_callbacks(InternalEvents::Identifiers id, int nArg, int nRet)
