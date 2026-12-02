@@ -41,3 +41,4 @@ void PvpTestGetInfo(PvpTestInfo &out);
 int PvpTestCrewId(CrewMember *c);                       // the number both copies use for it, -1 if it has none
 CrewMember *PvpTestCrewById(int localOwner, int id);    // localOwner: 0 = this copy's own crew, 1 = the opponent's
 unsigned PvpTestProjectileId(Projectile *p);            // 0 = not tracked
+std::vector<Door*> PvpTestDoors(ShipManager *ship);         // doors between rooms, then airlocks: the numbering the copies use

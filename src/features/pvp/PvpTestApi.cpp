@@ -381,7 +381,7 @@ namespace
         };
         if (!(Mirrored() && PvpArenaFighting()))
         {
-            int s = squareOf(destRoom, c->x_destination, c->y_destination);
+            int s = squareOf(destRoom, (float)c->currentSlot.worldLocation.x, (float)c->currentSlot.worldLocation.y);
             if (s >= 0) square = s;
         }
         atSquare = squareOf(c->iRoomId, c->x, c->y);
@@ -389,7 +389,10 @@ namespace
         j.K("square").I(square);
         j.K("at_square").I(atSquare);
         j.K("x").F(c->x).K("y").F(c->y);
-        j.K("moving").B(std::fabs(c->x - c->x_destination) > 1.f || std::fabs(c->y - c->y_destination) > 1.f);
+        // FTL's own "has it arrived": CrewMember::AtFinalGoal (FTLGame.exe 0x471210),
+        // position against currentSlot.worldLocation (the guest's copy gets that
+        // point from the host's room and square). x_destination is not a destination.
+        j.K("moving").B(std::fabs(c->x - (float)c->currentSlot.worldLocation.x) > 1.5f || std::fabs(c->y - (float)c->currentSlot.worldLocation.y) > 1.5f);
         j.K("hp").F(c->health.first).K("hp_max").F(c->health.second);
         j.K("dead").B(c->bDead);
         j.K("mind_controlled").B(c->bMindControlled);
@@ -533,13 +536,14 @@ namespace
         j.EndArr();
 
         j.K("doors").Arr();
-        for (size_t i = 0; i < ship->ship.vDoorList.size(); ++i)
+        std::vector<Door*> allDoors = PvpTestDoors(ship);
+        for (size_t i = 0; i < allDoors.size(); ++i)
         {
-            Door *d = ship->ship.vDoorList[i];
+            Door *d = allDoors[i];
             j.Obj();
             j.K("door").I((long long)i);
             if (d)
-                j.K("open").B(d->bOpen).K("room1").I(d->iRoom1).K("room2").I(d->iRoom2).K("health").I(d->health).K("hacked").I(d->iHacked)
+                j.K("open").B(d->bOpen).K("airlock").B(i >= ship->ship.vDoorList.size()).K("room1").I(d->iRoom1).K("room2").I(d->iRoom2).K("health").I(d->health).K("hacked").I(d->iHacked)
                  .K("ioned").B(d->bIoned).K("held_open").B(d->bFakeOpen);
             j.EndObj();
         }
@@ -891,7 +895,8 @@ namespace
             return;
         }
         int idx = req.IntOr("door", -1);
-        Door *d = idx >= 0 && idx < (int)me->ship.vDoorList.size() ? me->ship.vDoorList[idx] : nullptr;
+        std::vector<Door*> allDoors = PvpTestDoors(me);
+        Door *d = idx >= 0 && idx < (int)allDoors.size() ? allDoors[idx] : nullptr;
         if (!d) { err = "no such door"; return; }
         bool was = d->bOpen;
         bool want = req.Has("open") ? req.BoolOr("open", !was) : !was;

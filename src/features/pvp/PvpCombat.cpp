@@ -202,6 +202,19 @@ namespace
         return out;
     }
 
+    // Every door of a ship, in one numbering for the wire, the clicks and the
+    // log: the doors between rooms, then the airlocks. FTL keeps the airlocks
+    // in a list of their own (Ship::vOuterAirlocks); until 0.10.0 only
+    // vDoorList was synced, so an airlock a player opened stayed shut on the
+    // other screen and the guest's airlock clicks never reached the host
+    // (found 2026-12-02 by the test MCP: `state` listed no airlock at all).
+    std::vector<Door*> AllDoors(ShipManager *ship)
+    {
+        std::vector<Door*> out = ship->ship.vDoorList;
+        out.insert(out.end(), ship->ship.vOuterAirlocks.begin(), ship->ship.vOuterAirlocks.end());
+        return out;
+    }
+
     int CrewDestRoom(CrewMember *c) { return c->currentSlot.roomId >= 0 ? c->currentSlot.roomId : c->iRoomId; }
 
     // The square a crew member is standing on / walking to, as a slot number
@@ -216,8 +229,12 @@ namespace
         {
             Room *r = ship->ship.vRoomList[room];
             int w = r->rect.w / 35, h = r->rect.h / 35;
-            int tx = (int)std::floor((c->x_destination - r->rect.x) / 35.f);
-            int ty = (int)std::floor((c->y_destination - r->rect.y) / 35.f);
+            // currentSlot.worldLocation is the point FTL walks it to and tests
+            // "arrived" against (CrewMember::AtFinalGoal, FTLGame.exe 0x471210:
+            // |x - crew+0x90|, |y - crew+0x94|). x_destination, used here until
+            // 0.10.0, is not a destination (seen 2026-12-02: 0 for standing crew).
+            int tx = (int)std::floor(((float)c->currentSlot.worldLocation.x - r->rect.x) / 35.f);
+            int ty = (int)std::floor(((float)c->currentSlot.worldLocation.y - r->rect.y) / 35.f);
             if (w > 0 && tx >= 0 && ty >= 0 && tx < w && ty < h) return ty * w + tx;
         }
         return c->currentSlot.slotId;
@@ -936,7 +953,7 @@ namespace
         struct SysMore { int cap = 1000, loss = 0, divide = 1, bonus = 0, battery = 0; float lockT = 0.f, lockGoal = 0.f; };
         std::vector<SysMore> sysMore;      // per system, same order: power limits (events, hazards, scripts), ion lock timer
         std::vector<std::pair<int, int>> weaponCharge; // per weapon: stored charges (charge weapons), boost level (chain weapons)
-        int reactor = 0, pmCap = 1000, pmLoss = 0, pmDivide = 1, pmHacked = 0, pmBattery = 0, pmBatteryMax = 0;
+        int reactor = 0, pmUsed = 0, pmCap = 1000, pmLoss = 0, pmDivide = 1, pmHacked = 0, pmBattery = 0, pmBatteryMax = 0;
         float cloakT = 0.f, cloakGoal = 0.f, batteryT = 0.f, batteryGoal = 0.f;
         std::vector<std::pair<int, int>> doorMore; // per door: health, flags (bits 0-1 hacked level, 4 ioned, 8 held open by a fight / a crew member passing)
     };
@@ -1059,7 +1076,7 @@ namespace
         w.U8(Clamp8((int)systems.size()));
         for (ShipSystem *sys : systems)
             w.U8(Clamp8(sys->iSystemType)).U8(Clamp8(sys->powerState.first)).U8(Clamp8(sys->powerState.second))
-             .U8(Clamp8(sys->healthState.first)).U8(Clamp8(sys->healthState.second)).U8(Clamp8(sys->iLockCount))
+             .U8(Clamp8(sys->healthState.first)).U8(Clamp8(sys->healthState.second)).U8((uint8_t)(int8_t)std::max(-128, std::min(127, sys->iLockCount))) // signed: -1 = locked by its own cooldown (mind control, cloak, teleporter ...); sent as 0 until protocol 21
              .U16((uint16_t)std::min(6000.f, std::max(0.f, sys->fRepairOverTime) * 10.f))
              .U16((uint16_t)std::min(6000.f, std::max(0.f, sys->fDamageOverTime) * 10.f))
              .U8((uint8_t)((sys->bManned ? 1 : 0) | (Clamp8(sys->iActiveManned) << 1)))
@@ -1133,7 +1150,7 @@ namespace
         w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0)
          .U8(me->batterySystem && me->batterySystem->bTurnedOn ? 1 : 0);
 
-        const std::vector<Door*> &doors = me->ship.vDoorList;
+        const std::vector<Door*> doors = AllDoors(me);
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
 
@@ -1288,7 +1305,7 @@ namespace
             w.U8(Clamp8(pf ? pf->chargeLevel : 0)).U8(Clamp8(pf ? pf->boostLevel : 0));
         }
         PowerManager *pm = PowerManager::GetPowerManager(shipId);
-        w.U8(Clamp8(pm ? pm->currentPower.second : 0)).U16((uint16_t)std::max(0, std::min(1000, pm ? pm->iTempPowerCap : 1000))).U8(Clamp8(pm ? pm->iTempPowerLoss : 0))
+        w.U8(Clamp8(pm ? pm->currentPower.first : 0)).U8(Clamp8(pm ? pm->currentPower.second : 0)).U16((uint16_t)std::max(0, std::min(1000, pm ? pm->iTempPowerCap : 1000))).U8(Clamp8(pm ? pm->iTempPowerLoss : 0))
          .U8(Clamp8(pm ? pm->iTempDividePower : 1)).U8(Clamp8(pm ? pm->iHacked : 0)).U8(Clamp8(pm ? pm->batteryPower.first : 0)).U8(Clamp8(pm ? pm->batteryPower.second : 0));
         WF32(w, me->cloakSystem ? me->cloakSystem->timer.currTime : 0.f);
         WF32(w, me->cloakSystem ? me->cloakSystem->timer.currGoal : 0.f);
@@ -1310,7 +1327,7 @@ namespace
         for (SysState &st : s.systems)
         {
             st.type = r.U8(); st.power = r.U8(); st.maxPower = r.U8();
-            st.health = r.U8(); st.maxHealth = r.U8(); st.lock = r.U8();
+            st.health = r.U8(); st.maxHealth = r.U8(); st.lock = (int8_t)r.U8();
             st.repair = r.U16() / 10.f; st.damage = r.U16() / 10.f;
             st.manned = r.U8();
             st.hack = r.U8();
@@ -1409,7 +1426,7 @@ namespace
         }
         s.weaponCharge.resize(r.U8());
         for (std::pair<int, int> &wc : s.weaponCharge) { wc.first = r.U8(); wc.second = r.U8(); }
-        s.reactor = r.U8(); s.pmCap = r.U16(); s.pmLoss = r.U8(); s.pmDivide = r.U8(); s.pmHacked = r.U8(); s.pmBattery = r.U8(); s.pmBatteryMax = r.U8();
+        s.pmUsed = r.U8(); s.reactor = r.U8(); s.pmCap = r.U16(); s.pmLoss = r.U8(); s.pmDivide = r.U8(); s.pmHacked = r.U8(); s.pmBattery = r.U8(); s.pmBatteryMax = r.U8();
         s.cloakT = RF32(r); s.cloakGoal = RF32(r); s.batteryT = RF32(r); s.batteryGoal = RF32(r);
         s.doorMore.resize(r.U8());
         for (std::pair<int, int> &dm : s.doorMore) { dm.first = r.U8(); dm.second = r.U8(); }
@@ -1741,6 +1758,17 @@ namespace
             c->iRoomId = rc.room;
             c->currentSlot.roomId = rc.room;
             c->currentSlot.slotId = rc.slot;
+            // ... and the point that square is at, so "has it arrived"
+            // (AtFinalGoal) means on our copy what it means on the host's.
+            if (Room *rm = ship->ship.vRoomList[rc.room])
+            {
+                int rw = rm->rect.w / 35;
+                if (rw > 0 && rc.slot >= 0 && rc.slot < rw * (rm->rect.h / 35))
+                {
+                    c->currentSlot.worldLocation.x = rm->rect.x + (rc.slot % rw) * 35 + 17;
+                    c->currentSlot.worldLocation.y = rm->rect.y + (rc.slot / rw) * 35 + 17;
+                }
+            }
         }
         if (c->crewAnim && (rc.flags & CF_ANIM))
         {
@@ -2013,13 +2041,17 @@ namespace
                 // drone parts, and both already hold the host's values from
                 // after its switch (seen 2026-12-02: the second drone refused).
                 // Give it room for the call, then put the host's values back.
+                // The reactor's count of bars in use is the host's too (protocol 21).
                 DroneSystem *dsys = ship->droneSystem;
-                int bars = dsys ? dsys->powerState.first : 0, parts = dsys ? dsys->drone_count : 0;
+                PowerManager *dpm = PowerManager::GetPowerManager(ship->iShipId);
+                int bars = dsys ? dsys->powerState.first : 0, parts = dsys ? dsys->drone_count : 0, used = dpm ? dpm->currentPower.first : 0;
                 if (dsys) { dsys->powerState.first = 0; dsys->drone_count = std::max(parts, 1); }
+                if (dpm) dpm->currentPower.first = 0;
                 g_applyingState = true;
                 ship->PowerDrone(d, -1, false, true);
                 g_applyingState = false;
                 if (dsys) { dsys->powerState.first = bars; dsys->drone_count = parts; }
+                if (dpm) dpm->currentPower.first = used;
                 if (!d->powered) DroneNote(shipId, slot, 1, "the host's is powered, ours refuses to power up");
             }
             else if (!wantPowered && d->powered) ship->DePowerDrone(d, false);
@@ -2074,7 +2106,13 @@ namespace
         size_t nd = ds ? ds->drones.size() : 0;
         size_t want = s.drones.size();
         size_t hostSlots = want - ((want && (s.drones.back().flags & DF_HACKDRONE)) ? 1 : 0);
-        if (hostSlots != std::min<size_t>(nd, 32)) DroneNote(shipId, 99, 3, "the host has " + std::to_string(hostSlots) + " drone(s) on this ship, we have " + std::to_string(nd));
+        // A ship that just changed (Loadout) differs for as long as that message
+        // and the frames after it take; it is a problem when it stays.
+        static uint64_t differSince[2] = { 0, 0 };
+        uint64_t &since = differSince[shipId == 0 ? 0 : 1];
+        if (hostSlots == std::min<size_t>(nd, 32)) since = 0;
+        else if (!since) since = pvp::NowMs();
+        else if (pvp::NowMs() - since > 2500) DroneNote(shipId, 99, 3, "the host has " + std::to_string(hostSlots) + " drone(s) on this ship, we have " + std::to_string(nd) + " (for over 2.5 s)");
         for (size_t i = 0; i < nd && i < hostSlots; ++i)
         {
             if (!ds->drones[i]) continue;
@@ -2246,7 +2284,7 @@ namespace
             ship->ship.bCloaked = false;
         }
 
-        std::vector<Door*> &doors = ship->ship.vDoorList;
+        std::vector<Door*> doors = AllDoors(ship);
         if (controls && doors.size() == s.doors.size())
             for (size_t i = 0; i < doors.size(); ++i)
             {
@@ -2321,6 +2359,13 @@ namespace
         if (PowerManager *pm = PowerManager::GetPowerManager(shipId))
         {
             if (s.reactor > 0) pm->currentPower.second = s.reactor;
+            // The bars in use (protocol 21). Our copy writes each system's power
+            // straight from the host's state, which never passes the reactor's
+            // own count; left alone it drifted (seen 2026-12-02: 5 of 7 shown
+            // used with 6 in use, so the guest's UI offered a bar the host
+            // didn't have and the host refused the drone). Our own ship's while
+            // clicks are on their way: left as our copy has it, like its power.
+            if (shipId != 0 || controls) pm->currentPower.first = s.pmUsed;
             pm->iTempPowerCap = s.pmCap;
             pm->iTempPowerLoss = s.pmLoss;
             pm->iTempDividePower = std::max(1, s.pmDivide);
@@ -2762,7 +2807,7 @@ namespace
     // touched, so the fight (hacking, lockdown...) keeps the final say.
     void HostApplyDoors(ShipManager *ship, const std::vector<int> &wish)
     {
-        std::vector<Door*> &doors = ship->ship.vDoorList;
+        std::vector<Door*> doors = AllDoors(ship);
         if (wish.size() != doors.size())
         {
             Net().Note("host: guest door list size " + std::to_string(wish.size()) + " != " + std::to_string(doors.size()));
@@ -3057,7 +3102,9 @@ namespace
     bool HostOwnDoor(Door *d)
     {
         ShipManager *me = G_->GetShipManager(0);
-        return me && !me->bDestroyed && std::find(me->ship.vDoorList.begin(), me->ship.vDoorList.end(), d) != me->ship.vDoorList.end();
+        if (!me || me->bDestroyed) return false;
+        std::vector<Door*> doors = AllDoors(me);
+        return std::find(doors.begin(), doors.end(), d) != doors.end();
     }
     Drone *HostOwnDrone(Drone *d)
     {
@@ -3233,7 +3280,7 @@ namespace
         }
         else if (kind == SC_DOOR)
         {
-            std::vector<Door*> &doors = ship->ship.vDoorList;
+            std::vector<Door*> doors = AllDoors(ship);
             Door *d = a >= 0 && a < (int)doors.size() ? doors[a] : nullptr;
             bool open = b != 0;
             if (d && d->bOpen != open) { if (open) d->Open(); else d->Close(); }
@@ -3907,7 +3954,7 @@ namespace
                 for (int k = 0; k < 6; ++k) w.U16((uint16_t)std::max(0, std::min(65535, c->GetSkillProgress(k).first)));
             }
         }
-        const std::vector<Door*> &doors = me->ship.vDoorList;
+        const std::vector<Door*> doors = AllDoors(me);
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
         w.U8(0).U8(0); // (were the cloak / battery press counters; presses are SysCmds since 0.9)
@@ -4313,7 +4360,7 @@ namespace
             for (ProjectileFactory *pf : *ws) { s.wPow.push_back(pf && pf->powered ? 1 : 0); s.wAuto.push_back(pf && pf->autoFiring ? 1 : 0); }
         if (DroneSystem *ds = me->droneSystem)
             for (Drone *d : ds->drones) s.drones.push_back(d && d->powered ? 1 : 0);
-        for (Door *d : me->ship.vDoorList) s.doors.push_back(d && d->bOpen ? 1 : 0);
+        for (Door *d : AllDoors(me)) s.doors.push_back(d && d->bOpen ? 1 : 0);
         s.cloak = me->cloakSystem && me->cloakSystem->bTurnedOn;
         s.battery = me->batterySystem && me->batterySystem->bTurnedOn;
         return s;
@@ -4739,7 +4786,7 @@ namespace
             snprintf(b, sizeof(b), "sync: %s ship %d shield 0 layers = %d", who, hostId, a.shields);
             Net().Note(b);
         }
-        const std::vector<Door*> &doors = ship->ship.vDoorList;
+        const std::vector<Door*> doors = AllDoors(ship);
         a.doors.resize(doors.size(), -1);
         for (size_t i = 0; i < doors.size(); ++i)
         {
@@ -4810,7 +4857,19 @@ namespace
         misc(8, "stock", "missiles", ship->GetMissileCount());
         misc(9, "stock", "droneparts", ship->GetDroneCount());
         if (TemporalSystem_Wrapper *ts = TemporalOf(ship)) misc(10, "temporal", "on", ts->bTurnedOn ? 1 : 0);
-        if (ship->cloneSystem) misc(11, "clone", "busy", ship->cloneSystem->fTimeToClone >= 0.f ? 1 : 0);
+        // How many of this ship's crew are dead and waiting for / in its clone bay.
+        // (Until 0.10.0 this line was `busy` = fTimeToClone >= 0, which says nothing:
+        // CloneSystem::OnLoop, FTLGame.exe 0x61e850 / 0x61e88e, sets an idle bay's
+        // timer to -1 and then to 0 in the same update, and a starting one to -1
+        // for one update. The host logged single-frame flips the guest never had.)
+        if (ship->cloneSystem)
+        {
+            int waiting = 0;
+            if (CrewMemberFactory *cf = G_->GetCrewFactory())
+                for (CrewMember *c : cf->crewMembers)
+                    if (c && c->iShipId == localId && c->bDead && !c->bOutOfGame && c->clone_ready && !c->IsDrone()) ++waiting;
+            misc(11, "clone", "waiting", waiting);
+        }
         int eroding = 0;
         for (Room *room : ship->ship.vRoomList) { Room_Extend *rx = room ? RM_EX(room) : nullptr; if (rx && rx->erosion.timer > 0.f) ++eroding; }
         misc(12, "room", "eroding", eroding);
@@ -5780,7 +5839,10 @@ void PvpCombatPreUpdate()
 HOOK_METHOD_PRIORITY(ShipSystem, IncreasePower, -1000, (int amount, bool force) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::IncreasePower -> Begin (PvpCombat.cpp)\n")
-    if (_shipObj.iShipId == 0 && iSystemType != 3 && iSystemType != 4 && HostHolds())
+    // (Weapons and drones too: a click on their system box powers the next
+    // weapon / drone through ForceIncreasePower, not through PowerWeapon /
+    // PowerDrone. Seen 2026-12-02: `control changed without being held: drone power`.)
+    if (_shipObj.iShipId == 0 && HostHolds())
     {
         ShipSystem *sys = this;
         if (HostDefer([sys, amount, force]() { if (HostOwnSystem(sys)) sys->IncreasePower(amount, force); })) { ++g_held; return true; }
@@ -5791,7 +5853,7 @@ HOOK_METHOD_PRIORITY(ShipSystem, IncreasePower, -1000, (int amount, bool force) 
 HOOK_METHOD_PRIORITY(ShipSystem, DecreasePower, -1000, (bool force) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::DecreasePower -> Begin (PvpCombat.cpp)\n")
-    if (_shipObj.iShipId == 0 && iSystemType != 3 && iSystemType != 4 && HostHolds())
+    if (_shipObj.iShipId == 0 && HostHolds())
     {
         ShipSystem *sys = this;
         if (HostDefer([sys, force]() { if (HostOwnSystem(sys)) sys->DecreasePower(force); })) { ++g_held; return true; }
@@ -5884,6 +5946,21 @@ HOOK_METHOD_PRIORITY(Door, Close, -1000, () -> void)
     {
         Door *d = this;
         if (HostDefer([d]() { if (HostOwnDoor(d) && d->bOpen) d->Close(); })) { ++g_held; return; }
+    }
+    super();
+}
+
+// A click on one door ends in Door::Manipulate (FTLGame.exe 0x4661f0, from
+// CrewControl::RButton 0x4f21c3 / LButtonUp 0x4f2434): it flips bOpen itself
+// and never passes Open / Close. Held as the toggle it is, so two clicks are
+// two toggles. (Seen 2026-12-02: `control changed without being held: door`.)
+HOOK_METHOD_PRIORITY(Door, Manipulate, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Door::Manipulate -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && HostHolds())
+    {
+        Door *d = this;
+        if (HostDefer([d]() { if (HostOwnDoor(d)) d->Manipulate(); })) { ++g_held; return; }
     }
     super();
 }
@@ -6277,3 +6354,5 @@ unsigned PvpTestProjectileId(Projectile *p)
     for (const auto &g : g_ghosts) if (g.proj == p) return g.id;
     return 0;
 }
+
+std::vector<Door*> PvpTestDoors(ShipManager *ship) { return ship ? AllDoors(ship) : std::vector<Door*>(); }
