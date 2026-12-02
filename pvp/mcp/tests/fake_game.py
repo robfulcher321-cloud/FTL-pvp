@@ -133,11 +133,15 @@ class World:
                 return [clean(v) for v in o]
             return o
         return {"ships": {str(k): clean(v) for k, v in self.ships.items()}, "projectiles": clean(self.projectiles), "fight": self.fight, "over": self.over,
+                "names": {str(k): v for k, v in getattr(self, "names", {}).items()},
                 "shots_fired": self.shots_fired, "t": now_ms()}
 
     def maybe_start(self):
         if self.fight == 0 and self.entered[0] and self.entered[1]:
             self.ships = {0: make_ship(0, self.entered[0]), 1: make_ship(1, self.entered[1])}
+            for k, now in (getattr(self, "loadout", None) or {}).items():
+                apply_loadout(self.ships[k], now)
+            self.loadout = None
             self.projectiles = []
             self.over = ""
             self.fight = (now_ms() & 0xffff) | 1
@@ -372,6 +376,261 @@ def leave(key, why):
         WORLD.over = ""
 
 
+# ---------------------------------------------------------------- the lobby before a fight (0.11)
+
+STOCK = [("weapon", "ION_1", 30), ("weapon", "LASER_BURST_3", 80), ("drone", "COMBAT_1", 50), ("augment", "SCRAP_COLLECTOR", 50), ("augment", "ANTI_VIRUS", 30),
+         ("crew", "human", 40), ("crew", "mantis", 45)]
+SHOP_SYSTEMS = {"teleporter": 90, "cloaking": 150}
+RESOURCES = {"missiles": 6, "drones": 8}
+LOB = {"scrap": 150, "round": 1, "name": "", "ship": "", "shop": False, "ready": False, "base": None, "now": None, "window": False,
+       "peer": {}, "verdict": {}, "go": 0, "note": ""}
+
+
+def fresh_ship_snapshot(scrap):
+    sh = make_ship(0, "X")
+    return {"scrap": scrap, "reactor": sh["reactor"]["max"], "hull": 30, "fuel": 0, "missiles": sh["missiles"], "drone_parts": sh["drone_parts"],
+            "systems": {x["name"]: x["health_max"] for x in sh["systems"]}, "system_levels": {str(x["type"]): x["health_max"] for x in sh["systems"]},
+            "weapons": [w["name"] for w in sh["weapons"]], "drones": [], "cargo": [], "crew": sorted(c["race"] for c in sh["crew"]), "augments": {}}
+
+
+def lobby_cost(base, now):
+    """What `now` must have cost from `base` (the host's own price list)."""
+    cost, why = 0, ""
+    for name, level in now["systems"].items():
+        if name not in base["systems"]:
+            if name not in SHOP_SYSTEMS:
+                why = why or "system %s is not on sale" % name
+            cost += SHOP_SYSTEMS.get(name, 0)
+            start = 1
+        else:
+            start = base["systems"][name]
+        cost += 15 * max(0, level - start)
+    cost += 20 * max(0, now["reactor"] - base["reactor"])
+    prices = {(k, n): p for k, n, p in STOCK}
+    for kind, key in (("weapon", "weapons"), ("crew", "crew")):
+        extra = list(now[key])
+        for x in base[key]:
+            if x in extra:
+                extra.remove(x)
+        for x in extra:
+            if (kind, x) not in prices:
+                why = why or "%s %s is not in this round's stock" % (kind, x)
+            cost += prices.get((kind, x), 0)
+    for x, n in now["augments"].items():
+        cost += prices.get(("augment", x), 0) * (n - base["augments"].get(x, 0))
+    cost += RESOURCES["missiles"] * max(0, now["missiles"] - base["missiles"]) + RESOURCES["drones"] * max(0, now["drone_parts"] - base["drone_parts"])
+    return cost, why
+
+
+def lobby_record():
+    stage = {"menu": "menu", "hangar": "hangar"}.get(SCREEN, "fight" if not LOB["shop"] else "shop")
+    return {"name": LOB["name"] or ("Host" if ROLE == "HOST" else "Player 2"), "ship": LOB["ship"], "stage": stage, "ready": LOB["ready"], "round": LOB["round"] if LOB["base"] else 0,
+            "base": LOB["base"], "now": LOB["now"]}
+
+
+def lobby_audit(rec):
+    if not rec or not rec.get("base") or not rec.get("now"):
+        return {"audit": "none", "audit_why": "", "spent": 0, "accounted": 0}
+    cost, why = lobby_cost(rec["base"], rec["now"])
+    spent = LOB["scrap"] - rec["now"]["scrap"]
+    if not why and spent < cost:
+        why = "has %d scrap left, but what was added to the ship costs %d of the %d" % (rec["now"]["scrap"], cost, LOB["scrap"])
+    return {"audit": "refused" if why else "ok", "audit_why": why, "spent": spent, "accounted": cost}
+
+
+def lobby_sync():
+    """Tell the other copy where this player is; the host also says what it made of both ships, and GO."""
+    peer_send({"lobby": lobby_record()})
+    if ROLE == "HOST":
+        mine, theirs = lobby_audit(lobby_record()), lobby_audit(LOB["peer"])
+        LOB["verdict"] = {"0": mine, "1": theirs}
+        peer_send({"lobby_set": {"scrap": LOB["scrap"], "round": LOB["round"], "verdict": LOB["verdict"]}})
+        if LOB["shop"] and LOB["ready"] and LOB["peer"].get("ready") and LOB["peer"].get("stage") == "shop" and mine["audit"] == "ok" and theirs["audit"] == "ok":
+            note("lobby: host: both ready and checked - GO for round %d (pairing 0 v 1)" % LOB["round"])
+            peer_send({"go": LOB["round"]})
+            WORLD.loadout = {0: LOB["now"], 1: LOB["peer"]["now"]}
+            WORLD.names = {0: lobby_record()["name"], 1: LOB["peer"].get("name", "")}
+            LOB["shop"] = LOB["ready"] = False
+            enter(0, LOB["ship"])
+            enter(1, LOB["peer"].get("ship"))
+            LOB["round"] += 1
+    if ROLE == "GUEST" and LOB["verdict"].get("1", {}).get("audit") == "refused" and LOB["ready"]:
+        LOB["ready"] = False
+        LOB["note"] = "The host refused this ship: " + LOB["verdict"]["1"]["audit_why"]
+        peer_send({"lobby": lobby_record()})
+
+
+def apply_loadout(ship, now):
+    """The ship of the shop, in the fight."""
+    free = [r for r in ship["rooms"] if r["system"] == -1]
+    for name, level in now["systems"].items():
+        x = sys_of(ship, name)
+        if not x:
+            room = free.pop(0)
+            room["system"] = SYSTEMS[name]
+            x = {"type": SYSTEMS[name], "name": name, "room": room["room"], "power": 0, "power_max": level, "health": level, "health_max": level, "manned": False,
+                 "manned_level": 0, "effective_power": 0, "hack": 0, "under_attack": False, "ion": 0, "ion_timer": 0.0, "ion_goal": 0.0, "bonus": 0,
+                 "battery": 0, "cap": 1000, "loss": 0, "divide": 1, "repair": 0.0, "damage": 0.0}
+            ship["systems"].append(x)
+        x["power_max"] = x["health"] = x["health_max"] = level
+    ship["reactor"]["max"] = now["reactor"]
+    ship["missiles"], ship["drone_parts"] = now["missiles"], now["drone_parts"]
+    for i, name in enumerate(now["weapons"]):
+        if i >= len(ship["weapons"]):
+            ship["weapons"].append(weapon(i, name, 10.0))
+    races = [c["race"] for c in ship["crew"]]
+    for race in now["crew"]:
+        if race in races:
+            races.remove(race)
+            continue
+        n = len(ship["crew"])
+        c = dict(ship["crew"][0])
+        c.update({"id": n + 1, "race": race, "name": "Crew %d" % (n + 1), "room": 9, "dest_room": 9, "square": n % 4, "at_square": n % 4, "x": 100.0 + 35 * 9, "manning": -1})
+        ship["crew"].append(c)
+    ship["augments"] = dict(now["augments"])
+
+
+def lobby_state():
+    mine = "1" if ROLE == "GUEST" else "0"
+    other = "0" if mine == "1" else "1"
+    players = {}
+    me = lobby_record()
+    me.update(LOB["verdict"].get(mine, {"audit": "none", "audit_why": "", "spent": 0, "accounted": 0}))
+    players[mine] = me
+    if LOB["peer"]:
+        o = dict(LOB["peer"])
+        o.update(LOB["verdict"].get(other, {"audit": "none", "audit_why": "", "spent": 0, "accounted": 0}))
+        players[other] = o
+    for p in players.values():
+        for k in ("base", "now"):
+            if p.get(k) is None:
+                p.pop(k, None)
+    boxes = []
+    if LOB["shop"] and LOB["now"]:
+        for name, price in SHOP_SYSTEMS.items():
+            if name not in LOB["now"]["systems"]:
+                boxes.append({"kind": "system", "name": name, "page": 0, "price": price, "count": 1, "can_buy": True})
+        for kind, name, price in STOCK:
+            boxes.append({"kind": kind, "name": name, "page": 1, "price": price, "count": 0 if (kind, name) in LOB.get("sold", set()) else 1, "can_buy": True})
+        for name, price in RESOURCES.items():
+            boxes.append({"kind": "resource", "name": name, "page": -1, "price": price, "count": 15, "can_buy": True})
+    tags = []
+    ships, _ = view()
+    if ships and (WORLD_NAMES() or {}):
+        names = WORLD_NAMES()
+        tags = [{"ship": int(k), "name": names.get(k, ""), "x": 300 if k == mine else 900, "y": 150, "side": "own (left)" if k == mine else "opponent (right)"} for k in ("0", "1")]
+    return {"on": True, "active": PEER is not None, "my_id": int(mine), "round": LOB["round"], "scrap": LOB["scrap"], "stock_mode": "shared", "seed": 1,
+            "shopping": LOB["shop"], "shop_open": LOB["shop"], "shop_round": LOB["round"], "ready": LOB["ready"], "go_round": LOB["go"], "note": LOB["note"],
+            "status": "Shop: buy what you want, then press READY" if LOB["shop"] else "", "editing_name": False, "name_tags": tags,
+            "unlocks": {"view_all": SCREEN == "hangar", "all_ships_setting": True, "real_hash": "0BADF00D"},
+            "players": players,
+            "stock": {"have": True, "round": LOB["round"] if LOB["shop"] else LOB["round"], "items": [{"kind": k, "name": n, "price": p} for k, n, p in STOCK],
+                      "missiles": 15, "missile_price": 6, "drone_parts": 15, "drone_part_price": 8},
+            "store": {"window_open": LOB["window"], "ship_screen_open": False, "custom": True, "pages": 2, "page": 0, "boxes": boxes} if LOB["shop"] else {}}
+
+
+def WORLD_NAMES():
+    if ROLE == "HOST":
+        return {str(k): v for k, v in getattr(WORLD, "names", {}).items()}
+    return (GUEST["shown"] or {}).get("names") or {}
+
+
+def lobby_act(req):
+    global SCREEN
+    op = req.get("op")
+    if op == "name":
+        LOB["name"] = str(req.get("name", ""))[:16]
+    elif op == "scrap":
+        if ROLE != "HOST":
+            raise ValueError("only the host sets the starting scrap")
+        LOB["scrap"] = int(req.get("value", LOB["scrap"]))
+    elif op in ("hangar", "start"):
+        if SCREEN == "game":
+            if ROLE == "HOST":
+                leave(0, "left the arena")
+            else:
+                peer_send({"leave": "left the arena"})
+        LOB["ship"] = req.get("ship") or LOB["ship"] or "PLAYER_SHIP_HARD"
+        LOB["shop"] = LOB["ready"] = False
+        LOB["base"] = LOB["now"] = None
+        SCREEN = "hangar"
+        if op == "start":
+            SCREEN = "game"
+            LOB["shop"] = LOB["window"] = True
+            LOB["sold"] = set()
+            LOB["base"] = fresh_ship_snapshot(LOB["scrap"])
+            LOB["now"] = json.loads(json.dumps(LOB["base"]))
+            note("lobby: run started with %s - the shop comes first" % LOB["ship"])
+            note("lobby: shop: store opened (Hyperspace custom store) for round %d; systems on offer: teleporter cloaking" % LOB["round"])
+        lobby_sync()
+        return {"screen": SCREEN, "ship": LOB["ship"], "took_ms": 5}
+    elif op == "ready":
+        if not LOB["shop"]:
+            raise ValueError("READY is for the shop")
+        LOB["ready"] = bool(req.get("on", True))
+        LOB["window"] = False
+    elif op in ("buy", "reactor", "upgrade"):
+        if not LOB["shop"]:
+            raise ValueError("not in the shop")
+        now = LOB["now"]
+        before = now["scrap"]
+        out = {"op": op, "scrap_before": before}
+        if op == "reactor":
+            price = 20 * int(req.get("count", 1))
+            if now["scrap"] >= price:
+                now["scrap"] -= price
+                now["reactor"] += int(req.get("count", 1))
+        elif op == "upgrade":
+            name = req.get("system")
+            if name not in now["systems"]:
+                raise ValueError("the upgrade screen has no box for '%s'" % name)
+            out.update({"system": name, "level_before": now["systems"][name]})
+            if now["scrap"] >= 15:
+                now["scrap"] -= 15
+                now["systems"][name] += 1
+                now["system_levels"][str(SYSTEMS[name])] += 1
+            out["level_after"] = now["systems"][name]
+        else:
+            name, kind = req.get("name"), req.get("kind") or ""
+            n = int(req.get("count", 1))
+            if name in SHOP_SYSTEMS and kind in ("", "system") and name not in now["systems"]:
+                price, kind = SHOP_SYSTEMS[name], "system"
+            elif name in RESOURCES and kind in ("", "resource"):
+                price, kind = RESOURCES[name] * n, "resource"
+            else:
+                hit = [(k, x, p) for k, x, p in STOCK if x == name and (not kind or k == kind) and (k, x) not in LOB["sold"]]
+                if not hit:
+                    raise ValueError("the store has no box '%s' that can be bought" % name)
+                kind, _, price = hit[0]
+            if now["scrap"] >= price:
+                now["scrap"] -= price
+                if kind == "system":
+                    now["systems"][name] = 1
+                    now["system_levels"][str(SYSTEMS[name])] = 1
+                elif kind == "resource":
+                    now["missiles" if name == "missiles" else "drone_parts"] += n
+                else:
+                    LOB["sold"].add((kind, name))
+                    if kind == "weapon":
+                        now["weapons"].append(name)
+                    elif kind == "crew":
+                        now["crew"] = sorted(now["crew"] + [name])
+                    elif kind == "augment":
+                        now["augments"][name] = now["augments"].get(name, 0) + 1
+            out.update({"kind": kind, "name": name, "price": price, "clicks": 1})
+        out["scrap_after"] = now["scrap"]
+        if LOB["ready"] and now["scrap"] != before:
+            LOB["ready"] = False
+        lobby_sync()
+        return out
+    elif op in ("open_shop", "close_shop", "page", "ships_view"):
+        LOB["window"] = op == "open_shop"
+    else:
+        raise ValueError("lobby: unknown op '%s'" % op)
+    lobby_sync()
+    return {"op": op, "ready": LOB["ready"], "scrap": LOB["scrap"], "name": LOB["name"], "note": LOB["note"]}
+
+
 # ---------------------------------------------------------------- the two parts
 
 def host_loop():
@@ -416,6 +675,9 @@ def host_reader(sock):
                 leave(1, msg["leave"])
             elif "timing" in msg:
                 WORLD.guest_buffer = msg["timing"]
+            elif "lobby" in msg:
+                LOB["peer"] = msg["lobby"]
+                lobby_sync()
 
 
 def guest_reader(sock):
@@ -425,6 +687,21 @@ def guest_reader(sock):
         if "frame" in msg:
             with LOCK:
                 GUEST["snaps"].append((time.monotonic(), msg["frame"]))
+        elif "lobby" in msg:
+            with LOCK:
+                LOB["peer"] = msg["lobby"]
+        elif "lobby_set" in msg:
+            with LOCK:
+                LOB["scrap"], LOB["round"], LOB["verdict"] = msg["lobby_set"]["scrap"], msg["lobby_set"]["round"], msg["lobby_set"]["verdict"]
+                if LOB["verdict"].get("1", {}).get("audit") == "refused" and LOB["ready"]:
+                    LOB["ready"] = False
+                    LOB["note"] = "The host refused this ship: " + LOB["verdict"]["1"]["audit_why"]
+                    peer_send({"lobby": lobby_record()})
+        elif "go" in msg:
+            with LOCK:
+                note("lobby: guest: GO for round %d - final ship" % msg["go"])
+                LOB["shop"] = LOB["ready"] = False
+                LOB["go"] = msg["go"]
 
 
 def guest_loop():
@@ -494,7 +771,7 @@ def info():
     connected = PEER is not None
     snap = GUEST["shown"] if ROLE == "GUEST" else None
     fight = (snap or {}).get("fight", 0) if ROLE == "GUEST" else WORLD.fight
-    fighting = bool(fight) and SCREEN == "game"
+    fighting = bool(fight) and SCREEN == "game" and not LOB["shop"]
     over = WORLD.over if ROLE == "HOST" else (snap or {}).get("over", "")
     forfeit = HOST_FORFEIT["text"] if ROLE == "HOST" else GUEST["forfeit"]
     out = {"api": 1, "role": ROLE if connected else "NONE", "my_ship": 1 if ROLE == "GUEST" else 0, "connected": connected, "phase": "ready" if connected else "searching",
@@ -596,7 +873,7 @@ def handle(req):
             return info()
         if cmd == "state":
             ships, proj = view()
-            return {"info": info(), "ships": ships, "projectiles": proj,
+            return {"info": info(), "ships": ships, "projectiles": proj, "lobby": lobby_state(),
                     "environment": {"asteroids": CFG.get("hazard") == "asteroids", "sun": False, "pulsar": False, "nebula": False, "storm": False} if ships else {}}
         if cmd == "log":
             return read_log(req)
@@ -613,6 +890,13 @@ def handle(req):
                 if w["powered"]:
                     w["charge"] = max(w["charge"], w["charge_max"] - 1.0)
                 return {"results": [w["charge"]]}
+            m = re.search(r"ModifyScrapCount\((-?\d+)", req.get("code", ""))
+            if m and LOB["now"]:
+                LOB["now"]["scrap"] += int(m.group(1))
+                if LOB["ready"]:
+                    LOB["ready"] = False
+                lobby_sync()
+                return {"results": [LOB["now"]["scrap"]]}
             if req.get("code") == "1+1":
                 return {"results": [2]}
             return {"results": [None]}
@@ -629,6 +913,8 @@ def handle(req):
                 if ship == "NO_SUCH_SHIP":
                     SCREEN = "hangar"
                     raise ValueError("the hangar has no ship with the blueprint name 'NO_SUCH_SHIP' (now selected: PLAYER_SHIP_HARD)")
+                LOB["shop"] = False
+                LOB["ship"] = ship
                 note("arena: entering with " + ship)
                 if ROLE == "HOST":
                     enter(0, ship)
@@ -649,6 +935,8 @@ def handle(req):
         if cmd == "act":
             a = dict(req)
             what = a.get("action")
+            if what == "lobby":
+                return lobby_act(a)
             ships, _ = view()
             if not ships:
                 raise ValueError("not in a run")

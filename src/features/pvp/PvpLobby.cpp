@@ -1239,6 +1239,9 @@ namespace
         j.K("systems").Obj();
         for (const auto &x : s.systems) j.K(ShipSystem::SystemIdToName(x.first)).I(x.second);
         j.EndObj();
+        j.K("system_levels").Obj(); // by FTL's system number, as state.ships[].systems[].type
+        for (const auto &x : s.systems) j.K(std::to_string(x.first)).I(x.second);
+        j.EndObj();
         const std::pair<const char*, const std::vector<std::string>*> lists[4] = { { "weapons", &s.weapons }, { "drones", &s.drones }, { "cargo", &s.cargo }, { "crew", &s.crew } };
         for (const auto &l : lists) { j.K(l.first).Arr(); for (const std::string &v : *l.second) j.S(v); j.EndArr(); }
         j.K("augments").Obj();

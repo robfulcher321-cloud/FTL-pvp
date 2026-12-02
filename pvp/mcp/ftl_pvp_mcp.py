@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -147,12 +148,36 @@ class Session:
         return "pvp_config.txt left as it is"
 
     # ---- processes
-    def relay_start(self):
+    def relay_start(self, wait_s=90.0):
+        """Starts the local relay and waits until its port takes connections. Returns the seconds that took
+        (None if it was running already, False if the port never opened). The relay's own output goes to
+        pvp_relay_test.log in the FTL folder."""
         if self.relay and self.relay.poll() is None:
-            return
-        cmd = self.relay_cmd or [sys.executable, os.path.join(HERE, "..", "relay", "relay.py"), "--port", str(RELAY_PORT), "--bind", "127.0.0.1"]
-        self.relay = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(0.4)
+            return None
+        cmd = self.relay_cmd or [sys.executable, "-u", os.path.join(HERE, "..", "relay", "relay.py"), "--port", str(RELAY_PORT), "--bind", "127.0.0.1"]
+        try:
+            out = open(os.path.join(self.ftl_dir, "pvp_relay_test.log"), "ab")
+            out.write(("\n%s starting %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), " ".join(cmd))).encode())
+            out.flush()
+        except OSError:
+            out = subprocess.DEVNULL
+        started = time.time()
+        self.relay = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
+        if self.relay_cmd:
+            time.sleep(0.4)
+            return round(time.time() - started, 2)
+        while time.time() - started < wait_s:
+            if self.relay.poll() is not None:
+                log("the relay process ended with code %s (see pvp_relay_test.log)" % self.relay.returncode)
+                return False
+            try:
+                socket.create_connection(("127.0.0.1", RELAY_PORT), timeout=1.0).close()
+                took = round(time.time() - started, 2)
+                log("relay listening after %.2f s" % took)
+                return took
+            except OSError:
+                time.sleep(0.25)
+        return False
 
     def relay_stop(self):
         if self.relay and self.relay.poll() is None:
@@ -432,8 +457,11 @@ ACT_HELP = (
     "  temporal  ship, room, speed: fast | slow       (Hyperspace's temporal system)\n"
     "  ability   crew, index                          a crew ability button\n"
     "  luabox    system, x, y [, key] [, shift]       a script's system-box button (position relative to the box)\n"
-    "  mouse     x, y [, button: left | right] [, action: click | down | up]   raw mouse in game coordinates (1280 x 720)\n"
-    "  key       key (name, character or SDL number) [, action: press | down | up]   raw key")
+    "  lobby     op: name (name) | scrap (value; host only) | hangar [ship] | start [ship] (hangar -> START -> the shop) | ready (on) | open_shop | close_shop | page (page) |\n"
+    "            buy (name [, kind: system | weapon | drone | augment | crew | resource] [, count]) | upgrade (system [, count]) | reactor ([count]) | ships_view (all, fresh)\n"
+    "            the lobby before a fight; buy / upgrade / reactor press the store box's / upgrade box's own button. state(copy, 'lobby') shows players, stock, store boxes, verdicts.\n"
+    "  mouse     x, y [, button: left | right] [, do: click | down | up | move]   raw mouse in game coordinates (1280 x 720). FTL's own buttons want the mouse over them a frame earlier: do=move first, then click\n"
+    "  key       key (name, character or SDL number) [, do: press | down | up]   raw key")
 
 
 def text(obj):

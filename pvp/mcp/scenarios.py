@@ -143,8 +143,19 @@ class Ctx:
             return not kinds or any(" %s " % k in " " + text for k in kinds)
         ho = [t for t in res["host_only"] if wanted(t)]
         go = [t for t in res["guest_only"] if wanted(t)]
-        self.step("`sync:` lines pair up between the two logs%s" % (" (%s)" % ", ".join(kinds) if kinds else ""), not ho and not go,
-                  {"paired": res["paired"], "median_delay_ms": res["delay_ms"], "host_only": ho[:8], "guest_only": go[:8]})
+        detail = {"paired": res["paired"], "median_delay_ms": res["delay_ms"], "host_only": ho[:8], "guest_only": go[:8]}
+        if ho or go:
+            # What is needed to tell a real ordering problem from a line cut in two by the scenario's mark:
+            # the unpaired lines as written (with their times) and both logs' `sync:` lines of these kinds around them.
+            def raw(c, only):
+                keep = [l for l in self.lines(c, "sync:") if any(t in l for t in only)]
+                return keep[:12]
+            detail["host_only_lines"] = raw(self.h, ho)
+            detail["guest_only_lines"] = raw(self.g, go)
+            detail["host_tail"] = [l for l in self.lines(self.h, "sync:") if wanted(l)][-25:]
+            detail["guest_tail"] = [l for l in self.lines(self.g, "sync:") if wanted(l)][-25:]
+            detail["marks"] = {"host": self.marks.get(id(self.h)), "guest": self.marks.get(id(self.g))}
+        self.step("`sync:` lines pair up between the two logs%s" % (" (%s)" % ", ".join(kinds) if kinds else ""), not ho and not go, detail)
         return res
 
     # ---- compare
@@ -397,8 +408,11 @@ class Ctx:
         self.act(c, "fire", slot=slot, ship=int(them), room=room, room2=room2)
         name = re.escape(w.get("name") or "")
         # A beam is aimed with two points, and FTL turns their order round when it takes the aim
-        # (ProjectileFactory::Fire, FTLGame.exe 0x40cbf0), so the log names either room.
-        rooms = "%d" % room if room2 is None else "(?:%d|%d)" % (room, room2)
+        # (ProjectileFactory::Fire, FTLGame.exe 0x40cbf0) ...
+        # ... and the second point is not room2 but a beam's length further on from the first (the test
+        # interface makes it so, as a drag would): the room the log names is the one under that far end,
+        # which can be any room or none (seen on the test PC: aimed 3 -> 7, both logs said room 0).
+        rooms = "%d" % room if room2 is None else r"-?\d+"
         if c is self.g:
             self.expect_log(self.h, r"host: guest weapon %d \(%s\) aimed at ship %s room %s\b" % (slot, name, them, rooms), "the host took the guest's aim (weapon %d at room %d)" % (slot, room))
         self.fast_charge(me, slot)
@@ -1067,9 +1081,18 @@ def s_link(c):
         c.try_act(c.g, "crew_move", crew=crew[0]["id"], room=dest)
     hull_before = c.ship(c.h, "0")["hull"]
     c.sleep(max(0.5, down - 2))
-    c.env.relay_start()
+    # The relay is "back" when its port takes connections, not when its process was started: on the test PC
+    # a new python process needed ~45 s to get that far (2026-12-02: both copies logged `nobody answered at
+    # relay` for 44-46 s after every relay start, at launch as well as here). The 25 s are the GAME's time
+    # to find the opponent again once there is a relay to find it through.
+    t0 = time.time()
+    up = c.env.relay_start()
+    took = time.time() - t0
+    c.note("the relay's port took connections %.1f s after its process was started" % took, up)
+    if up is False:
+        raise Blocked("the local relay did not open its port within 90 s (see pvp_relay_test.log in the FTL folder)")
     back = c.wait(lambda: c.h.info().get("link") == "ok" and c.g.info().get("link") == "ok", 25.0, 0.3)
-    c.step("the fight goes on after the relay is back", back, {"host": c.h.info().get("combat"), "guest": c.g.info().get("combat")})
+    c.step("the fight goes on within 25 s of the relay being back", back, {"host": c.h.info().get("combat"), "guest": c.g.info().get("combat"), "relay_start_s": round(took, 1)})
     c.step("it is still the same fight", c.h.info().get("fight") == fight and c.g.info().get("fight") == fight, [fight, c.h.info().get("fight"), c.g.info().get("fight")])
     for cl in (c.h, c.g):
         c.expect_log(cl, r"reconnected into fight #%s as (HOST|GUEST)" % fight, "reconnected into the fight with its part kept")
@@ -1147,3 +1170,205 @@ def s_loadout(c):
     for cl in (c.h, c.g):
         c.forbid_log(cl, r"loadout: malformed|drone: .* the host has \d+ drone", "loadout failures")
     c.check_same()
+
+
+# ------------------------------------------------------------------ the lobby before a fight (0.11)
+
+def _lobby(c, cl):
+    return cl.state().get("lobby") or {}
+
+
+def _lobby_act(c, cl, op, timeout=10.0, **args):
+    try:
+        return cl.request("act", timeout=timeout, action="lobby", op=op, **args)
+    except GameError as e:
+        raise Blocked("%s: lobby %s %s refused: %s" % (c.name(cl), op, args, e))
+
+
+def _bag(names):
+    out = {}
+    for n in names:
+        if n:
+            out[n] = out.get(n, 0) + 1
+    return out
+
+
+@scenario("lobby_shop", "The lobby before a fight: names, the host's starting scrap, ship choice, the shop (same stock for both, purchases through the store's and the upgrade screen's own clicks, "
+          "the host's check of each ship, a ship that was not paid for is refused), READY, then the fight with both final ships on both copies and the names over them. "
+          "Params: scrap=260, name_host, name_guest, ship_host, ship_guest.", "L1-L8")
+def s_lobby_shop(c):
+    h, g = c.h, c.g
+    scrap = int(c.p.get("scrap", 260))
+    names = {id(h): c.p.get("name_host", "Robert"), id(g): c.p.get("name_guest", "Friend")}
+    ships = {id(h): c.p.get("ship_host", c.p.get("ship", "")), id(g): c.p.get("ship_guest", c.p.get("ship", ""))}
+    for cl in (h, g):
+        if not cl.info().get("connected"):
+            raise Blocked("%s is not connected to its opponent" % c.name(cl))
+        if not _lobby(c, cl).get("on"):
+            raise Blocked("%s: the lobby is off (lobby=0 in pvp_config.txt, or a build before 0.11)" % c.name(cl))
+    c.mark()
+
+    # L1 lobby: both in the hangar, names, the host's scrap
+    c.progress("lobby: hangar, names, scrap")
+    c.both(lambda cl: _lobby_act(c, cl, "hangar", timeout=40.0, ship=ships[id(cl)] or None))
+    for cl in (h, g):
+        _lobby_act(c, cl, "name", name=names[id(cl)])
+    for cl in (h, g):
+        me, other = c.own(cl), c.other(cl)
+        ok = c.wait(lambda: (_lobby(c, cl).get("players", {}).get(other) or {}).get("name") == names[id(c.peer(cl))], 4.0)
+        c.step("%s sees the opponent's name '%s' in the lobby" % (c.name(cl), names[id(c.peer(cl))]), ok, _lobby(c, cl).get("players"))
+        mine = (_lobby(c, c.peer(cl)).get("players", {}).get(me) or {})
+        c.step("... and the opponent sees %s's ship choice and that it is in the hangar" % c.name(cl),
+               mine.get("stage") == "hangar" and mine.get("ship") == (_lobby(c, cl).get("players", {}).get(me) or {}).get("ship") and bool(mine.get("ship")), mine)
+    refused = c.try_act(g, "lobby", op="scrap", value=scrap + 77)
+    c.step("the guest cannot set the starting scrap", refused.get("ok") is False, refused)
+    _lobby_act(c, h, "scrap", value=scrap)
+    ok = c.wait(lambda: _lobby(c, g).get("scrap") == scrap and _lobby(c, h).get("scrap") == scrap, 4.0)
+    c.step("the host's starting scrap (%d) is the guest's too" % scrap, ok, [_lobby(c, h).get("scrap"), _lobby(c, g).get("scrap")])
+    for cl in (h, g):
+        u = _lobby(c, cl).get("unlocks") or {}
+        if u:
+            c.step("%s: the hangar offers every ship in a session (all_ships)" % c.name(cl), (not u.get("all_ships_setting")) or u.get("view_all"), u)
+    unlocks_before = {id(cl): (_lobby(c, cl).get("unlocks") or {}).get("real_hash") for cl in (h, g)}
+
+    # L2 ship choice + L3 the shop opens
+    c.progress("START on both: the shop")
+    c.both(lambda cl: _lobby_act(c, cl, "start", timeout=45.0, ship=ships[id(cl)] or None))
+    ok = c.wait(lambda: all(_lobby(c, cl).get("shop_open") and (_lobby(c, cl).get("store") or {}).get("custom") for cl in (h, g)), 15.0, 0.3)
+    c.step("the shop is open on both copies (Hyperspace's store with the host's stock)", ok, {c.name(cl): [_lobby(c, cl).get("status"), _lobby(c, cl).get("store", {}).get("custom")] for cl in (h, g)})
+    if not ok:
+        raise Blocked("the shop did not open")
+    for cl in (h, g):
+        c.expect_log(cl, r"lobby: shop: store opened \(Hyperspace custom store\)", "store opened")
+        c.step("%s is NOT in a fight yet (nobody is put up before GO)" % c.name(cl), not cl.info().get("fighting"), cl.info().get("arena"))
+    lh, lg = _lobby(c, h), _lobby(c, g)
+    c.step("both copies have the same stock for the round", lh.get("stock", {}).get("items") == lg.get("stock", {}).get("items") and len(lh.get("stock", {}).get("items") or []) > 0,
+           {"host": len(lh.get("stock", {}).get("items") or []), "guest": len(lg.get("stock", {}).get("items") or []), "round": [lh.get("stock", {}).get("round"), lg.get("stock", {}).get("round")]})
+    for cl, lob in ((h, lh), (g, lg)):
+        boxes = lob.get("store", {}).get("boxes") or []
+        sold = sorted((b["kind"], b["name"], b["price"]) for b in boxes if b["kind"] not in ("system", "resource"))
+        stock = sorted((i["kind"], i["name"], i["price"]) for i in lob.get("stock", {}).get("items") or [])
+        c.step("%s: the store's boxes are the stock, at the stock's prices" % c.name(cl), sold == stock, {"boxes": len(sold), "stock": len(stock), "only_in_boxes": [x for x in sold if x not in stock][:5], "only_in_stock": [x for x in stock if x not in sold][:5]})
+        mine = c.own(cl)
+        have = set((lob.get("players", {}).get(mine, {}).get("base") or {}).get("systems", {}))
+        offered = [b["name"] for b in boxes if b["kind"] == "system"]
+        c.step("%s: every system on offer is one the ship has not got (%d on offer)" % (c.name(cl), len(offered)), bool(offered) and not (set(offered) & have), offered)
+        c.step("%s: the ship has the host's starting scrap" % c.name(cl), (lob.get("players", {}).get(mine, {}).get("now") or {}).get("scrap") == scrap, (lob.get("players", {}).get(mine, {}).get("now") or {}).get("scrap"))
+
+    # L4 purchases, through the store boxes' own click and the upgrade screen
+    def scrap_of(cl):
+        return (_lobby(c, cl).get("players", {}).get(c.own(cl), {}).get("now") or {}).get("scrap")
+
+    def buy(cl, kind, pick=None):
+        boxes = [b for b in (_lobby(c, cl).get("store") or {}).get("boxes", []) if b["kind"] == kind and b.get("count", 1) > 0 and b["name"]]
+        if pick:
+            boxes = [b for b in boxes if b["name"] == pick]
+        left = scrap_of(cl) or 0
+        boxes = [b for b in boxes if b["price"] <= left - 30]  # keep something for the next purchase
+        if not boxes:
+            c.note("%s: nothing of kind %s affordable with %s scrap" % (c.name(cl), kind, left))
+            return None
+        b = min(boxes, key=lambda x: x["price"])
+        r = _lobby_act(c, cl, "buy", name=b["name"], kind=kind)
+        c.step("%s buys the %s %s: the scrap goes down by the price" % (c.name(cl), kind, b["name"]), r.get("scrap_before", 0) - r.get("scrap_after", 0) >= b["price"] > 0, r)
+        return b["name"]
+
+    c.progress("purchases")
+    bought = {id(h): {}, id(g): {}}
+    bought[id(h)]["system"] = buy(h, "system")
+    bought[id(h)]["crew"] = buy(h, "crew")
+    bought[id(h)]["resource"] = buy(h, "resource", "missiles")
+    bought[id(g)]["augment"] = buy(g, "augment")
+    bought[id(g)]["crew"] = buy(g, "crew")
+    r = c.try_act(g, "lobby", op="reactor", count=1)
+    if r.get("ok") is not False:
+        c.step("guest buys a reactor bar: the scrap goes down", r.get("scrap_after", 0) < r.get("scrap_before", 0), r)
+    r = c.try_act(h, "lobby", op="upgrade", system="engines", count=1)
+    if r.get("ok") is not False:
+        c.step("host upgrades its engines in FTL's upgrade screen: one level up, scrap down", r.get("level_after") == r.get("level_before", 0) + 1 and r.get("scrap_after", 0) < r.get("scrap_before", 0), r)
+
+    # L5 the host's check
+    def verdict(cl, want):
+        me = c.own(cl)
+        return c.wait(lambda: all((_lobby(c, x).get("players", {}).get(me) or {}).get("audit") == want for x in (h, g)), 5.0)
+    for cl in (h, g):
+        me = c.own(cl)
+        ok = verdict(cl, "ok")
+        ph, pg = _lobby(c, h).get("players", {}).get(me) or {}, _lobby(c, g).get("players", {}).get(me) or {}
+        c.step("the host checked %s's ship: ok, and both copies show that verdict" % c.name(cl), ok, {"host": [ph.get("audit"), ph.get("audit_why")], "guest": [pg.get("audit"), pg.get("audit_why")]})
+        c.step("... what was spent is what the host accounts for (%s of %d)" % (ph.get("spent"), scrap), ph.get("spent") == ph.get("accounted") and ph.get("spent") == scrap - (ph.get("now") or {}).get("scrap", -1),
+               {"spent": ph.get("spent"), "accounted": ph.get("accounted"), "scrap_left": (ph.get("now") or {}).get("scrap")})
+    # a ship that was not paid for: scrap out of nowhere on the guest (Lua, not a purchase)
+    c.lua(g, "Hyperspace.ships.player:ModifyScrapCount(40, false)")
+    ok = verdict(g, "refused")
+    c.step("scrap the guest did not have is refused by the host", ok, (_lobby(c, h).get("players", {}).get("1") or {}).get("audit_why"))
+    c.try_act(g, "lobby", op="ready", on=True)
+    c.sleep(0.8)
+    c.step("... READY does not hold on a refused ship, and no fight starts", not _lobby(c, g).get("ready") and not h.info().get("fighting") and not g.info().get("fighting"), [_lobby(c, g).get("ready"), _lobby(c, g).get("note")])
+    c.lua(g, "Hyperspace.ships.player:ModifyScrapCount(-40, false)")
+    c.step("with the scrap taken back the ship is ok again", verdict(g, "ok"), (_lobby(c, h).get("players", {}).get("1") or {}).get("audit_why"))
+    # screenshots of the shop, for a look
+    for cl in (h, g):
+        try:
+            shot = cl.request("capture", timeout=8.0, scale=1)
+            c.note("%s: shop screenshot" % c.name(cl), shot.get("path"))
+        except GameError as e:
+            c.note("%s: no screenshot (%s)" % (c.name(cl), e))
+
+    # L6 READY -> GO -> the fight
+    final = {}
+    for cl in (h, g):
+        final[c.own(cl)] = (_lobby(c, cl).get("players", {}).get(c.own(cl)) or {}).get("now") or {}
+    c.progress("READY on both")
+    _lobby_act(c, g, "ready", on=True)
+    c.sleep(0.5)
+    c.step("one READY is not enough: no fight yet", not h.info().get("fighting") and not g.info().get("fighting"), [h.info().get("arena"), g.info().get("arena")])
+    _lobby_act(c, h, "ready", on=True)
+
+    def on():
+        hi, gi = h.info(), g.info()
+        return hi.get("fighting") and gi.get("fighting") and hi.get("roster_done") and gi.get("roster_done") and gi.get("behind_ms", -1) >= 0 and hi.get("fight") and hi.get("fight") == gi.get("fight")
+    started = c.wait(on, 25.0, 0.25)
+    c.step("both READY: the fight starts on both copies", started, {"host": [h.info().get("arena"), h.info().get("combat")], "guest": [g.info().get("arena"), g.info().get("combat")]})
+    if not started:
+        raise Blocked("the fight did not start after READY")
+    c.expect_log(h, r"lobby: host: both ready and checked - GO for round \d+", "GO")
+    c.expect_log(g, r"lobby: guest: GO for round \d+", "GO taken")
+    c.sleep(1.0)
+
+    # L7 the final ships, on both copies
+    for key in ("0", "1"):
+        want = final[key]
+        for cl in (h, g):
+            ship = c.ship(cl, key)
+            who = "%s's copy of ship %s" % (c.name(cl), key)
+            c.step("%s has the weapons that were bought / kept (%s)" % (who, ", ".join(w for w in want.get("weapons", []) if w)), [w.get("name") for w in ship.get("weapons", [])] == [w for w in want.get("weapons", []) if w],
+                   [w.get("name") for w in ship.get("weapons", [])])
+            levels = {str(s.get("type")): s.get("health_max") for s in ship.get("systems", [])}
+            c.step("%s has the systems and levels of the shop" % who, levels == want.get("system_levels"), {"fight": levels, "shop": want.get("system_levels")})
+            c.step("%s has the reactor of the shop (%s)" % (who, want.get("reactor")), ship.get("reactor", {}).get("max") == want.get("reactor"), ship.get("reactor"))
+            c.step("%s has the augments of the shop" % who, (ship.get("augments") or {}) == (want.get("augments") or {}), {"fight": ship.get("augments"), "shop": want.get("augments")})
+            crew = _bag(m.get("race") for m in ship.get("crew", []) if m.get("owner") == int(key) and not m.get("drone") and not m.get("dead"))
+            c.step("%s has the crew of the shop" % who, crew == _bag(want.get("crew", [])), {"fight": crew, "shop": _bag(want.get("crew", []))})
+            c.step("%s has the missiles and drone parts of the shop" % who, ship.get("missiles") == want.get("missiles") and ship.get("drone_parts") == want.get("drone_parts"),
+                   {"fight": [ship.get("missiles"), ship.get("drone_parts")], "shop": [want.get("missiles"), want.get("drone_parts")]})
+    # L8 the names over the ships
+    for cl in (h, g):
+        tags = {str(t.get("ship")): t for t in _lobby(c, cl).get("name_tags") or []}
+        ok = tags.get("0", {}).get("name") == names[id(h)] and tags.get("1", {}).get("name") == names[id(g)]
+        c.step("%s draws '%s' over the host's ship and '%s' over the guest's" % (c.name(cl), names[id(h)], names[id(g)]), ok, tags)
+        if ok:
+            onscreen = all(0 <= t.get("x", -1) <= 1280 and 0 <= t.get("y", -1) <= 720 for t in tags.values())
+            c.step("... both inside the screen, own ship on the left, the opponent's on the right", onscreen and tags[c.own(cl)]["x"] < tags[c.other(cl)]["x"], tags)
+        try:
+            shot = cl.request("capture", timeout=8.0, scale=1)
+            c.note("%s: fight screenshot (name tags)" % c.name(cl), shot.get("path"))
+        except GameError as e:
+            c.note("%s: no screenshot (%s)" % (c.name(cl), e))
+    for cl in (h, g):
+        now = (_lobby(c, cl).get("unlocks") or {}).get("real_hash")
+        if unlocks_before[id(cl)]:
+            c.step("%s: the profile's real unlocks are what they were before the hangar" % c.name(cl), now == unlocks_before[id(cl)], [unlocks_before[id(cl)], now])
+    c.check_no_problems()
+    c.check_same()
+

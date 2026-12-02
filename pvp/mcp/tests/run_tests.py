@@ -325,6 +325,9 @@ def test_server():
         check(r.get("status") == "pass", "scenario reduction_armor (console AUG + fire) passes", {"error": r.get("error"), "failed": [s for s in r.get("steps", []) if s.get("ok") is False]})
         r = m.scenario("loadout_change")
         check(r.get("status") == "pass", "scenario loadout_change passes", {"error": r.get("error"), "failed": [s for s in r.get("steps", []) if s.get("ok") is False]})
+        r = m.scenario("lobby_shop")
+        check(r.get("status") == "pass", "scenario lobby_shop passes (lobby -> names -> scrap -> ships -> shop -> a refused ship -> READY -> fight -> final ships -> name tags; %s steps)" % len(r.get("steps", [])),
+              {"error": r.get("error"), "failed": [s for s in r.get("steps", []) if s.get("ok") is False]})
         r = m.scenario("mind_control")
         check(r.get("status") == "blocked" and "mind" in r.get("error", ""), "a scenario whose setup the game refuses is 'blocked', with the reason (here: the fake game has no mind control)", r.get("error"))
         r = m.scenario("fight_start", ship="NO_SUCH_SHIP")

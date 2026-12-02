@@ -495,7 +495,13 @@ void Transport::PollConnecting()
     int err = 0;
     socklen_t len = sizeof(err);
     getsockopt((sock_t)sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len);
-    if (err != 0 || FD_ISSET((sock_t)sock, &errSet)) { Fail("nobody answered at " + peerAddress); return; }
+    if (err != 0 || FD_ISSET((sock_t)sock, &errSet))
+    {
+        // The socket's own error says which kind of "nobody": refused = the machine answered and
+        // nothing listens on that port (Windows 10061, Linux 111); timed out = no answer at all (10060 / 110).
+        Fail("nobody answered at " + peerAddress + " (socket error " + std::to_string(err) + ")");
+        return;
+    }
 
     OnConnected();
 }
