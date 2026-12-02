@@ -1498,7 +1498,31 @@ namespace
         w.U8((uint8_t)na);
         size_t k = 0;
         if (info) for (const auto &a : info->augList) { if (k++ >= na) break; w.Str(a.first).U8(Clamp8(a.second)); }
+        // Systems installed and their levels (a system bought or added after the blueprint).
+        std::vector<ShipSystem*> systems;
+        for (ShipSystem *sys : me->vSystemList) if (sys) systems.push_back(sys);
+        w.U8(Clamp8((int)systems.size()));
+        for (ShipSystem *sys : systems) w.U8(Clamp8(sys->iSystemType)).U8(Clamp8(sys->healthState.second));
         return w.Data();
+    }
+
+    // What our ship is made of (not what it has left): when this changes
+    // during a fight, the Loadout goes out again.
+    std::string g_lastComposition;
+    bool g_loadoutSeen = false; // the opponent's first Loadout of this fight was applied
+    std::string CompositionKey(ShipManager *me)
+    {
+        std::string k;
+        PowerManager *pm = PowerManager::GetPowerManager(0);
+        k += "r" + std::to_string(pm ? pm->currentPower.second : 0);
+        if (std::vector<ProjectileFactory*> *ws = Weapons(me))
+            for (ProjectileFactory *w : *ws) k += "|w" + (w && w->blueprint ? w->blueprint->name : std::string());
+        if (DroneSystem *ds = me->droneSystem)
+            for (Drone *d : ds->drones) k += "|d" + (d && d->blueprint ? d->blueprint->name : std::string());
+        for (ShipSystem *sys : me->vSystemList) if (sys) k += "|s" + std::to_string(sys->iSystemType) + ":" + std::to_string(sys->healthState.second);
+        if (ShipInfo *info = G_->GetShipInfo(0))
+            for (const auto &a : info->augList) k += "|a" + a.first + ":" + std::to_string(a.second);
+        return k;
     }
 
     // The opponent's drones as they equipped them (the blueprint's otherwise).
@@ -1545,10 +1569,32 @@ namespace
         if (hasBubble) { bx = r.I32(); by = r.I32(); ba = r.I32() / 100.f; bb = r.I32() / 100.f; }
         std::map<std::string, int> augs;
         for (int i = 0, n = r.U8(); i < n; ++i) { std::string name = r.Str(); augs[name] = r.U8(); }
+        std::vector<std::pair<int, int>> sysLevels(r.U8());
+        for (auto &sl : sysLevels) { sl.first = r.U8(); sl.second = r.U8(); }
         if (!r.Ok()) { Net().Note("loadout: malformed"); return; }
 
         ShipManager *them = G_->GetShipManager(1);
         if (!them) return;
+        bool first = !g_loadoutSeen; // stocks (missiles, drone parts) only once: after that the fight's state has them
+        g_loadoutSeen = true;
+        // Systems their real ship has and our copy of it doesn't, and levels.
+        for (size_t i = 0; i < sysLevels.size(); ++i)
+        {
+            int type = sysLevels[i].first, level = sysLevels[i].second;
+            ShipSystem *sys = SysNth(them, i, type);
+            if (!sys)
+            {
+                int room = them->AddSystem(type);
+                sys = them->GetSystem(type);
+                Net().Note("loadout: opponent has system " + std::to_string(type) + ", their copy didn't - added (room " + std::to_string(room) + (sys ? ")" : ", FAILED)"));
+            }
+            if (sys && level > sys->healthState.second && level <= 16)
+            {
+                int was = sys->healthState.second;
+                sys->UpgradeSystem(level - was);
+                Net().Note("loadout: opponent system " + std::to_string(type) + " is level " + std::to_string(level) + ", their copy was " + std::to_string(was) + " - upgraded");
+            }
+        }
         if (hasBubble && them->shieldSystem && ba > 1.f && bb > 1.f)
         {
             Globals::Ellipse e = them->shieldSystem->baseShield;
@@ -1569,11 +1615,11 @@ namespace
                 CustomAugmentManager::GetInstance()->UpdateAugments(1);
             }
         }
-        ApplyDroneLoadout(them, droneParts, drones);
+        ApplyDroneLoadout(them, first ? droneParts : them->GetDroneCount(), drones);
         PowerManager *pm = PowerManager::GetPowerManager(1);
         if (pm && reactor > 0) pm->currentPower.second = reactor;
         int haveMissiles = them->GetMissileCount();
-        if (missiles != haveMissiles) them->ModifyMissileCount(missiles - haveMissiles);
+        if (first && missiles != haveMissiles) them->ModifyMissileCount(missiles - haveMissiles);
 
         std::string log = "loadout: opponent reactor " + std::to_string(reactor) + ", missiles " + std::to_string(missiles) + ", weapons";
         std::vector<ProjectileFactory*> *ws = Weapons(them);
@@ -3165,6 +3211,8 @@ std::string PvpCombatStatus()
 void PvpCombatReset()
 {
     g_started = false;
+    g_loadoutSeen = false;
+    g_lastComposition.clear();
     g_lastFrameSent = g_lastIntentSent = 0;
     g_shotsFired = 0;
     g_hostShots.clear();
@@ -3239,7 +3287,7 @@ void PvpCombatTick()
     {
         g_started = true;
         ShipManager *me = G_->GetShipManager(0);
-        if (me) session.SendGame(BuildLoadout(me));
+        if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
                      (IsHost() ? "" : std::to_string((int)GUEST_DELAY_MS) + " ms behind)"));
         if (!pendingLoadout.empty())
@@ -3267,6 +3315,23 @@ void PvpCombatTick()
     }
 
     uint64_t now = pvp::NowMs();
+    {
+        // Our ship changed (a weapon, drone, system, upgrade or augment was
+        // added or removed): the opponent's copy of it is rebuilt to match.
+        static uint64_t lastCheck = 0;
+        ShipManager *me = G_->GetShipManager(0);
+        if (me && !me->bDestroyed && now - lastCheck >= 500)
+        {
+            lastCheck = now;
+            std::string key = CompositionKey(me);
+            if (key != g_lastComposition)
+            {
+                g_lastComposition = key;
+                session.SendGame(BuildLoadout(me));
+                session.Note("loadout: our ship changed - sent again");
+            }
+        }
+    }
     if (IsHost())
     {
         HostTrackShots();
