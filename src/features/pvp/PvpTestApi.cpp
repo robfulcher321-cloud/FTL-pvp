@@ -1219,7 +1219,10 @@ namespace
         if (!app) { err = "the game is still starting"; return; }
         int gx = req.IntOr("x", -1), gy = req.IntOr("y", -1);
         if (gx < 0 || gy < 0 || gx > 4000 || gy > 4000) { err = "x and y are game coordinates (0-1279, 0-719)"; return; }
-        std::string button = req.StrOr("button", "left"), action = req.StrOr("action", "click");
+        // (`do`, not `action`: over the MCP's act tool "action" is the name of this action itself, "mouse" -
+        // so until 2026-12-02 a mouse action only ever moved the mouse and a key action did nothing.)
+        std::string button = req.StrOr("button", "left"), action = req.StrOr("do", req.StrOr("action", "click"));
+        if (action != "down" && action != "up" && action != "move") action = "click";
         int wx, wy;
         ToWindow(app, gx, gy, wx, wy);
         app->OnMouseMove(wx, wy, 0, 0, false, false, false);
@@ -1246,7 +1249,8 @@ namespace
             for (const auto &e : keys) if (k->s == e.name) key = e.code;
         }
         if (key <= 0) { err = "key: an SDL 1.2 key number, one character, or a name (escape, space, enter, tab, f1-f9, up, down, left, right)"; return; }
-        std::string action = req.StrOr("action", "press");
+        std::string action = req.StrOr("do", req.StrOr("action", "press"));
+        if (action != "down" && action != "up") action = "press";
         if (action == "press" || action == "down") app->OnKeyDown((SDLKey)key);
         if (action == "press" || action == "up") app->OnKeyUp((SDLKey)key);
         j.K("key").I(key).K("action").S(action);

@@ -9,6 +9,7 @@
 #include <boost/algorithm/string.hpp>
 
 CustomShipUnlocks* CustomShipUnlocks::instance = new CustomShipUnlocks();
+bool (*CustomShipUnlocks::viewAllUnlocked)() = nullptr; // FTL PvP (PvpLobby.cpp)
 
 void CustomShipUnlocks::ParseUnlockNode(rapidxml::xml_node<char> *node, const std::string& shipBlueprint)
 {
@@ -374,7 +375,7 @@ void CustomShipUnlocks::UnlockShip(const std::string& ship, bool silent, bool ch
             for (int i = 0; i < customSel->customShipOrder.size(); i++)
             {
                 ShipButtonDefinition* def = customSel->GetOrderedShipButtonDefinition(i);
-                if (def && def->VariantExists(0) && !GetCustomShipUnlocked(def->name, 0))
+                if (def && def->VariantExists(0) && !GetCustomShipReallyUnlocked(def->name, 0))
                 {
                     haveAllTypeA = false;
                     break;

@@ -38,6 +38,7 @@
 #include "CustomStore.h"
 #include "CustomShipSelect.h"
 #include "CustomUpgrades.h"
+#include "ShipUnlocks.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/net/PvpTestJson.h"
@@ -422,16 +423,35 @@ namespace
         Add(have[3], n.crew); Add(had[3], b.crew);
         for (const StockItem &i : st.items) if (i.cat < 4) { ++stockLeft[i.cat][i.bp]; price[i.cat][i.bp] = i.price; }
         static const char *what[4] = { "weapon", "drone", "augment", "crew member" };
-        bool freeDroneUsed = false;
         for (int c = 0; c < 4; ++c)
         {
+            // A new drone system comes with one drone of FTL's choosing (SystemStoreBox: its price
+            // includes half that drone's). Which of the new drones it is nobody says: one that is not
+            // in the stock if there is one, otherwise the dearest of them (the mildest reading).
+            std::string freeDrone;
+            if (c == 1 && boughtDrones)
+            {
+                int best = -1;
+                for (const auto &kv : have[c])
+                {
+                    int extra = kv.second - (had[c].count(kv.first) ? had[c][kv.first] : 0);
+                    if (extra <= 0) continue;
+                    int inStock = stockLeft[c].count(kv.first) ? stockLeft[c][kv.first] : 0;
+                    int score = extra > inStock ? 1000000 : (price[c].count(kv.first) ? price[c][kv.first] : 0);
+                    if (score > best) { best = score; freeDrone = kv.first; }
+                }
+            }
             for (const auto &kv : have[c])
             {
                 int extra = kv.second - (had[c].count(kv.first) ? had[c][kv.first] : 0);
                 for (int k = 0; k < extra; ++k)
                 {
-                    if (stockLeft[c][kv.first] > 0) { --stockLeft[c][kv.first]; cost += price[c][kv.first]; }
-                    else if (c == 1 && boughtDrones && !freeDroneUsed) freeDroneUsed = true; // the drone a new drone system comes with
+                    if (c == 1 && !freeDrone.empty() && kv.first == freeDrone)
+                    {
+                        freeDrone.clear();
+                        if (bm->droneBlueprints.count(kv.first)) cost += bm->droneBlueprints[kv.first].desc.cost / 2;
+                    }
+                    else if (stockLeft[c][kv.first] > 0) { --stockLeft[c][kv.first]; cost += price[c][kv.first]; }
                     else refuse(std::string("the ") + what[c] + " " + kv.first + " is not in this round's stock" + (price[c].count(kv.first) ? " that often" : ""));
                 }
             }
@@ -867,6 +887,37 @@ namespace
     }
 }
 
+// ============================================================ every ship in the hangar
+//
+// A PvP fight is not a run of the campaign: while this copy is connected to an
+// opponent, FTL's hangar offers every ship and layout, whatever this player's
+// profile has unlocked (a friend with a fresh save would have next to nothing
+// to pick). It is a VIEW: the two questions the hangar asks -
+// ScoreKeeper::GetShipUnlocked (FTL's ten ships x three layouts) and Hyperspace's
+// CustomShipUnlocks::GetCustomShipUnlocked (custom ships) - are answered "yes"
+// while the hangar is open in a connected session, and only then. Nothing is
+// unlocked: ScoreKeeper::unlocked, customUnlockedShips and the profile file are
+// never written by this, and the two places that award the "all ships"
+// achievement ask the real state (GetCustomShipReallyUnlocked). all_ships=0 in
+// pvp_config.txt switches it off.
+namespace
+{
+    bool ViewAllShips()
+    {
+        if (!g_cfg.allShips || !Net().IsReady()) return false;
+        CApp *app = App();
+        return app && app->menu.bOpen && app->menu.shipBuilder.bOpen;
+    }
+}
+
+// Lowest priority = outermost: asked before Hyperspace's own hooks on it.
+HOOK_METHOD_PRIORITY(ScoreKeeper, GetShipUnlocked, -1000, (int shipId, int shipVariant) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ScoreKeeper::GetShipUnlocked -> Begin (PvpLobby.cpp)\n")
+    if (ViewAllShips()) return true;
+    return super(shipId, shipVariant);
+}
+
 // ============================================================ entry points
 
 void PvpLobbyStart(const pvp::Config &cfg)
@@ -876,6 +927,7 @@ void PvpLobbyStart(const pvp::Config &cfg)
     g_set.scrap = cfg.startScrap;
     g_set.stockMode = cfg.shopPerPlayer ? 1 : 0;
     g_myName = CleanName(cfg.playerName);
+    CustomShipUnlocks::viewAllUnlocked = &ViewAllShips;
 }
 
 std::string PvpLobbyNameOf(int localShip)
@@ -1094,6 +1146,9 @@ void PvpLobbyTick()
                 if (wasReady) { g_ready = false; me.ready = false; Say("Your ship changed: press READY again."); }
                 Note("shop: ship now: " + now.Text());
             }
+            // FTL pauses for a store window and leaves its PAUSED banner up when the window closes
+            // (the arena lets nobody pause): nothing runs in the shop anyway, so no banner.
+            if (!WindowsOpen(gui) && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused)) { gui->bPaused = false; gui->bAutoPaused = false; }
             if (g_ready && WindowsOpen(gui)) { g_ready = false; me.ready = false; Say("Ready taken back: a shop window was opened."); Note("shop: ready taken back (a window was opened)"); }
         }
     }
@@ -1216,6 +1271,34 @@ void PvpLobbyTestState(pvp::JOut &j)
     j.K("stock_mode").S(g_set.stockMode == 1 ? "per_player" : "shared").K("seed").I(g_set.seed);
     j.K("shopping").B(!g_released).K("shop_open").B(g_shopOpen).K("shop_round").I(g_shopRound).K("ready").B(g_ready).K("go_round").I(g_goRound);
     j.K("note").S(g_note).K("status").S(PvpLobbyStatus()).K("editing_name").B(g_editingName);
+    {
+        // What this player's profile REALLY has unlocked (what gets saved), next to what the hangar shows.
+        j.K("unlocks").Obj();
+        j.K("view_all").B(ViewAllShips()).K("all_ships_setting").B(g_cfg.allShips);
+        std::string vanilla;
+        int vanillaOn = 0;
+        if (ScoreKeeper *sk = G_->GetScoreKeeper())
+            for (const auto &ship : sk->unlocked) { for (bool u : ship) { vanilla += u ? '1' : '0'; vanillaOn += u ? 1 : 0; } vanilla += ' '; }
+        std::vector<std::string> custom = CustomShipUnlocks::instance->customUnlockedShips;
+        std::sort(custom.begin(), custom.end());
+        uint32_t crc = 0xFFFFFFFFu;
+        crc = pvp::Crc32Update(crc, vanilla.data(), vanilla.size());
+        for (const std::string &c : custom) { crc = pvp::Crc32Update(crc, c.data(), c.size()); crc = pvp::Crc32Update(crc, "|", 1); }
+        char hex[16];
+        snprintf(hex, sizeof(hex), "%08X", crc ^ 0xFFFFFFFFu);
+        j.K("real_vanilla").S(vanilla).K("real_vanilla_count").I(vanillaOn).K("real_custom_count").I((long long)custom.size()).K("real_hash").S(hex);
+        // The hangar's answers right now, for a few ships (true for all of them while view_all is on).
+        int shownVanilla = 0, shownCustom = 0, customTotal = 0;
+        if (ScoreKeeper *sk = G_->GetScoreKeeper())
+            for (int ship = 0; ship < 10; ++ship) for (int v = 0; v < 3; ++v) shownVanilla += sk->GetShipUnlocked(ship, v) ? 1 : 0;
+        CustomShipSelect *sel = CustomShipSelect::GetInstance();
+        for (int i = 0; sel && i < (int)sel->customShipOrder.size(); ++i)
+            if (ShipButtonDefinition *def = sel->GetOrderedShipButtonDefinition(i))
+                for (int v = 0; v < 3; ++v)
+                    if (def->VariantExists(v)) { ++customTotal; shownCustom += CustomShipUnlocks::instance->GetCustomShipUnlocked(def->name, v) ? 1 : 0; }
+        j.K("hangar_shows_vanilla").I(shownVanilla).K("hangar_shows_custom").I(shownCustom).K("custom_layouts_total").I(customTotal);
+        j.EndObj();
+    }
     j.K("players").Obj();
     for (int id = 0; id < MAX_PLAYERS; ++id)
     {

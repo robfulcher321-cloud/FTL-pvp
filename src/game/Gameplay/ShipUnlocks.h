@@ -76,7 +76,18 @@ public:
         LoadVersionTwo(file);
     }
 
+    // (FTL PvP) While this answers true, the hangar shows every ship as unlocked.
+    // Nothing is written anywhere: customUnlockedShips and the profile stay as they are,
+    // and whatever awards an unlock or an achievement asks GetCustomShipReallyUnlocked.
+    static bool (*viewAllUnlocked)();
+
     bool GetCustomShipUnlocked(const std::string& name, int variant = 0)
+    {
+        if (viewAllUnlocked && viewAllUnlocked()) return true;
+        return GetCustomShipReallyUnlocked(name, variant);
+    }
+
+    bool GetCustomShipReallyUnlocked(const std::string& name, int variant = 0)
     {
         std::string finalName = name;
 

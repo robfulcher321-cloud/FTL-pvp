@@ -57,6 +57,10 @@ hazard=none
 # Your name, shown over your ship on both screens (max 16 characters; it can
 # also be changed in the lobby panel).
 #name=Robert
+# Every ship and layout can be picked in the hangar while you are connected
+# to an opponent, whatever your own save has unlocked. Nothing is unlocked in
+# your save. 0 = only the ships you have unlocked.
+all_ships=1
 # The rest are the HOST's settings; the guest gets them from the host.
 # lobby=1: lobby panel in the menu / hangar, then a shop with the starting
 # scrap below, then both press READY. lobby=0: the fight starts as soon as

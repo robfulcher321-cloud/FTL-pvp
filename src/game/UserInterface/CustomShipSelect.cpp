@@ -1062,7 +1062,7 @@ void CustomShipSelect::OnInit(ShipSelect* shipSelect_)
 
     for (const auto& shipButtonDef : shipButtonDefs)
     {
-        if (shipButtonDef.VariantExists(0) && !CustomShipUnlocks::instance->GetCustomShipUnlocked(shipButtonDef.name, 0))
+        if (shipButtonDef.VariantExists(0) && !CustomShipUnlocks::instance->GetCustomShipReallyUnlocked(shipButtonDef.name, 0))
         {
             haveAllTypeA = false;
             break;
