@@ -362,7 +362,15 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     const int screenWidth = 1280, rightMargin = 2, gap = 0, maxOffLeft = 80;
     const ImageDesc &pImg = shipComplete->shipManager->ship.shipImage;
     const float sc = g_scale;
-    int playerW = (int)std::lround(pImg.w * sc);
+    // What of our ship has to fit, in the ship's own points: the hull art
+    // (as placed until now), the room grid and the shield bubble.
+    ShipManager *me = shipComplete->shipManager;
+    const Globals::Rect &myRooms = ShipGraph::GetShipInfo(0)->shipBox;
+    Globals::Ellipse myBubble = me->shieldSystem ? me->shieldSystem->baseShield : me->ship.GetBaseEllipse();
+    int hullLeft = pImg.x - me->ship.horizontal_shift;
+    int ownLeft = std::min(std::min(hullLeft, myRooms.x), myBubble.center.x - (int)myBubble.a);
+    int ownRight = std::max(std::max(hullLeft + pImg.w, myRooms.x + myRooms.w), myBubble.center.x + (int)myBubble.a);
+    int playerW = (int)std::lround((ownRight - ownLeft) * sc);
     int frameW = g_boxSize.x > 0 ? g_boxSize.x : combatControl.GetHostileBoxSize().x;
     int frameLeft = screenWidth - rightMargin - frameW;
     int left = frameLeft - gap - playerW;
@@ -370,7 +378,7 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     if (left < -maxOffLeft) left = -maxOffLeft;
 
     // (drawn at shipPosition + scale * ship point: see RenderPlayerShip below)
-    shipPosition.x = left + (int)std::lround(sc * (shipComplete->shipManager->ship.horizontal_shift - pImg.x));
+    shipPosition.x = left - (int)std::lround(sc * ownLeft);
     // The hull stays centred at the height FTL gave it. FTL's own y is kept
     // to start from: a second fight with the same ship must not shift again.
     if (shipPosition.y != g_ownSetY) g_ownBaseY = shipPosition.y;
@@ -416,36 +424,52 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     // image.x. To put the hull image's left edge `padX` inside the box:
     //   origin = box + padX - shipBox.x - image.x
     const ImageDesc &img = ship->shipManager->ship.shipImage;
-    const int padX = 40, padY = 20;
     g_boxSize = Point(0, 0);
     Point base = GetHostileBoxSize(); // FTL's own boss-box size
     const Globals::Rect &rooms = ShipGraph::GetShipInfo(ship->shipManager->iShipId)->shipBox;
     // Wide enough for whichever sticks out further, hull art or room grid.
-    int contentLeft = std::min(img.x, 0);
-    int contentRight = std::max(img.x + img.w, rooms.w);
+    // What has to fit: the hull art, the room grid and the shield bubble
+    // (which is centred on the room grid below). Measured from the room
+    // grid's left edge. (Until 0.12 the bubble was left out: the hulls of
+    // two flagships fit, 530 + 641 px, and what crossed into the other ship's
+    // area was the bubble, 682 and 804 px wide.)
+    auto extent = [](ShipManager *sm, int id, int &left, int &right, int &height)
+    {
+        const ImageDesc &im = sm->ship.shipImage;
+        const Globals::Rect &rm = ShipGraph::GetShipInfo(id)->shipBox;
+        Globals::Ellipse el = sm->ship.GetBaseEllipse();
+        left = std::min(std::min(im.x, 0), rm.w / 2 - (int)el.a);
+        right = std::max(std::max(im.x + im.w, rm.w), rm.w / 2 + (int)el.a);
+        height = std::max(im.h, 2 * (int)el.b);
+    };
+    int contentLeft = 0, contentRight = 0, contentH = 0;
+    extent(ship->shipManager, ship->shipManager->iShipId, contentLeft, contentRight, contentH);
 
     // Scale to fit. Both copies get the same number: the sum of the two
-    // ships' widths and the taller ship's height are the same whichever of
-    // them is "ours". Up to 1278 px of ships fits FTL's way (our engines up
-    // to 80 px off the left edge, as before); past that both are scaled so
-    // that everything is on screen.
+    // ships' widths and the taller one's height are the same whichever of
+    // them is "ours". Up to 1278 px fits FTL's way (40 px of window around
+    // the opponent, our engines up to 80 px off the left edge, as before);
+    // past that both are scaled so that everything is on screen, with 10 px
+    // around the opponent.
     g_scale = 1.f;
+    int padX = 40;
+    const int padY = 20;
     ShipManager *own = G_->GetShipManager(0);
     if (own)
     {
-        const ImageDesc &oimg = own->ship.shipImage;
-        const Globals::Rect &orooms = ShipGraph::GetShipInfo(0)->shipBox;
-        int ownW = std::max(oimg.x + oimg.w, orooms.w) - std::min(oimg.x, 0);
-        int sumW = ownW + (contentRight - contentLeft);
-        int maxH = std::max(oimg.h, img.h);
+        int ol = 0, orr = 0, oh = 0;
+        extent(own, 0, ol, orr, oh);
+        int sumW = (orr - ol) + (contentRight - contentLeft);
+        int maxH = std::max(oh, contentH);
         float sc = 1.f;
-        if (sumW > 1278) sc = 1198.f / (float)sumW;
-        if (maxH > 560) sc = std::min(sc, 560.f / (float)maxH);
+        if (sumW > 1278) sc = 1258.f / (float)sumW;
+        if (maxH > 570) sc = std::min(sc, 570.f / (float)maxH);
         sc = std::floor(sc * 100.f) / 100.f;
         g_scale = std::max(0.5f, std::min(1.f, sc));
+        if (g_scale < 1.f) padX = 10;
         char sb[200];
-        snprintf(sb, sizeof(sb), "arena: scale to fit = %.2f (ships' widths %d + %d = %d, tallest %d)",
-                 g_scale, ownW, contentRight - contentLeft, sumW, maxH);
+        snprintf(sb, sizeof(sb), "arena: scale to fit = %.2f (ships with their shield bubbles: widths %d + %d = %d, tallest %d)",
+                 g_scale, orr - ol, contentRight - contentLeft, sumW, maxH);
         PvpGetSession().Note(sb);
     }
     const float sc = g_scale;
