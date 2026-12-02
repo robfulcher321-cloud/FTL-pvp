@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 12;
-static const char *const PVP_MOD_VERSION = "0.8.4";
+static const uint16_t PROTOCOL_VERSION = 13;
+static const char *const PVP_MOD_VERSION = "0.8.5";
 
 enum class MsgType : uint8_t
 {

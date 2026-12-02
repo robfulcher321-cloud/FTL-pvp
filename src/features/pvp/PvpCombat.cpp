@@ -40,6 +40,7 @@
 #include "CustomDamage.h"
 #include "CrewMember_Extend.h"
 #include "System_Extend.h"
+#include "CustomAugments.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
 
@@ -1228,9 +1229,17 @@ namespace
         {
             if (wantPowered && !d->powered)
             {
+                // FTL's switch checks the drone system's free bars and the
+                // drone parts, and both already hold the host's values from
+                // after its switch (seen 2026-12-02: the second drone refused).
+                // Give it room for the call, then put the host's values back.
+                DroneSystem *dsys = ship->droneSystem;
+                int bars = dsys ? dsys->powerState.first : 0, parts = dsys ? dsys->drone_count : 0;
+                if (dsys) { dsys->powerState.first = 0; dsys->drone_count = std::max(parts, 1); }
                 g_applyingState = true;
                 ship->PowerDrone(d, -1, false, true);
                 g_applyingState = false;
+                if (dsys) { dsys->powerState.first = bars; dsys->drone_count = parts; }
                 if (!d->powered) DroneNote(shipId, slot, 1, "the host's is powered, ours refuses to power up");
             }
             else if (!wantPowered && d->powered) ship->DePowerDrone(d, false);
@@ -1478,6 +1487,17 @@ namespace
         size_t nd = ds ? std::min<size_t>(ds->drones.size(), 32) : 0;
         w.I32(me->GetDroneCount()).U8((uint8_t)nd);
         for (size_t i = 0; i < nd; ++i) w.Str(ds->drones[i] && ds->drones[i]->blueprint ? ds->drones[i]->blueprint->name : std::string());
+        // Our shield bubble as we see it on our own ship, so the opponent's
+        // copy of our ship has the same one (shots stop at the same place).
+        Shields *sh = me->shieldSystem;
+        w.U8(sh ? 1 : 0);
+        if (sh) w.I32(sh->baseShield.center.x).I32(sh->baseShield.center.y).I32((int32_t)std::lround(sh->baseShield.a * 100.f)).I32((int32_t)std::lround(sh->baseShield.b * 100.f));
+        // Augments (hidden ones included).
+        ShipInfo *info = G_->GetShipInfo(0);
+        size_t na = info ? std::min<size_t>(info->augList.size(), 200) : 0;
+        w.U8((uint8_t)na);
+        size_t k = 0;
+        if (info) for (const auto &a : info->augList) { if (k++ >= na) break; w.Str(a.first).U8(Clamp8(a.second)); }
         return w.Data();
     }
 
@@ -1519,10 +1539,36 @@ namespace
         int droneParts = r.I32();
         std::vector<std::string> drones(std::min<int>(r.U8(), 32));
         for (std::string &n : drones) n = r.Str();
+        bool hasBubble = r.U8() != 0;
+        int bx = 0, by = 0;
+        float ba = 0.f, bb = 0.f;
+        if (hasBubble) { bx = r.I32(); by = r.I32(); ba = r.I32() / 100.f; bb = r.I32() / 100.f; }
+        std::map<std::string, int> augs;
+        for (int i = 0, n = r.U8(); i < n; ++i) { std::string name = r.Str(); augs[name] = r.U8(); }
         if (!r.Ok()) { Net().Note("loadout: malformed"); return; }
 
         ShipManager *them = G_->GetShipManager(1);
         if (!them) return;
+        if (hasBubble && them->shieldSystem && ba > 1.f && bb > 1.f)
+        {
+            Globals::Ellipse e = them->shieldSystem->baseShield;
+            char sb[200];
+            snprintf(sb, sizeof(sb), "loadout: opponent shield bubble %d,%d %.0fx%.0f (their copy had %d,%d %.0fx%.0f)", bx, by, ba, bb, e.center.x, e.center.y, e.a, e.b);
+            Net().Note(sb);
+            e.center.x = bx; e.center.y = by; e.a = ba; e.b = bb;
+            them->shieldSystem->SetBaseEllipse(e);
+        }
+        if (ShipInfo *info = G_->GetShipInfo(1))
+        {
+            if (info->augList != augs)
+            {
+                std::string al = "loadout: opponent augments differ from their copy's - taking theirs:";
+                for (const auto &a : augs) al += " " + a.first + "x" + std::to_string(a.second);
+                Net().Note(al);
+                info->augList = augs;
+                CustomAugmentManager::GetInstance()->UpdateAugments(1);
+            }
+        }
         ApplyDroneLoadout(them, droneParts, drones);
         PowerManager *pm = PowerManager::GetPowerManager(1);
         if (pm && reactor > 0) pm->currentPower.second = reactor;
@@ -3179,9 +3225,13 @@ void PvpCombatTick()
     pvp::Session &session = PvpGetSession();
     std::vector<uint8_t> frame;
 
+    // The opponent's Loadout can arrive a moment before our own fight has
+    // started (they spawned us first); it is kept for when it does.
+    static std::vector<uint8_t> pendingLoadout;
     if (!PvpArenaFighting())
     {
-        while (session.PopGame(frame)) {}
+        while (session.PopGame(frame))
+            if (!frame.empty() && pvp::Reader(frame).Type() == MsgType::Loadout) pendingLoadout = frame;
         return;
     }
 
@@ -3192,6 +3242,13 @@ void PvpCombatTick()
         if (me) session.SendGame(BuildLoadout(me));
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
                      (IsHost() ? "" : std::to_string((int)GUEST_DELAY_MS) + " ms behind)"));
+        if (!pendingLoadout.empty())
+        {
+            pvp::Reader pr(pendingLoadout);
+            pr.Type();
+            ApplyLoadout(pr);
+            pendingLoadout.clear();
+        }
     }
 
     while (session.PopGame(frame))
@@ -3446,6 +3503,26 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dm
 HOOK_METHOD(ShipManager, GetDodged, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> ShipManager::GetDodged -> Begin (PvpCombat.cpp)\n")
+    if (IsHostFight())
+    {
+        // A bomb's evasion is rolled when it arrives in the room, well before
+        // it goes off (BombProjectile::CollisionCheck, FTLGame.exe 0x44a5c0):
+        // that roll is its result.
+        bool dodged = super();
+        HostShot *s = FindHostShot(CustomDamageManager::currentProjectile);
+        if (s && s->kind == PK_BOMB && !s->resulted)
+        {
+            s->resulted = true;
+            Ev e;
+            e.kind = EV_DA;
+            e.id = s->id;
+            e.ship = iShipId;
+            e.hit = dodged ? 0 : 1;
+            g_hostEvents.push_back(e);
+            AuditShot("host", iShipId, s->id, "hit", e.hit);
+        }
+        return dodged;
+    }
     if (!IsGuestFight()) return super();
     Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
     if (!g) return false; // nothing on the guest's screen dodges on its own
