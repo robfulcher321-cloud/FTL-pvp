@@ -2133,7 +2133,15 @@ namespace
                 if (dpm) dpm->currentPower.first = used;
                 if (!d->powered) DroneNote(shipId, slot, 1, "the host's is powered, ours refuses to power up");
             }
-            else if (!wantPowered && d->powered) ship->DePowerDrone(d, false);
+            else if (!wantPowered && d->powered)
+            {
+                ship->DePowerDrone(d, false);
+                // FTL's switch first takes the drone's bars off the drone system
+                // (DroneSystem::DePowerDrone 0x611630) and gives up when there are
+                // none: the system already holds the host's bars from after its
+                // switch (seen 2026-12-03: the host's drone stayed lit on the guest).
+                if (d->powered) d->SetPowered(false);
+            }
         }
         if (wantDead && !d->bDead && d->deployed)
         {
