@@ -77,6 +77,7 @@ Config Config::Load(const std::string &path, std::string *problem)
         else if (key == "reconnect_s") c.reconnectSeconds = std::max(0, std::min(600, std::atoi(val.c_str())));
         else if (key == "stall_pause_ms") c.stallPauseMs = std::max(0, std::min(9000, std::atoi(val.c_str())));
         else if (key == "test_api") c.testApi = (val == "1" || Lower(val) == "true" || Lower(val) == "on");
+        else if (key == "ask_mode") c.askMode = !(val == "0" || Lower(val) == "false" || Lower(val) == "off");
         else if (key == "test_api_port")
         {
             int p = std::atoi(val.c_str());

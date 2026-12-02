@@ -13,6 +13,7 @@
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpTestApi.h"
 #include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpModeDialog.h"
 
 namespace
 {
@@ -27,12 +28,24 @@ extern bool g_pvpInputPhase;
 
 
 
-HOOK_METHOD(CApp, OnInit, () -> bool)
+// Lowest priority = outermost hook: the question below is asked before any
+// other hook's part of OnInit and before FTL's own, which opens the window.
+HOOK_METHOD_PRIORITY(CApp, OnInit, -9000, () -> bool)
 {
-    LOG_HOOK("HOOK_METHOD -> CApp::OnInit -> Begin (PvpHooks.cpp)\n")
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CApp::OnInit -> Begin (PvpHooks.cpp)\n")
+
+    // "PvP or Solo?" (PvpModeDialog.cpp). Solo = this run has no config, i.e.
+    // it is the plain Hyperspace / Multiverse game of a copy without
+    // pvp_config.txt. The file itself is not touched.
+    pvp::Config cfg = pvp::Config::Load("pvp_config.txt", &g_configProblem);
+    if (PvpAskMode(cfg.mode != pvp::Config::Mode::Off, cfg.askMode, cfg.testApi) == PvpModeChoice::Solo)
+    {
+        cfg = pvp::Config();
+        g_configProblem.clear();
+    }
+
     bool ret = super();
 
-    pvp::Config cfg = pvp::Config::Load("pvp_config.txt", &g_configProblem);
     if (!g_configProblem.empty()) hs_log_file("PvP config problem: %s\n", g_configProblem.c_str());
     g_session.Start(cfg, HS_Version.toIdentifierString());
     PvpLobbyStart(cfg);

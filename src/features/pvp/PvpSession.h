@@ -45,6 +45,8 @@ struct Config
     // test PC only: no config that ships to players has these lines.
     bool testApi = false;
     uint16_t testApiPort = 0;
+    // ask_mode=0: don't ask "PvP or Solo?" when the game starts (PvpModeDialog.cpp); it is a PvP run, as before 0.11.1.
+    bool askMode = true;
 
     // The lobby before a fight (0.11, PvpLobby.cpp).
     std::string playerName;         // name=: shown over this player's ship on both screens (it can be changed in the lobby)
