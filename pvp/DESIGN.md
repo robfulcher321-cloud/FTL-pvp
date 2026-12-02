@@ -832,6 +832,9 @@ a laser aimed at room 11 and fired there twice (host), a door hovered and
 opened (host), a drag selection (host: the right crew member; the box itself
 was drawn in the wrong place until 850625c); a laser volley filmed on both
 copies arrives at the scaled ships' rooms; compare 0 hard differences.
+On 850625c: the drag selection box is drawn from the press to the cursor
+(`shots/850625c_scaled_*`), and `run_scenario all` passes 19 of 19 (its
+fights are MV Kestrel against MV Kestrel, drawn at 0.89).
 **Not tried with real clicks:** hacking, mind control, teleporter and
 temporal targeting (they take the mouse through the same `CombatControl`
 functions as weapon aiming), crew sent to the opponent's ship, tooltips.
