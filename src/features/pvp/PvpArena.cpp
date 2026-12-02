@@ -112,7 +112,14 @@ std::string PvpArenaStatus()
     case ArenaState::WaitingForOpponent:
         if (!g_problem.empty()) return "Arena: " + g_problem;
         return "Arena: waiting for opponent to start a run...";
-    case ArenaState::Fighting: return "Arena: vs " + g_spawnedShip + " (live: weapons + hull)";
+    case ArenaState::Fighting:
+    {
+        // FTL has no "you won" window for a destroyed enemy; say it here.
+        ShipManager *me = G_->GetShipManager(0), *them = G_->GetShipManager(1);
+        if (them && them->bDestroyed && !(me && me->bDestroyed)) return "Arena: VICTORY - opponent destroyed (Esc > Hangar for a rematch)";
+        if (me && me->bDestroyed) return "Arena: defeated";
+        return "Arena: vs " + g_spawnedShip;
+    }
     }
     return std::string();
 }

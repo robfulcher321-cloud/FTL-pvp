@@ -17,7 +17,7 @@ import sys
 from collections import defaultdict
 
 LINE = re.compile(r"^\[(\d+)\]\[([0-9A-F]+)\] (.*)$")
-SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull|door|cloak|battery|shot|fire|drone|aboard|hack|stock|temporal|clone|ability) (\d+)(?: (.*?))? = (-?\d+)$")
+SYNC = re.compile(r"^sync: (host|guest) ship (\d) (crew|system|shield|hull|door|cloak|battery|shot|fire|drone|aboard|hack|stock|temporal|clone|ability|lockdown) (\d+)(?: (.*?))? = (-?\d+)$")
 PROBLEM = re.compile(r"^(?:guest|crew|drone): (?:guest )?(REPLAY MISMATCH|impact of shot|shot #\d+ never left|shot #\d+ reached its target before|our copy of the weapon never fired|volley #\d+: host made|can't make a copy of host projectile|removed a projectile only our copy made)")
 
 

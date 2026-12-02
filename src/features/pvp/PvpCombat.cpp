@@ -41,6 +41,7 @@
 #include "CrewMember_Extend.h"
 #include "System_Extend.h"
 #include "CustomAugments.h"
+#include "CustomLockdowns.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
 
@@ -1657,7 +1658,9 @@ namespace
     //            I32 heading x100, I32 entryAngle x100
     //   EV_POWER a crew member started an ability: U8 owner, U16 crew id, U8 power index
 
-    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5 };
+    //   EV_LOCK  a room was locked down with crystals (Ship::LockdownRoom): U8 ship, U8 room, pt where the shards start,
+    //            and the lockdown's definition: I32 duration x100, I32 health, U32 colour rgba, U8 canDilate, Str animations (comma separated)
+    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5, EV_LOCK = 6 };
     enum : uint8_t { PK_SHOT = 0, PK_BEAM = 1, PK_BOMB = 2 };
 
     struct EvProj { uint32_t id = 0; int kind = PK_SHOT; Pointf t1, t2; float entryAngle = -1.f; };
@@ -1719,6 +1722,12 @@ namespace
         {
             w.U8((uint8_t)e.ship).U16((uint16_t)e.id).U8((uint8_t)e.idx);
         }
+        else if (e.kind == EV_LOCK)
+        {
+            w.U8((uint8_t)e.ship).U8((uint8_t)e.idx);
+            WPt(w, ClampPt(e.start));
+            w.I32((int32_t)std::lround(e.heading * 100.f)).I32(e.dmg).U32(e.id).U8((uint8_t)e.type).Str(e.weapon);
+        }
     }
 
     bool ReadEv(pvp::Reader &r, Ev &e)
@@ -1757,6 +1766,11 @@ namespace
         else if (e.kind == EV_POWER)
         {
             e.ship = r.U8(); e.id = r.U16(); e.idx = r.U8();
+        }
+        else if (e.kind == EV_LOCK)
+        {
+            e.ship = r.U8(); e.idx = r.U8(); e.start = RPt(r);
+            e.heading = r.I32() / 100.f; e.dmg = (int)r.I32(); e.id = r.U32(); e.type = r.U8(); e.weapon = r.Str();
         }
         else return false;
         return r.Ok();
@@ -2921,6 +2935,41 @@ namespace
     }
 
     // Guest, before FTL's update: catch what the player queued this frame.
+    // A room is locked down on the host: the same lockdown here, through the
+    // same call, with the host's definition (how long, how strong, its look).
+    bool g_replayLockdown = false;
+    void GuestLockdown(const Ev &e)
+    {
+        ShipManager *ship = G_->GetShipManager(Mirror(e.ship));
+        if (!ship || e.idx < 0 || e.idx >= (int)ship->ship.vRoomList.size()) return;
+        CustomLockdownDefinition def;
+        def.duration = e.heading;
+        def.health = e.dmg;
+        def.color = GL_Color(((e.id >> 24) & 255) / 255.f, ((e.id >> 16) & 255) / 255.f, ((e.id >> 8) & 255) / 255.f, (e.id & 255) / 255.f);
+        def.canDilate = e.type != 0;
+        def.anims.clear();
+        size_t from = 0;
+        while (from < e.weapon.size())
+        {
+            size_t to = e.weapon.find(',', from);
+            if (to == std::string::npos) to = e.weapon.size();
+            if (to > from) def.anims.push_back(e.weapon.substr(from, to - from));
+            from = to + 1;
+        }
+        CustomLockdownDefinition *oldDef = CustomLockdownDefinition::currentLockdown;
+        CustomDamage *oldDmg = CustomDamageManager::currentWeaponDmg;
+        CustomLockdownDefinition::currentLockdown = &def;
+        CustomDamageManager::currentWeaponDmg = nullptr;
+        g_replayLockdown = true;
+        ship->ship.LockdownRoom(e.idx, e.start);
+        g_replayLockdown = false;
+        CustomDamageManager::currentWeaponDmg = oldDmg;
+        CustomLockdownDefinition::currentLockdown = oldDef;
+        char b[160];
+        snprintf(b, sizeof(b), "sync: guest ship %d lockdown %d room = 1", e.ship, e.idx);
+        Net().Note(b);
+    }
+
     void GuestPreUpdate()
     {
         TemporalSystem_Wrapper *ts = TemporalOf(G_->GetShipManager(0));
@@ -2956,6 +3005,7 @@ namespace
                     if (e.kind == EV_FIRE) GuestFire(e);
                     else if (e.kind == EV_SPAWN) GuestSpawn(e);
                     else if (e.kind == EV_POWER) GuestPower(e);
+                    else if (e.kind == EV_LOCK) GuestLockdown(e);
                     else GuestImpact(e);
                 }
                 g_shown.events.clear();
@@ -3911,6 +3961,40 @@ HOOK_METHOD_PRIORITY(HackingSystem, InitiatePulse, -1000, () -> void)
     if (!IsGuestFight()) return super();
     ShipManager *me = G_->GetShipManager(0);
     if (me && me->hackingSystem == this) SendSysCmd(SC_HACK_PULSE, 0, 0, 0, "hacking pulse");
+}
+
+// Lockdown crystals. Host: tell the guest, with the definition Hyperspace is
+// about to use. Guest: only the host's lockdowns happen (our own copies of
+// crystal weapons and abilities would otherwise lock rooms a second time).
+HOOK_METHOD_PRIORITY(Ship, LockdownRoom, -2000, (int roomId, Pointf pos) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Ship::LockdownRoom -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight() && (iShipId == 0 || iShipId == 1) && !g_replayLockdown) return;
+    if (IsHostFight() && (iShipId == 0 || iShipId == 1))
+    {
+        const CustomLockdownDefinition *def = CustomDamageManager::currentWeaponDmg && CustomDamageManager::currentWeaponDmg->def
+                                                  ? &CustomDamageManager::currentWeaponDmg->def->customLockdown
+                                                  : CustomLockdownDefinition::currentLockdown;
+        Ev e;
+        e.kind = EV_LOCK;
+        e.ship = iShipId;
+        e.idx = roomId;
+        e.start = pos;
+        if (def)
+        {
+            e.heading = def->duration;
+            e.dmg = def->health;
+            auto c8 = [](float v) { return (uint32_t)std::max(0, std::min(255, (int)std::lround(v * 255.f))); };
+            e.id = (c8(def->color.r) << 24) | (c8(def->color.g) << 16) | (c8(def->color.b) << 8) | c8(def->color.a);
+            e.type = def->canDilate ? 1 : 0;
+            for (size_t i = 0; i < def->anims.size(); ++i) e.weapon += (i ? "," : "") + def->anims[i];
+        }
+        g_hostEvents.push_back(e);
+        char b[160];
+        snprintf(b, sizeof(b), "sync: host ship %d lockdown %d room = 1", iShipId, roomId);
+        Net().Note(b);
+    }
+    super(roomId, pos);
 }
 
 // Host: boarders are moved by their player's orders, not by FTL's intruder
