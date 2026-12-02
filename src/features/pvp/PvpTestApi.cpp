@@ -1364,7 +1364,15 @@ namespace
         GLint vp[4] = { 0, 0, 0, 0 };
         glGetIntegerv(GL_VIEWPORT, vp);
         int w = vp[2], h = vp[3];
-        if (w < 16 || h < 16 || w > 8192 || h > 8192) { err = "no drawing surface to read (viewport " + std::to_string(w) + " x " + std::to_string(h) + ")"; return false; }
+        if (w < 16 || h < 16 || w > 8192 || h > 8192)
+        {
+            CApp *app = App();
+            err = "no drawing surface to read (viewport " + std::to_string(w) + " x " + std::to_string(h) + ")";
+            if (app) err += "; window " + std::to_string(app->screen_x) + " x " + std::to_string(app->screen_y) + ", minimized " + std::to_string(app->minimized ? 1 : 0) +
+                            ", frame buffer support flag " + std::to_string(app->fboSupport ? 1 : 0) + " / supported " + std::to_string(CSurface::IsFrameBufferSupported() ? 1 : 0) +
+                            ", in use " + std::to_string(app->useFrameBuffer ? 1 : 0) + ", buffer " + (app->framebuffer ? "there" : "none");
+            return false;
+        }
         std::vector<uint8_t> px((size_t)w * h * 3);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(vp[0], vp[1], w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
@@ -1734,7 +1742,9 @@ HOOK_METHOD_PRIORITY(CApp, UpdateWindowSettings, -10000, () -> void)
     if (!g_on || useFrameBuffer) return;
     bool wanted = false;
     for (const Pending &p : g_pending) if (p.kind == "capture") wanted = true;
-    if (!wanted || !fboSupport) return;
+    // (fboSupport is false on the test PC although frame buffers work there:
+    // the first try, which went by it, changed nothing - 2026-12-02.)
+    if (!wanted || !CSurface::IsFrameBufferSupported()) return;
     if (!framebuffer) framebuffer = CSurface::GL_CreateFrameBuffer(1280, 720);
     if (!framebuffer) return;
     useFrameBuffer = true;

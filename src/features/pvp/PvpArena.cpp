@@ -139,6 +139,14 @@ void PvpArenaSetScenery(const PvpScenery &s)
 {
     WorldManager *world = G_->GetWorld();
     if (g_state != ArenaState::Fighting || !world || s.back.empty() || s == g_scenery) return;
+    // SwitchPlanet asks the list again for as long as it gets the planet that
+    // is already shown (FTLGame.exe 0x416a00: cmp currentPlanet.tex / je back
+    // to GetImageFromList). With the answer dictated that never ends: the
+    // guest's copy hung and died at the start of a fight in which it had rolled
+    // the host's planet itself (2026-12-02, build e6a99ab). So nothing is
+    // "already shown" when the host's pick is put up.
+    world->space.currentPlanet.tex = nullptr;
+    world->space.currentBack = nullptr;
     g_imageForce = &s.back;
     world->space.SwitchBackground("BACKGROUND");
     g_imageForce = &s.planet;
