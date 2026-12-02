@@ -598,3 +598,54 @@ HOOK_METHOD_PRIORITY(StarMap, Open, -10000, () -> void)
     if (g_state != ArenaState::Inactive) return;
     super();
 }
+
+// ---- The opponent's rooms look like a player ship's rooms.
+// FTL draws a system room's interior picture (the med unit, the consoles,
+// the engines ...: ShipSystem::interiorImage and its "on" / "manned" glows)
+// for ship 0 only: ShipSystem::OnRenderFloor (FTLGame.exe 0x6156d0) tests
+// iShipId at 0x615713 and draws nothing for any other ship, and
+// CloakingSystem::OnRenderFloor (0x609680) returns at once. The pictures
+// themselves are loaded for every ship (ShipManager::AddSystem 0x49d0aa ->
+// ShipSystem::SetFloorImage, no ship test), and ShipManager::OnRender
+// (0x49adcf) already calls OnRenderFloor only for rooms the viewer's sensors
+// show (ShipGraph::GetRoomBlackedOut). So in the arena, where the opponent is
+// a player ship, its interiors were loaded and then not drawn - on both
+// copies (Robert, 0.11.0: he could not see why a square of the opponent's
+// medbay could not be walked on). Here the test is passed for the opponent's
+// systems, for the length of FTL's own drawing call; nothing else in that
+// call reads the ship number.
+HOOK_METHOD_PRIORITY(ShipSystem, OnRenderFloor, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
+    _shipObj.iShipId = 0;
+    super();
+    _shipObj.iShipId = 1;
+}
+
+HOOK_METHOD_PRIORITY(CloakingSystem, OnRenderFloor, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CloakingSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
+    _shipObj.iShipId = 0;
+    super();
+    _shipObj.iShipId = 1;
+}
+
+// For a ship that isn't ship 0, FTL draws its stand-in console (the small
+// computer every enemy room has) where the room's station is
+// (Room::OnRenderSystem 0x46a8f0: the iShipId test at 0x46a9ce). A room whose
+// interior picture is now drawn has its console in that picture, as on the
+// player's own ship: the stand-in is left out there, and kept for a system
+// room that has no interior picture.
+HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Room::OnRenderSystem -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::Inactive || _shipObject.iShipId != 1) return super(glowLevel);
+    ShipManager *ship = G_->GetShipManager(1);
+    ShipSystem *sys = ship ? ship->GetSystemInRoom(iRoomId) : nullptr;
+    if (!sys || !sys->interiorImage) return super(glowLevel);
+    _shipObject.iShipId = 0;
+    super(glowLevel);
+    _shipObject.iShipId = 1;
+}
