@@ -37,6 +37,7 @@
 #include "Colors.h"
 #include "CustomStore.h"
 #include "CustomShipSelect.h"
+#include "CustomUpgrades.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/net/PvpTestJson.h"
@@ -199,6 +200,7 @@ namespace
     bool g_editingName = false;
     uint32_t g_goRound = 0;             // the last round GO was given for
     int g_testBuys = 0;
+    std::vector<std::string> g_resourceNames; // the store's resource boxes, in their order ("missiles", "drones")
 
     pvp::Session &Net() { return PvpGetSession(); }
     bool IsHost() { return Net().IsHost(); }
@@ -377,12 +379,13 @@ namespace
             else
             {
                 if (!sys) { refuse("system " + std::to_string(type) + " has no blueprint on the host"); continue; }
-                int start = 1;
+                // A bought system comes at its blueprint's starting level (FTL's drone control: 2), or the ship's own figure if that is higher.
+                int start = std::max(1, sys->startPower);
                 if (knownShip)
                 {
                     auto ti = sb->systemInfo.find(type);
                     if (ti == sb->systemInfo.end() || ti->second.location.empty()) { refuse("the " + p.ship + " has no room for the " + name + " system"); continue; }
-                    start = std::max(1, ti->second.powerLevel);
+                    start = std::max(start, ti->second.powerLevel);
                 }
                 from = std::min(start, level);
                 cost += sys->desc.cost;
@@ -587,9 +590,24 @@ namespace
         StoreDefinition def = StoreDefinition();
         def.hullRepair = HullRepair();
         def.hullRepair.visible = false;
-        auto addCategory = [&def](CategoryType type, const std::string &title, const std::vector<std::pair<std::string, int>> &items) {
+        // Three boxes make a section and two sections a page (StoreComplete::OnInit). `evenSections`
+        // spreads a category over an even number of sections, so the next category starts a page.
+        auto addCategory = [&def](CategoryType type, const std::string &title, const std::vector<std::pair<std::string, int>> &all, bool evenSections) {
+            std::vector<std::pair<std::string, int>> items = all;
+            size_t sections = (items.size() + 2) / 3;
+            if (evenSections && sections % 2 == 1 && items.size() >= 2)
+            {
+                // e.g. 7 systems: 3 + 3 + 1 would be three sections; 2 + 2 + 2 + 1 is four.
+                ++sections;
+                std::vector<std::pair<std::string, int>> spread;
+                size_t per = (items.size() + sections - 1) / sections, k = 0;
+                for (size_t sct = 0; sct < sections; ++sct)
+                    for (size_t n = 0; n < 3; ++n) spread.push_back(n < per && k < items.size() ? items[k++] : std::make_pair(std::string(), 0));
+                items = spread; // (empty names are holes: left out of the section below)
+            }
             for (size_t at = 0; at < items.size(); at += 3)
             {
+                if (items[at].first.empty()) continue;
                 StoreCategory cat = StoreCategory();
                 cat.categoryType = type;
                 cat.categoryStock = -1;
@@ -600,6 +618,7 @@ namespace
                 cat.customTitle = pages > 1 ? title + " " + std::to_string(at / 3 + 1) + "/" + std::to_string(pages) : title;
                 for (size_t k = at; k < at + 3 && k < items.size(); ++k)
                 {
+                    if (items[k].first.empty()) continue;
                     StoreItem it = StoreItem();
                     it.blueprint = items[k].first;
                     it.price = ItemPrice();
@@ -626,13 +645,15 @@ namespace
             sysLog += " " + name;
         }
         for (const StockItem &i : st.items) if (i.cat < 4) items[i.cat].push_back(std::make_pair(i.bp, i.price));
-        addCategory(CategoryType::SYSTEMS, "SYSTEMS", systems);
-        addCategory(CategoryType::WEAPONS, "WEAPONS", items[0]);
-        addCategory(CategoryType::DRONES, "DRONES", items[1]);
-        addCategory(CategoryType::AUGMENTS, "AUGMENTS", items[2]);
-        addCategory(CategoryType::CREW, "CREW", items[3]);
+        addCategory(CategoryType::SYSTEMS, "SYSTEMS", systems, true);
+        addCategory(CategoryType::WEAPONS, "WEAPONS", items[0], true);
+        addCategory(CategoryType::DRONES, "DRONES", items[1], true);
+        addCategory(CategoryType::AUGMENTS, "AUGMENTS", items[2], true);
+        addCategory(CategoryType::CREW, "CREW", items[3], true);
+        g_resourceNames.clear();
         auto addResource = [&def](const char *type, int count, int price) {
             if (count <= 0) return;
+            g_resourceNames.push_back(type);
             ResourceItem r = ResourceItem();
             r.type = type;
             r.minMaxCount = std::make_pair(count, count);
@@ -669,7 +690,7 @@ namespace
         p.base = g_base; p.hasBase = true; p.now = g_base; p.hasNow = true; p.round = g_shopRound; p.ready = false;
         Note("shop: round " + std::to_string(g_shopRound) + " begins with " + std::to_string(g_set.scrap) + " scrap (the run's own was " + std::to_string(was) + "); ship " + g_runShip + ": " + g_base.Text());
         OpenStore(gui, me, g_stock[MyId()]);
-        Say("Buy systems, weapons, drones, augments and crew; upgrade in the SHIP screen. Then press READY.");
+        
     }
 
     bool WindowsOpen(CommandGui *gui) { return gui && (gui->storeScreens.bOpen || gui->shipScreens.bOpen); }
@@ -710,15 +731,15 @@ namespace
         freetype::easy_printCenter(12, (float)(x + w / 2), (float)(y + (h - 14) / 2), label);
     }
 
-    std::string PlayerLine(int id)
+    std::string PlayerLine(int id, bool brief)
     {
         const Player &p = g_players[id];
         if (!p.present) return "(not here yet)";
         std::string t = ShownName(id) + "  -  ";
         if (p.stage == ST_MENU) t += "in the menu";
         else if (p.stage == ST_HANGAR) t += "choosing a ship: " + p.ship;
-        else if (p.stage == ST_SHOP) t += p.ship + (p.ready ? "  -  READY" : "  -  shopping") + (p.hasNow ? " (" + std::to_string(p.now.scrap) + " scrap left)" : "");
-        else t += p.ship + "  -  in the fight";
+        else if (p.stage == ST_SHOP) t += (brief ? std::string() : p.ship + "  -  ") + (p.ready ? "READY" : "shopping") + (p.hasNow ? ", " + std::to_string(p.now.scrap) + " scrap left" : "");
+        else t += (brief ? std::string() : p.ship + "  -  ") + "in the fight";
         return t;
     }
 
@@ -734,9 +755,11 @@ namespace
 
         if (app->menu.bOpen)
         {
-            // Main menu / hangar: names, ships, the host's scrap.
-            int x = 12, y = 60, w = 430, h = 150;
-            Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.88f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+            // Main menu / hangar: names, ships, the host's scrap. (In FTL's hangar the left and the
+            // bottom are its own controls; the panel sits over the hangar floor on the right.)
+            bool hangar = app->menu.shipBuilder.bOpen;
+            int x = hangar ? 838 : 12, y = hangar ? 296 : 60, w = 432, h = 152;
+            Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
             CSurface::GL_SetColor(text);
             freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP LOBBY  -  round " + std::to_string(g_set.round));
             CSurface::GL_SetColor(dim);
@@ -746,49 +769,47 @@ namespace
             CSurface::GL_SetColor(dim);
             freetype::easy_print(10, (float)(x + 288), (float)(y + 36), g_editingName ? "Enter = done" : "click to change");
             CSurface::GL_SetColor(text);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 62), "You:  " + PlayerLine(MyId()));
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 78), "Opponent:  " + PlayerLine(OtherId()));
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 60), "You:  " + PlayerLine(MyId(), false));
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 76), "Opponent:  " + PlayerLine(OtherId(), false));
             CSurface::GL_SetColor(dim);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 102), "STARTING SCRAP");
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "STARTING SCRAP");
             CSurface::GL_SetColor(text);
-            freetype::easy_printCenter(13, (float)(x + 200), (float)(y + 96), std::to_string(g_set.scrap));
+            freetype::easy_printCenter(13, (float)(x + 236), (float)(y + 99), std::to_string(g_set.scrap));
             if (IsHost())
             {
-                DrawButton(g_btnMinus10, x + 120, y + 96, 26, 20, "-50", false);
-                DrawButton(g_btnMinus, x + 150, y + 96, 22, 20, "-10", false);
-                DrawButton(g_btnPlus, x + 228, y + 96, 22, 20, "+10", false);
-                DrawButton(g_btnPlus10, x + 254, y + 96, 26, 20, "+50", false);
+                DrawButton(g_btnMinus10, x + 126, y + 98, 38, 22, "-50", false);
+                DrawButton(g_btnMinus, x + 168, y + 98, 38, 22, "-10", false);
+                DrawButton(g_btnPlus, x + 266, y + 98, 38, 22, "+10", false);
+                DrawButton(g_btnPlus10, x + 308, y + 98, 38, 22, "+50", false);
             }
             else
             {
                 CSurface::GL_SetColor(dim);
-                freetype::easy_print(10, (float)(x + 240), (float)(y + 102), "(the host sets it)");
+                freetype::easy_print(10, (float)(x + 270), (float)(y + 104), "(the host sets it)");
             }
             CSurface::GL_SetColor(noteOn ? bad : dim);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 128),
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 130),
                                  noteOn ? g_note : (me.stage == ST_HANGAR ? "Pick your ship and press START to go to the shop." : "NEW GAME opens the hangar: pick your ship there."));
             CSurface::GL_SetColor(COLOR_WHITE);
             return;
         }
         if (!g_shopOpen || !Gui()) return;
 
-        // The shop: READY, the opponent, the host's verdict.
-        int x = 880, y = 96, w = 390, h = 150;
-        Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.88f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+        // The shop: READY, the opponent, the host's verdict. To the right of FTL's store window.
+        int x = 928, y = 96, w = 346, h = 186;
+        Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
         CSurface::GL_SetColor(text);
         freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP SHOP  -  round " + std::to_string(g_shopRound));
-        freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "You:  " + PlayerLine(MyId()));
-        freetype::easy_print(10, (float)(x + 10), (float)(y + 52), "Opponent:  " + PlayerLine(OtherId()));
-        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 70), w - 20, "Host refused this ship: " + me.auditWhy); }
-        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_print(10, (float)(x + 10), (float)(y + 70), "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
-        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 70), "Starting scrap: " + std::to_string(g_set.scrap)); }
-        DrawButton(g_btnShop, x + 10, y + 112, 120, 28, "OPEN SHOP", false);
-        DrawButton(g_btnReady, x + 140, y + 112, 150, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
-        if (noteOn)
-        {
-            CSurface::GL_SetColor(dim);
-            freetype::easy_printAutoNewlines(10, (float)x, (float)(y + h + 6), w, g_note);
-        }
+        freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "You:  " + PlayerLine(MyId(), true));
+        freetype::easy_print(10, (float)(x + 10), (float)(y + 52), "Opponent:  " + PlayerLine(OtherId(), true));
+        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 74), w - 20, "The host refused this ship: " + me.auditWhy); }
+        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_print(10, (float)(x + 10), (float)(y + 74), "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
+        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 74), "Starting scrap: " + std::to_string(g_set.scrap)); }
+        CSurface::GL_SetColor(dim);
+        if (me.audit != 2)
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 96), w - 20, noteOn ? g_note : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
+        DrawButton(g_btnShop, x + 10, y + 148, 120, 28, "OPEN SHOP", false);
+        DrawButton(g_btnReady, x + 140, y + 148, 196, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
@@ -1176,8 +1197,14 @@ namespace
                         v.push_back(b);
                     }
         const std::vector<ItemStoreBox*> &res = sc->GetResourceBoxes();
-        for (ItemStoreBox *ib : res)
-            if (ib) { ShopBox b; b.box = ib; b.page = -1; b.kind = "resource"; b.name = ib->blueprint ? ib->blueprint->name : std::string(); v.push_back(b); }
+        for (ItemStoreBox *const &ib : res)
+            if (ib)
+            {
+                ShopBox b; b.box = ib; b.page = -1; b.kind = "resource";
+                size_t k = (size_t)(&ib - &res[0]);
+                b.name = k < g_resourceNames.size() ? g_resourceNames[k] : "item";
+                v.push_back(b);
+            }
         return v;
     }
 }
@@ -1284,7 +1311,17 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         std::vector<ShopBox> boxes = ShopBoxes(gui);
         ShopBox *found = nullptr;
         for (ShopBox &b : boxes)
-            if (b.name == name && (kind.empty() || b.kind == kind) && b.box->button.bActive) { found = &b; break; }
+            if (b.name == name && (kind.empty() || b.kind == kind) && b.box->count > 0) { found = &b; break; }
+        if (found && found->page >= 0)
+        {
+            // Turn to its page, as the player would with the arrows; the store's own loop then switches the page's buttons on.
+            StoreComplete *sc = nullptr;
+            ShopBoxes(gui, &sc);
+            if (!gui->storeScreens.bOpen) { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); gui->storeScreens.Open(); }
+            for (int guard = 0; sc && guard < 40 && sc->GetCurrentPage() != found->page; ++guard) sc->NextPage();
+            if (sc) sc->OnLoop();
+        }
+        if (found && !found->box->button.bActive) found = nullptr;
         if (!found)
         {
             err = "the store has no box '" + name + "' that can be bought (boxes:";
@@ -1323,9 +1360,20 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         {
             std::string sysName = req.StrOr("system", "");
             int type = ShipSystem::NameToSystemId(sysName);
+            // (Hyperspace keeps the boxes in its own paged sets: CustomUpgrades.cpp)
             UpgradeBox *box = nullptr;
-            for (UpgradeBox *b : gui->upgradeScreen.vUpgradeBoxes) if (b && b->system && b->system->iSystemType == type) box = b;
-            if (!box) { gui->shipScreens.Close(); err = "the upgrade screen has no box for '" + sysName + "'"; return; }
+            std::string seen;
+            std::vector<UpgradeBox*> all = gui->upgradeScreen.vUpgradeBoxes;
+            for (const auto &page : CustomUpgrades::GetInstance()->GetSystemBoxes().GetBoxes()) all.insert(all.end(), page.begin(), page.end());
+            for (const auto &page : CustomUpgrades::GetInstance()->GetSubSystemBoxes().GetBoxes()) all.insert(all.end(), page.begin(), page.end());
+            for (UpgradeBox *b : all)
+            {
+                if (!b || !b->system) continue;
+                seen += " " + ShipSystem::SystemIdToName(b->system->iSystemType);
+                if (b->system->iSystemType == type) box = b;
+            }
+            if (!box) { gui->shipScreens.Close(); err = "the upgrade screen has no box for '" + sysName + "' (boxes:" + seen + ")"; return; }
+            int levelBefore = box->system->healthState.second;
             for (int k = 0; k < n; ++k)
             {
                 if (!box->currentButton) break;
@@ -1334,9 +1382,11 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
                 box->MouseClick(box->currentButton->position.x + 2, box->currentButton->position.y + 2);
                 if (box->currentButton) box->currentButton->bHover = hover;
             }
-            j.K("system").S(sysName);
+            ShipSystem *upSys = box->system;
+            gui->shipScreens.Close();
+            j.K("system").S(sysName).K("level_before").I(levelBefore).K("level_after").I(upSys->healthState.second);
         }
-        gui->shipScreens.Close();
+        if (gui->shipScreens.bOpen) gui->shipScreens.Close();
         j.K("scrap_before").I(scrapBefore).K("scrap_after").I(me->currentScrap);
     }
     else err = "lobby: unknown op '" + op + "' (name, scrap, ready, open_shop, close_shop, page, buy, upgrade, reactor)";

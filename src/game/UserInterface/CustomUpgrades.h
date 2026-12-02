@@ -11,6 +11,8 @@ public:
     void AddUpgradeBox(UpgradeBox* box);
     bool OnLoop();
     void Accept();
+    // (FTL PvP, read-only: the test interface presses a box's own button)
+    const std::vector<std::vector<UpgradeBox*>>& GetBoxes() const { return boxes; }
 private:
     int GetNumPages()
     {
@@ -49,6 +51,9 @@ public:
     {
         return &instance;
     }
+    // (FTL PvP, read-only: the test interface presses a box's own button)
+    const UpgradeBoxSet<8>& GetSystemBoxes() const { return systemBoxes; }
+    const UpgradeBoxSet<4>& GetSubSystemBoxes() const { return subSystemBoxes; }
 private:
     UpgradeBoxSet<8> systemBoxes;
     UpgradeBoxSet<4> subSystemBoxes;
