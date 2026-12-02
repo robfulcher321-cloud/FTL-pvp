@@ -34,6 +34,9 @@ class LuaLibScript
         bool call_on_internal_chain_event_callbacks(InternalEvents::Identifiers, int nArg=0, int nRet=0);
         // (FTL PvP) does any script listen to this event?
         bool has_internal_event_callbacks(InternalEvents::Identifiers);
+        // (FTL PvP) false from the filter = this callback is skipped this time; see PvpCombat.cpp "Lua callbacks"
+        static bool (*pvpCallbackFilter)(lua_State *L, int eventId, int nArg);
+        static void (*pvpCallbackDone)(lua_State *L, int eventId);
 
         int call_on_render_event_pre_callbacks(RenderEvents::Identifiers, int nArg);
         void call_on_render_event_post_callbacks(RenderEvents::Identifiers, int idx, int nArg);

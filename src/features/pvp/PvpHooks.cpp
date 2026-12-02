@@ -21,6 +21,7 @@ namespace
 pvp::Session &PvpGetSession() { return g_session; }
 
 extern bool g_pvpInGameLoop; // PvpCombat.cpp
+extern bool g_pvpInputPhase;
 
 
 
@@ -50,6 +51,7 @@ HOOK_METHOD(CApp, GenInputEvents, () -> void)
 HOOK_METHOD(CApp, OnLoop, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnLoop -> Begin (PvpHooks.cpp)\n")
+    g_pvpInputPhase = false;
     PvpCombatPreUpdate();
     g_pvpInGameLoop = true;
     super();
@@ -57,6 +59,7 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
     g_session.Tick();
     PvpArenaTick();
     PvpCombatTick();
+    g_pvpInputPhase = true;
 }
 
 // The cursor is drawn last, so drawing just before it puts our status on top.

@@ -20,3 +20,8 @@ void PvpCombatTick();
 void PvpCombatPreUpdate(); // before FTL's own update
 void PvpCombatReset();
 std::string PvpCombatStatus();
+
+// The fight is paused because the connection dropped or went silent
+// (PvpCombat.cpp decides; PvpArena.cpp holds FTL's pause).
+bool PvpLinkPaused();
+void PvpArenaLinkPause(bool on);

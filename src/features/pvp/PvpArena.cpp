@@ -451,14 +451,31 @@ HOOK_METHOD(CrewAI, OnLoop, () -> void)
 // pause while a choice is open; blocking it froze the "Proceed with your
 // mission" box (tested 2026-12-01). Arena runs only see the start event, so
 // leave FTL alone while a choice box is open.
+static bool g_linkPause = false; // the fight waits for the connection (PvpCombat.cpp)
+static bool g_ourPauseCall = false;
+
 static bool ArenaBlocksPause(CommandGui *gui)
 {
     return g_state != ArenaState::Inactive && gui && !gui->choiceBox.bOpen;
 }
 
+// The one pause an arena fight has: both games stop while the connection is
+// down or silent, and neither player can lift it.
+void PvpArenaLinkPause(bool on)
+{
+    g_linkPause = on;
+    CommandGui *gui = G_->GetWorld() ? G_->GetWorld()->commandGui : nullptr;
+    if (!gui) return;
+    g_ourPauseCall = true;
+    gui->SetPaused(on, false);
+    g_ourPauseCall = false;
+}
+
 HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::SetPaused -> Begin (PvpArena.cpp)\n")
+    if (g_ourPauseCall) { super(val, isAutoPause); return; }
+    if (g_linkPause && g_state != ArenaState::Inactive) return; // held until the line is back
     if (val && ArenaBlocksPause(this)) return;
     super(val, isAutoPause);
 }
@@ -466,6 +483,7 @@ HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 HOOK_METHOD(CommandGui, IsPaused, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::IsPaused -> Begin (PvpArena.cpp)\n")
+    if (g_linkPause && g_state != ArenaState::Inactive) { super(); return true; }
     if (ArenaBlocksPause(this)) return false;
     return super();
 }

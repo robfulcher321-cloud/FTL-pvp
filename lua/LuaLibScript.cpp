@@ -369,11 +369,15 @@ int LuaLibScript::call_on_internal_event_callbacks(InternalEvents::Identifiers i
     {
         LuaFunctionRef refL = vec[idx].first;
         lua_rawgeti(this->m_Lua, LUA_REGISTRYINDEX, refL);
+        // (FTL PvP) in a PvP fight some callbacks don't run, see src/features/pvp/PvpCombat.cpp "Lua callbacks"
+        if (pvpCallbackFilter && !pvpCallbackFilter(this->m_Lua, (int)id, nArg)) { lua_pop(this->m_Lua, 1); continue; }
         for (int i=0; i<nArg; ++i)
         {
             lua_pushvalue(this->m_Lua, -1-nArg);
         }
-        if(lua_pcall(this->m_Lua, nArg, nRet, 0) != 0) {
+        int pvpStatus = lua_pcall(this->m_Lua, nArg, nRet, 0);
+        if (pvpCallbackDone) pvpCallbackDone(this->m_Lua, (int)id);
+        if(pvpStatus != 0) {
             hs_log_file("Failed to call the callback for InternalEvent %s!\n %s\n", InternalEvents::GetName(id), lua_tostring(this->m_Lua, -1));
             lua_pop(this->m_Lua, 1);
             continue;
@@ -397,6 +401,10 @@ int LuaLibScript::call_on_internal_event_callbacks(InternalEvents::Identifiers i
 // Chain::CONTINUE will run the next callback
 // Chain::HALT or Chain::PREEMPT will break out of the callback loop
 // Remaining nRet return values will overwrite the last nRet arguments from nArg (unless nil is returned)
+// (FTL PvP) asked before / told after every internal-event callback (the function is on top of the stack, its nArg arguments below it)
+bool (*LuaLibScript::pvpCallbackFilter)(lua_State *L, int eventId, int nArg) = nullptr;
+void (*LuaLibScript::pvpCallbackDone)(lua_State *L, int eventId) = nullptr;
+
 // (FTL PvP) does any script listen to this event?
 bool LuaLibScript::has_internal_event_callbacks(InternalEvents::Identifiers id)
 {
@@ -420,11 +428,14 @@ bool LuaLibScript::call_on_internal_chain_event_callbacks(InternalEvents::Identi
     {
         LuaFunctionRef refL = vec[idx].first;
         lua_rawgeti(this->m_Lua, LUA_REGISTRYINDEX, refL);
+        if (pvpCallbackFilter && !pvpCallbackFilter(this->m_Lua, (int)id, nArg)) { lua_pop(this->m_Lua, 1); continue; } // (FTL PvP)
         for (int i=0; i<nArg; ++i)
         {
             lua_pushvalue(this->m_Lua, -1-nArg);
         }
-        if(lua_pcall(this->m_Lua, nArg, nRet+1, 0) != 0) {
+        int pvpStatus = lua_pcall(this->m_Lua, nArg, nRet+1, 0);
+        if (pvpCallbackDone) pvpCallbackDone(this->m_Lua, (int)id);
+        if(pvpStatus != 0) {
             // if the pcall fails then we just continue
             hs_log_file("Failed to call the callback for InternalEvent %s!\n %s\n", InternalEvents::GetName(id), lua_tostring(this->m_Lua, -1));
             lua_pop(this->m_Lua, 1);

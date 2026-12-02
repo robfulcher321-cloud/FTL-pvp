@@ -44,6 +44,7 @@
 #include "CustomLockdowns.h"
 #include "Room_Extend.h"
 #include "CustomWeapons.h"
+#include "CustomEvents.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
 
@@ -60,6 +61,7 @@
 using pvp::MsgType;
 
 extern bool g_pvpInGameLoop; // set around FTL's own update (PvpHooks.cpp)
+extern bool g_pvpInputPhase; // set from the end of our tick until just before FTL's next update: only the player's input (and drawing) runs then
 
 namespace
 {
@@ -237,6 +239,113 @@ namespace
     {
         WorldManager *world = G_->GetWorld();
         return world ? &world->space.projectiles : nullptr;
+    }
+
+    // ---- The fight and the connection under it (0.10).
+    // A fight has a number (the host picks it, every Frame carries it). When
+    // the connection drops or goes silent, both games pause (FTL's own
+    // pause) and wait: reconnect_s seconds for a new connection that names
+    // the same fight (pvp::Session::Resumed), then it picks up where it
+    // stopped. A player who leaves on purpose (closed the game, went to the
+    // menu: a goodbye arrives) has forfeited at once.
+    enum { LINK_OK = 0, LINK_WAIT = 1, LINK_OVER = 2 };
+    uint32_t g_fightId = 0;
+    int g_link = LINK_OK;
+    bool g_linkStall = false;        // waiting on a silent line (the connection is still there), not on a new connection
+    bool g_linkWon = false;          // over because the opponent left: ours by forfeit
+    bool g_awaitResume = false;      // new connection: host waits for the guest's Resume, guest for the host's first frame
+    uint64_t g_linkSince = 0;
+    uint32_t g_linkConn = 0;         // pvp::Session::ConnectionNo() the fight runs on
+    std::string g_linkWhy;
+    int g_reconnects = 0;
+    void LinkWait(const std::string &why, bool stall);
+    void LinkResume(const char *why);
+    void LinkOver(const std::string &why, bool won);
+    void HostResume(pvp::Reader &r);
+
+    // Guest -> host commands (WeaponCmd, CrewOrder, SysCmd) are numbered. The
+    // host says in every Frame which number it has; the guest keeps what
+    // isn't confirmed and sends it again after a reconnect; the host skips
+    // what it already did. So no order is lost or done twice over a drop.
+    uint32_t g_cmdNo = 0;            // guest: last number given out
+    uint32_t g_cmdSeen = 0;          // host: last number done
+    std::deque<std::pair<uint32_t, std::vector<uint8_t>>> g_unacked;
+    void GuestSendCmd(const std::vector<uint8_t> &msg)
+    {
+        if (msg.empty()) return;
+        ++g_cmdNo;
+        std::vector<uint8_t> out;
+        out.reserve(msg.size() + 4);
+        out.push_back(msg[0]);
+        for (int i = 0; i < 4; ++i) out.push_back((uint8_t)(g_cmdNo >> (8 * i)));
+        out.insert(out.end(), msg.begin() + 1, msg.end());
+        g_unacked.emplace_back(g_cmdNo, out);
+        if (g_unacked.size() > 4000) g_unacked.pop_front();
+        Net().SendGame(out); // (nothing goes out while the line is down: it is sent again on resume)
+    }
+
+    // ---- The arena's environment (0.10). One per fight, the host's choice
+    // (pvp_config.txt hazard=), carried in every Frame: FTL's own hazard
+    // (asteroids, sun, pulsar, nebula, ion storm), the hazard flash timer, and
+    // the game variables scripts read to tell where the ship is
+    // (loc_environment_*, loc_hazard_*: Multiverse's atmosphere, blue giant,
+    // gravastar, light nebula). The default is open space: no hazard, all of
+    // those variables 0 - including the atmosphere the hangar beacon has.
+    enum { HZ_NONE = 0, HZ_ASTEROIDS = 1, HZ_SUN = 2, HZ_NEBULA = 3, HZ_STORM = 4, HZ_PULSAR = 5 }; // = WorldManager::ModifyEnvironment's numbers (FTLGame.exe 0x5ee240)
+    struct EnvState
+    {
+        uint8_t hazard = HZ_NONE;
+        bool flashRunning = false;
+        float flashT = 0.f, flashGoal = 0.f;
+        std::vector<std::pair<std::string, int>> vars;
+    };
+    int g_envApplied = -1;           // hazard our copy of the beacon has been given (-1 = not yet)
+    bool IsEnvVar(const std::string &name) { return name.compare(0, 16, "loc_environment_") == 0 || name.compare(0, 11, "loc_hazard_") == 0; }
+    int HazardFromName(const std::string &n)
+    {
+        return n == "asteroids" ? HZ_ASTEROIDS : n == "sun" ? HZ_SUN : n == "pulsar" ? HZ_PULSAR : n == "nebula" ? HZ_NEBULA : n == "storm" ? HZ_STORM : HZ_NONE;
+    }
+    const char *HazardName(int h)
+    {
+        static const char *names[] = { "none (open space)", "asteroid field", "sun", "nebula", "ion storm", "pulsar" };
+        return h >= 0 && h <= 5 ? names[h] : "?";
+    }
+    void ApplyHazard(int hazard, const char *who)
+    {
+        WorldManager *world = G_->GetWorld();
+        if (!world) return;
+        world->space.ClearEnvironment();
+        world->space.asteroidGenerator.bRunning = false;
+        if (PowerManager *pm0 = PowerManager::GetPowerManager(0)) pm0->ClearStatus(); // (an ion storm's halved reactor, if one was set)
+        if (PowerManager *pm1 = PowerManager::GetPowerManager(1)) pm1->ClearStatus();
+        if (hazard != HZ_NONE) world->ModifyEnvironment(hazard, 0);
+        // An ion storm's halved reactor is not part of the storm itself: FTL's
+        // storm events add it as a status effect (ShipManager::SetSystemDividePower
+        // with system 17 = the reactor, FTLGame.exe 0x493ef0). Here for both ships.
+        if (hazard == HZ_STORM)
+            for (int i = 0; i < 2; ++i)
+                if (ShipManager *sm = G_->GetShipManager(i)) sm->SetSystemDividePower(17, 2);
+        g_envApplied = hazard;
+        Net().Note(std::string("env: ") + who + " arena environment = " + HazardName(hazard));
+    }
+    EnvState HostEnv()
+    {
+        EnvState e;
+        e.hazard = (uint8_t)std::max(0, g_envApplied);
+        if (WorldManager *world = G_->GetWorld())
+        {
+            e.flashRunning = world->space.flashTimer.running;
+            e.flashT = world->space.flashTimer.currTime;
+            e.flashGoal = world->space.flashTimer.currGoal;
+        }
+        for (const auto &kv : playerVariables)
+            if (kv.second != 0 && IsEnvVar(kv.first) && e.vars.size() < 32) e.vars.push_back(kv);
+        std::sort(e.vars.begin(), e.vars.end());
+        return e;
+    }
+    void ZeroEnvVars()
+    {
+        for (auto &kv : playerVariables) if (kv.second != 0 && IsEnvVar(kv.first)) kv.second = 0;
     }
 
     // ------------------------------------------------------------ crew on the wire
@@ -596,6 +705,173 @@ namespace
     bool g_luaTruncNoted = false;
     int g_luaNoted = 0;
 
+    // ------------------------------------------------------------ Lua callbacks (0.10)
+    //
+    // Scripts are written for a single-player game: ship 0 is "the player",
+    // ship 1 an AI ship. In a PvP fight both ships are players, the host's
+    // copy decides everything and the guest's copy only shows it. Hyperspace
+    // asks PvpLuaFilter before every internal-event callback (the two lines
+    // added to lua/LuaLibScript.cpp); what a callback gets is decided by the
+    // script file it was defined in and the event:
+    //
+    //   LP_SKIP      doesn't run (on the host, the guest, or both)
+    //   LP_HOSTROLL  guest: runs, with math.random answering what the host's
+    //                roll came to (the guest then shows the same outcome,
+    //                with the script's own visuals)
+    //
+    // The list is every case found reading all 52 scripts of Multiverse 5.5.1
+    // (pvp/INVENTORY.md has one row per script). A script file that is not in
+    // KNOWN_SCRIPTS (an addon) runs unchanged and is named in the log once.
+    enum : uint8_t { LP_RUN = 0, LP_SKIP = 1, LP_HOSTROLL = 2 };
+    struct LuaRule { const char *file; int event; uint8_t host, guest; };
+    const LuaRule LUA_RULES[] = {
+        // Re-aim weapons "fired from ship 1" at a system / at crew: AI help. Ship 1 is a player here (on the guest: the host).
+        { "mv_scripts/tags/ai-system-target.lua", InternalEvents::PROJECTILE_FIRE, LP_SKIP, LP_SKIP },
+        { "mv_scripts/tags/ai-crew-target.lua", InternalEvents::PROJECTILE_FIRE, LP_SKIP, LP_SKIP },
+        // A teleport lock for crew the AI moves: (iShipId == 0) == mind-controlled. Would hit one player's crew only.
+        { "mv_scripts/tp-spam-bandaid.lua", InternalEvents::CREW_LOOP, LP_SKIP, LP_SKIP },
+        // Instant clone / heal out of danger, ship 0 only; never in a fight, and never for one side only.
+        { "mv_scripts/instant-clone-heal.lua", InternalEvents::SHIP_LOOP, LP_SKIP, LP_SKIP },
+        // Drone timers after the toggle menu (ship 0 only; an arena fight has no event menus).
+        { "mv_scripts/toggle-exploit-fix.lua", InternalEvents::SHIP_LOOP, LP_SKIP, LP_SKIP },
+        // Ion storm reactor rule for ship 0's reactor only; the arena sets a storm's halved reactor for both ships (ApplyHazard).
+        { "mv_scripts/events.lua", InternalEvents::ON_TICK, LP_SKIP, LP_SKIP },
+        // Make projectiles / drones of their own, with random choices: the host's reach the guest as spawns / state.
+        { "mv_scripts/oneoffs/chaotic-coal-aug.lua", InternalEvents::DAMAGE_AREA_HIT, LP_RUN, LP_SKIP },
+        { "mv_scripts/oneoffs/chaotic-coal-aug.lua", InternalEvents::DAMAGE_BEAM, LP_RUN, LP_SKIP },
+        { "mv_scripts/oneoffs/wonderdrone.lua", InternalEvents::DRONE_FIRE, LP_RUN, LP_SKIP },
+        { "mv_scripts/tags/drone-shooter.lua", InternalEvents::PROJECTILE_PRE, LP_RUN, LP_SKIP },
+        { "mv_scripts/tags/drone-missile-cost.lua", InternalEvents::SHIP_LOOP, LP_RUN, LP_SKIP },
+        // Rolls whether armor negates a hit and shows "negated": the guest's copy rolls what the host's did.
+        { "mv_scripts/damage-reduction-armor.lua", InternalEvents::DAMAGE_AREA, LP_RUN, LP_HOSTROLL },
+        { "mv_scripts/damage-reduction-armor.lua", InternalEvents::DAMAGE_BEAM, LP_RUN, LP_HOSTROLL },
+    };
+    const char *const KNOWN_SCRIPTS[] = {
+        "mv_scripts/core.lua", "mv_scripts/damage-reduction-armor.lua", "mv_scripts/value-trackers.lua", "mv_scripts/events.lua", "mv_scripts/hull-anims.lua",
+        "mv_scripts/toggle-exploit-fix.lua", "mv_scripts/instant-clone-heal.lua", "mv_scripts/tp-spam-bandaid.lua", "mv_scripts/orchid-oxygen-start.lua",
+        "mv_scripts/dead-end-eliminator.lua", "mv_scripts/tutorial.lua", "mv_scripts/addon-icon.lua",
+        "mv_scripts/tags/tag-data-init.lua", "mv_scripts/tags/aoe.lua", "mv_scripts/tags/conservative.lua", "mv_scripts/tags/ai-crew-target.lua",
+        "mv_scripts/tags/ai-system-target.lua", "mv_scripts/tags/drone-missile-cost.lua", "mv_scripts/tags/drone-shooter.lua", "mv_scripts/tags/fire-fill.lua",
+        "mv_scripts/tags/hack.lua", "mv_scripts/tags/map-image.lua", "mv_scripts/tags/mind-control.lua", "mv_scripts/tags/pop.lua", "mv_scripts/tags/pride-beam.lua",
+        "mv_scripts/tags/resources.lua", "mv_scripts/tags/stealth.lua", "mv_scripts/tags/tile-damage.lua", "mv_scripts/tags/sys-limit.lua", "mv_scripts/tags/tag-data-read.lua",
+        "mv_scripts/environments/icons.lua", "mv_scripts/environments/base-star-like.lua", "mv_scripts/environments/blue-giant.lua", "mv_scripts/environments/gravastar.lua",
+        "mv_scripts/environments/atmosphere.lua", "mv_scripts/environments/light-nebula.lua",
+        "mv_scripts/oneoffs/fix-pro-hull-beam.lua", "mv_scripts/oneoffs/custom-gatling-name.lua", "mv_scripts/oneoffs/rhyme-map-icon.lua", "mv_scripts/oneoffs/auto-manning-fed.lua",
+        "mv_scripts/oneoffs/advanced-sensors.lua", "mv_scripts/oneoffs/astrometrics.lua", "mv_scripts/oneoffs/expanded-circuitry.lua", "mv_scripts/oneoffs/bonus-power-augs.lua",
+        "mv_scripts/oneoffs/wonderdrone.lua", "mv_scripts/oneoffs/artillery-targeting.lua", "mv_scripts/oneoffs/mafan-resist.lua", "mv_scripts/oneoffs/her-cursor.lua",
+        "mv_scripts/oneoffs/her-sector.lua", "mv_scripts/oneoffs/chaotic-coal-aug.lua",
+        "=luaConsole",
+    };
+
+    bool EndsWith(const std::string &s, const char *tail)
+    {
+        size_t n = std::strlen(tail);
+        return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+    }
+
+    std::map<std::pair<const void*, int>, LuaRule> g_luaFn; // callback (the function, the event) -> what it gets
+    std::set<std::string> g_luaNotedFiles;
+    int g_luaSkips = 0;
+
+    // What the host's roll came to, for the callback that is about to run on the guest (see LP_HOSTROLL).
+    struct FinalDmg { bool has = false, negated = false; int hull = 0, sys = 0, ion = 0; };
+    std::map<uint32_t, FinalDmg> g_final;      // guest: projectile id -> the host's final damage (EV_DA), known as soon as it arrives
+    std::set<uint64_t> g_beamNeg;              // guest: (beam id << 8 | room) where the host's scripts negated the beam
+    uint32_t g_ctxShot = 0;                    // guest: the copy whose damage is being worked out right now (0 = none)
+    int g_ctxRoom = -1;
+    bool g_randomForced = false;
+    double g_forcedRoll = 0.999999;
+    int g_luaRandomRef = LUA_NOREF;
+
+    int LuaForcedRandom(lua_State *L)
+    {
+        int n = lua_gettop(L);
+        if (n == 0) { lua_pushnumber(L, g_forcedRoll); return 1; }
+        lua_Integer lo = 1, hi = luaL_checkinteger(L, 1);
+        if (n >= 2) { lo = hi; hi = luaL_checkinteger(L, 2); }
+        if (hi < lo) return luaL_error(L, "bad argument to 'random' (interval is empty)");
+        lua_pushinteger(L, lo + (lua_Integer)(g_forcedRoll * (double)(hi - lo + 1)));
+        return 1;
+    }
+
+    void LuaSwapRandom(lua_State *L, bool forced)
+    {
+        if (forced == g_randomForced || !lua_checkstack(L, 4)) return;
+        lua_getglobal(L, "math");
+        if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+        if (forced)
+        {
+            if (g_luaRandomRef == LUA_NOREF)
+            {
+                lua_getfield(L, -1, "random");
+                g_luaRandomRef = luaL_ref(L, LUA_REGISTRYINDEX);
+            }
+            lua_pushcfunction(L, LuaForcedRandom);
+        }
+        else lua_rawgeti(L, LUA_REGISTRYINDEX, g_luaRandomRef);
+        lua_setfield(L, -2, "random");
+        lua_pop(L, 1);
+        g_randomForced = forced;
+    }
+
+    bool PvpLuaFilter(lua_State *L, int ev, int /*nArg*/)
+    {
+        if (!PvpArenaFighting()) return true;
+        std::pair<const void*, int> key(lua_topointer(L, -1), ev);
+        auto it = g_luaFn.find(key);
+        if (it == g_luaFn.end())
+        {
+            LuaRule rule = { "", ev, LP_RUN, LP_RUN };
+            std::string src;
+            if (lua_checkstack(L, 2))
+            {
+                lua_Debug ar;
+                std::memset(&ar, 0, sizeof(ar));
+                lua_pushvalue(L, -1);
+                if (lua_getinfo(L, ">S", &ar) && ar.source) src = ar.source;
+            }
+            if (!src.empty() && src[0] == '@') src.erase(0, 1);
+            for (char &c : src) { if (c == '\\') c = '/'; else c = (char)std::tolower((unsigned char)c); }
+            for (const LuaRule &r : LUA_RULES)
+                if (r.event == ev && EndsWith(src, r.file)) { rule = r; break; }
+            bool known = src.empty();
+            for (const char *k : KNOWN_SCRIPTS) if (EndsWith(src, k)) { known = true; break; }
+            if (!known && g_luaNotedFiles.insert(src).second && g_luaNotedFiles.size() <= 40)
+                Net().Note("lua: script '" + src + "' is not one of the scripts this build was checked against (an addon?): it runs unchanged on both copies; "
+                           "what it does to hull, systems, crew, projectiles and its objects' tables still reaches the guest as state");
+            if ((rule.host != LP_RUN || rule.guest != LP_RUN) && g_luaNotedFiles.insert(std::string("rule:") + rule.file + ":" + std::to_string(ev)).second)
+                Net().Note(std::string("lua: ") + rule.file + " on " + InternalEvents::GetName((InternalEvents::Identifiers)ev) + ": host " +
+                           (rule.host == LP_SKIP ? "skips it" : "runs it") + ", guest " + (rule.guest == LP_SKIP ? "skips it" : rule.guest == LP_HOSTROLL ? "runs it with the host's roll" : "runs it"));
+            it = g_luaFn.insert(std::make_pair(key, rule)).first;
+        }
+        uint8_t what = IsHost() ? it->second.host : it->second.guest;
+        if (what == LP_SKIP) { ++g_luaSkips; return false; }
+        if (what == LP_HOSTROLL)
+        {
+            // "Negated" on the host = the roll was under the chance: answer 0. Otherwise as high as it goes.
+            bool negated = false;
+            if (g_ctxShot)
+            {
+                if (ev == InternalEvents::DAMAGE_BEAM) negated = g_beamNeg.count(((uint64_t)g_ctxShot << 8) | (uint64_t)(g_ctxRoom & 0xff)) != 0;
+                else { auto f = g_final.find(g_ctxShot); negated = f != g_final.end() && f->second.negated; }
+            }
+            g_forcedRoll = negated ? 0.0 : 0.999999;
+            LuaSwapRandom(L, true);
+        }
+        return true;
+    }
+
+    void PvpLuaDone(lua_State *L, int /*ev*/)
+    {
+        if (g_randomForced) LuaSwapRandom(L, false);
+    }
+
+    void LuaInstallFilter()
+    {
+        LuaLibScript::pvpCallbackFilter = PvpLuaFilter;
+        LuaLibScript::pvpCallbackDone = PvpLuaDone;
+    }
+
     // ------------------------------------------------------------ ship state
     //
     // Per ship: I32 hull, I32 maxHull
@@ -654,6 +930,12 @@ namespace
         int tempRoom = -1, tempShip = -1, tempStrength = 0;
         std::vector<ErosionState> erosion; // rooms being eroded (Hyperspace's erosion effect)
         std::vector<LuaObj> lua;           // scripts' per-object tables that hold anything (see "Lua state")
+        // 0.10: the rest of what a system box, a weapon box and the reactor show.
+        struct SysMore { int cap = 1000, loss = 0, divide = 1; float lockT = 0.f, lockGoal = 0.f; };
+        std::vector<SysMore> sysMore;      // per system, same order: power limits (events, hazards, scripts), ion lock timer
+        std::vector<std::pair<int, int>> weaponCharge; // per weapon: stored charges (charge weapons), boost level (chain weapons)
+        int reactor = 0, pmCap = 1000, pmLoss = 0, pmDivide = 1, pmHacked = 0, pmBattery = 0, pmBatteryMax = 0;
+        float cloakT = 0.f, cloakGoal = 0.f, batteryT = 0.f, batteryGoal = 0.f;
     };
 
     // Systems travel in vSystemList order. A ship can have several systems
@@ -983,6 +1265,25 @@ namespace
             ++g_luaNoted;
             Net().Note("host: ship " + std::to_string(shipId) + " sends script state for " + std::to_string(lua.size()) + " object(s), " + std::to_string(LUA_MAX_ENTRIES - budget) + " value(s)");
         }
+
+        // 0.10: power limits and the ion lock timer per system, charges per weapon, the reactor, cloak / battery timers.
+        w.U8(Clamp8((int)systems.size()));
+        for (ShipSystem *sys : systems)
+            w.U16((uint16_t)std::max(0, std::min(1000, sys->iTempPowerCap))).U8(Clamp8(sys->iTempPowerLoss)).U8(Clamp8(sys->iTempDividePower))
+             .U16(U16x(sys->lockTimer.currTime, 100.f)).U16(U16x(sys->lockTimer.currGoal, 100.f));
+        w.U8(Clamp8(nw));
+        for (int i = 0; i < nw; ++i)
+        {
+            ProjectileFactory *pf = (*ws)[i];
+            w.U8(Clamp8(pf ? pf->chargeLevel : 0)).U8(Clamp8(pf ? pf->boostLevel : 0));
+        }
+        PowerManager *pm = PowerManager::GetPowerManager(shipId);
+        w.U8(Clamp8(pm ? pm->currentPower.second : 0)).U16((uint16_t)std::max(0, std::min(1000, pm ? pm->iTempPowerCap : 1000))).U8(Clamp8(pm ? pm->iTempPowerLoss : 0))
+         .U8(Clamp8(pm ? pm->iTempDividePower : 1)).U8(Clamp8(pm ? pm->iHacked : 0)).U8(Clamp8(pm ? pm->batteryPower.first : 0)).U8(Clamp8(pm ? pm->batteryPower.second : 0));
+        WF32(w, me->cloakSystem ? me->cloakSystem->timer.currTime : 0.f);
+        WF32(w, me->cloakSystem ? me->cloakSystem->timer.currGoal : 0.f);
+        WF32(w, me->batterySystem ? me->batterySystem->timer.currTime : 0.f);
+        WF32(w, me->batterySystem ? me->batterySystem->timer.currGoal : 0.f);
     }
 
     void ReadShipState(pvp::Reader &r, ShipStateData &s)
@@ -1083,6 +1384,15 @@ namespace
             o.kind = r.U8(); o.owner = r.U8(); o.index = r.U16();
             if (!LuaReadVal(r, o.val, 1) || o.val.type != LV_TABLE) { s.lua.clear(); r.Fail(); return; }
         }
+        s.sysMore.resize(r.U8());
+        for (ShipStateData::SysMore &m : s.sysMore)
+        {
+            m.cap = r.U16(); m.loss = r.U8(); m.divide = r.U8(); m.lockT = r.U16() / 100.f; m.lockGoal = r.U16() / 100.f;
+        }
+        s.weaponCharge.resize(r.U8());
+        for (std::pair<int, int> &wc : s.weaponCharge) { wc.first = r.U8(); wc.second = r.U8(); }
+        s.reactor = r.U8(); s.pmCap = r.U16(); s.pmLoss = r.U8(); s.pmDivide = r.U8(); s.pmHacked = r.U8(); s.pmBattery = r.U8(); s.pmBatteryMax = r.U8();
+        s.cloakT = RF32(r); s.cloakGoal = RF32(r); s.batteryT = RF32(r); s.batteryGoal = RF32(r);
     }
 
     bool g_fireFallbackLogged = false;
@@ -1929,6 +2239,48 @@ namespace
 
         ApplyDrones(ship, shipId, s, next, alpha, controls);
         ApplySystems(ship, shipId, s);
+
+        // 0.10: power limits, ion lock timers, weapon charges, the reactor, cloak / battery timers.
+        for (size_t si = 0; si < s.systems.size() && si < s.sysMore.size(); ++si)
+        {
+            ShipSystem *sys = SysNth(ship, si, s.systems[si].type);
+            if (!sys) continue;
+            const ShipStateData::SysMore &m = s.sysMore[si];
+            sys->iTempPowerCap = m.cap;
+            sys->iTempPowerLoss = m.loss;
+            sys->iTempDividePower = std::max(1, m.divide);
+            sys->lockTimer.currTime = m.lockT;
+            sys->lockTimer.currGoal = m.lockGoal;
+        }
+        if (ws)
+            for (size_t i = 0; i < ws->size() && i < s.weaponCharge.size(); ++i)
+            {
+                ProjectileFactory *pf = (*ws)[i];
+                if (!pf || IsArmed(pf)) continue;
+                pf->chargeLevel = s.weaponCharge[i].first;
+                pf->boostLevel = s.weaponCharge[i].second;
+                pf->weaponVisual.boostLevel = s.weaponCharge[i].second;
+            }
+        if (PowerManager *pm = PowerManager::GetPowerManager(shipId))
+        {
+            if (s.reactor > 0) pm->currentPower.second = s.reactor;
+            pm->iTempPowerCap = s.pmCap;
+            pm->iTempPowerLoss = s.pmLoss;
+            pm->iTempDividePower = std::max(1, s.pmDivide);
+            pm->iHacked = s.pmHacked;
+            pm->batteryPower.second = s.pmBatteryMax;
+            if (shipId != 0 || controls) pm->batteryPower.first = std::min(s.pmBattery, s.pmBatteryMax);
+        }
+        if (CloakingSystem *cs = ship->cloakSystem)
+            if (cs->bTurnedOn && s.cloakOn) { cs->timer.currTime = s.cloakT; cs->timer.currGoal = s.cloakGoal; }
+        if (BatterySystem *bs = ship->batterySystem)
+        {
+            // Like the cloak: our own battery only starts from our own press;
+            // the host can end it. The opponent's is simply the host's.
+            if (shipId != 0) bs->bTurnedOn = s.batteryOn;
+            else if (controls && !s.batteryOn && bs->bTurnedOn) bs->bTurnedOn = false;
+            if (bs->bTurnedOn && s.batteryOn) { bs->timer.currTime = s.batteryT; bs->timer.currGoal = s.batteryGoal; }
+        }
     }
 
     // ------------------------------------------------------------ loadout
@@ -2121,7 +2473,8 @@ namespace
     //   EV_LOCK  a room was locked down with crystals (Ship::LockdownRoom): U8 ship, U8 room, pt where the shards start,
     //            and the lockdown's definition: I32 duration x100, I32 health, U32 colour rgba, U8 canDilate, Str animations (comma separated)
     //   EV_CREWFX a one-off crew animation: U8 owner, U16 crew id, U8 what (1 = beaming out: CrewMember::StartTeleport)
-    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5, EV_LOCK = 6, EV_CREWFX = 7 };
+    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5, EV_LOCK = 6, EV_CREWFX = 7,
+                     EV_BEAMNEG = 8 }; // a beam's damage to a room was taken to 0 by a script (id, ship, idx = room)
     enum : uint8_t { PK_SHOT = 0, PK_BEAM = 1, PK_BOMB = 2 };
 
     struct EvProj { uint32_t id = 0; int kind = PK_SHOT; Pointf t1, t2; float entryAngle = -1.f; };
@@ -2135,6 +2488,7 @@ namespace
         std::string weapon;
         std::vector<ShotPoint> aim;
         std::vector<EvProj> projs;
+        int fin = 0, finHull = 0, finSys = 0, finIon = 0; // EV_DA: the damage as it stood after every script had its say (bit 0: given, bit 1: scripts took a hit's hull damage to 0)
         float heading = 0.f, entryAngle = -1.f; // EV_SPAWN (with id, type, ship = owner, idx = space, target = destination space, weapon, start = position, finish = target, point = target2)
     };
 
@@ -2172,6 +2526,12 @@ namespace
         else if (e.kind == EV_DA)
         {
             w.U32(e.id).U8((uint8_t)e.ship).U8((uint8_t)e.hit);
+            w.U8((uint8_t)e.fin).U8((uint8_t)(int8_t)std::max(-127, std::min(127, e.finHull))).U8((uint8_t)(int8_t)std::max(-127, std::min(127, e.finSys)))
+             .U8((uint8_t)(int8_t)std::max(-127, std::min(127, e.finIon)));
+        }
+        else if (e.kind == EV_BEAMNEG)
+        {
+            w.U32(e.id).U8((uint8_t)e.ship).U8((uint8_t)e.idx);
         }
         else if (e.kind == EV_SPAWN)
         {
@@ -2217,6 +2577,11 @@ namespace
         else if (e.kind == EV_DA)
         {
             e.id = r.U32(); e.ship = r.U8(); e.hit = r.U8();
+            e.fin = r.U8(); e.finHull = (int8_t)r.U8(); e.finSys = (int8_t)r.U8(); e.finIon = (int8_t)r.U8();
+        }
+        else if (e.kind == EV_BEAMNEG)
+        {
+            e.id = r.U32(); e.ship = r.U8(); e.idx = r.U8();
         }
         else if (e.kind == EV_SPAWN)
         {
@@ -2239,6 +2604,24 @@ namespace
 
     struct ProjState { uint32_t id; int space; float x, y, heading; uint8_t flags; };
 
+    void WriteEnv(pvp::Writer &w, const EnvState &e)
+    {
+        w.U8(e.hazard).U8(e.flashRunning ? 1 : 0);
+        WF32(w, e.flashT);
+        WF32(w, e.flashGoal);
+        w.U8((uint8_t)e.vars.size());
+        for (const auto &kv : e.vars) w.Str(kv.first).I32(kv.second);
+    }
+    void ReadEnv(pvp::Reader &r, EnvState &e)
+    {
+        e.hazard = r.U8();
+        e.flashRunning = r.U8() != 0;
+        e.flashT = RF32(r);
+        e.flashGoal = RF32(r);
+        e.vars.resize(std::min<int>(r.U8(), 32));
+        for (auto &kv : e.vars) { kv.first = r.Str(); kv.second = r.I32(); if (!r.Ok()) break; }
+    }
+
     uint16_t FrameSum(const std::vector<uint8_t> &b)
     {
         uint32_t a = 1, c = 0; // Fletcher-style: position matters
@@ -2249,6 +2632,7 @@ namespace
     // ------------------------------------------------------------ shared state
 
     bool g_started = false;          // loadout sent for this fight
+
     uint64_t g_lastFrameSent = 0, g_lastIntentSent = 0;
     int g_shotsFired = 0;
 
@@ -2269,6 +2653,7 @@ namespace
     bool g_hostRosterDone = false;
     uint32_t g_hostIntentTaken = 0; // which of the guest's Intents (its number) the starting state was taken from
     uint32_t g_framesSent = 0;
+    int g_framesSkipped = 0;
     uint64_t g_bytesSent = 0;
     std::vector<uint8_t> g_hostLastBody; // previous Frame, for the delta
 
@@ -2358,8 +2743,8 @@ namespace
             bs->bTurnedOn = true;
             bs->LockSystem(-1);
             bs->timer.Start(30);
-            if (PowerManager *pm = PowerManager::GetPowerManager(1)) pm->SetBatteryPower(bs->GetEffectivePower() * 2);
-            Net().Note("host: guest battery on");
+            if (PowerManager *pm = PowerManager::GetPowerManager(ship->iShipId)) pm->SetBatteryPower(bs->GetEffectivePower() * 2);
+            Net().Note(ship->iShipId == 1 ? "host: guest battery on" : "host: own battery on (after the delay)");
         }
     }
 
@@ -2554,6 +2939,110 @@ namespace
             if (me && !me->bDestroyed && G_->GetShipManager(1)) fn();
         }
         g_runningDeferred = false;
+    }
+
+    // A ship's controls as they stood at the end of our last tick (guest: see GuestSendClicks; host: HostCheckCtl).
+    struct InputSnap
+    {
+        bool valid = false;
+        std::vector<int> sysType, sysPower;
+        std::vector<uint8_t> wPow, wAuto, drones, doors;
+        bool cloak = false, battery = false;
+    };
+    InputSnap TakeSnap(ShipManager *me);
+
+    // ---- Host: its own LEVEL controls wait too (0.10).
+    // Power bars, weapon / drone switches, autofire, doors, cloak: each is
+    // caught at the FTL function the UI's click or hotkey ends in (the same
+    // functions the guest's clicks are performed with, see SC_POWER ...),
+    // when it is called for the host's own ship from the input phase, and is
+    // performed through that function `g_fairDelayMs` later. Until then the
+    // host's screen shows the old state: the click answers late by exactly
+    // the time the guest's takes to count.
+    //
+    // The battery's switch isn't an FTL function of its own (BatteryBox's
+    // click sets the fields), so it is found the way the guest's clicks are:
+    // the battery is on after the input phase and wasn't before. It is put
+    // back as it was and pressed again later (HostPressBattery).
+    //
+    // Whatever else changes on the host's own controls during the input
+    // phase without having passed one of those functions is logged once per
+    // kind (`host: control changed without being held: ...`): a UI path this
+    // doesn't know yet.
+    struct HostCtl
+    {
+        InputSnap snap;
+        bool battery = false;
+        TimerHelper battTimer;
+        int battLock = 0;
+        std::pair<int, int> pmBattery;
+    };
+    HostCtl g_hostCtl;
+    std::set<std::string> g_hostCtlNoted;
+    int g_held = 0;
+
+    bool HostOwnSystem(ShipSystem *sys)
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        return me && !me->bDestroyed && std::find(me->vSystemList.begin(), me->vSystemList.end(), sys) != me->vSystemList.end();
+    }
+    bool HostOwnDoor(Door *d)
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        return me && !me->bDestroyed && std::find(me->ship.vDoorList.begin(), me->ship.vDoorList.end(), d) != me->ship.vDoorList.end();
+    }
+    Drone *HostOwnDrone(Drone *d)
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        DroneSystem *ds = me && !me->bDestroyed ? me->droneSystem : nullptr;
+        return ds && std::find(ds->drones.begin(), ds->drones.end(), d) != ds->drones.end() ? d : nullptr;
+    }
+    // Is this call the host player's own doing (input phase), in a fight where orders are held?
+    bool HostHolds() { return IsHostFight() && g_pvpInputPhase && !g_pvpInGameLoop && !g_runningDeferred && g_fairDelayMs >= 10 && g_link == LINK_OK; }
+
+    void HostTakeCtl()
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        g_hostCtl = HostCtl();
+        if (!me || me->bDestroyed) return;
+        g_hostCtl.snap = TakeSnap(me);
+        if (BatterySystem *bs = me->batterySystem)
+        {
+            g_hostCtl.battery = bs->bTurnedOn;
+            g_hostCtl.battTimer = bs->timer;
+            g_hostCtl.battLock = bs->iLockCount;
+        }
+        if (PowerManager *pm = PowerManager::GetPowerManager(0)) g_hostCtl.pmBattery = pm->batteryPower;
+    }
+
+    // Host, just before FTL's update: what did the input phase change?
+    void HostCheckCtl()
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        if (!me || me->bDestroyed || !g_hostCtl.snap.valid || g_fairDelayMs < 10 || g_link != LINK_OK) return;
+        BatterySystem *bs = me->batterySystem;
+        if (bs && bs->bTurnedOn && !g_hostCtl.battery)
+        {
+            bs->bTurnedOn = false;
+            bs->timer = g_hostCtl.battTimer;
+            bs->iLockCount = g_hostCtl.battLock;
+            if (PowerManager *pm = PowerManager::GetPowerManager(0)) pm->batteryPower = g_hostCtl.pmBattery;
+            if (HostDefer([]() { if (ShipManager *m = G_->GetShipManager(0)) HostPressBattery(m); })) ++g_held;
+        }
+        InputSnap now = TakeSnap(me);
+        const InputSnap &was = g_hostCtl.snap;
+        if (now.sysType != was.sysType || now.wPow.size() != was.wPow.size() || now.drones.size() != was.drones.size() || now.doors.size() != was.doors.size()) return;
+        auto note = [](const std::string &what)
+        {
+            if (g_hostCtlNoted.insert(what).second) Net().Note("host: control changed without being held: " + what + " (a UI path the fair delay doesn't catch yet)");
+        };
+        for (size_t i = 0; i < now.sysPower.size(); ++i)
+            if (now.sysPower[i] != was.sysPower[i] && now.sysType[i] != 3 && now.sysType[i] != 4) note("power of system type " + std::to_string(now.sysType[i]));
+        if (now.wPow != was.wPow) note("weapon power");
+        if (now.wAuto != was.wAuto) note("weapon autofire");
+        if (now.drones != was.drones) note("drone power");
+        if (now.doors != was.doors) note("door");
+        if (now.cloak != was.cloak) note("cloak");
     }
 
     void HostApplySysCmd(pvp::Reader &r)
@@ -2990,7 +3479,8 @@ namespace
         ShipManager *s1 = G_->GetShipManager(1);
         if (!s0 || !s1) return;
         pvp::Writer w(MsgType::Frame);
-        w.U64(pvp::NowMs()).U32(g_ackSeq).U8(g_hostRosterDone ? 1 : 0).U32(g_hostIntentTaken);
+        w.U64(pvp::NowMs()).U32(g_ackSeq).U8(g_hostRosterDone ? 1 : 0).U32(g_hostIntentTaken).U32(g_cmdSeen).U32(g_fightId);
+        WriteEnv(w, HostEnv());
         RegisterDroneCrew(s0, g_ownIds);
         RegisterDroneCrew(s1, g_theirIds);
         WriteShipState(w, s0, 0, g_ownIds);
@@ -3074,6 +3564,9 @@ namespace
         uint32_t ack = 0;      // newest click (SysCmd sequence number) the host had applied
         bool rosterDone = false; // the host has our roster and starting controls
         uint32_t intentTaken = 0; // ... taken from our Intent with this number
+        uint32_t cmdSeen = 0;     // newest of our numbered commands the host has done
+        uint32_t fightId = 0;
+        EnvState env;
         std::vector<Ev> events;
         ShipStateData ship[2]; // host numbering
         std::vector<ProjState> projs;
@@ -3103,14 +3596,6 @@ namespace
     bool g_haveOffset = false;
     uint32_t g_intentSeq = 0;
     std::vector<uint8_t> g_lastIntentBody;
-    // Guest: our own ship's controls as they stood at the end of our last tick (see GuestSendClicks).
-    struct InputSnap
-    {
-        bool valid = false;
-        std::vector<int> sysType, sysPower;
-        std::vector<uint8_t> wPow, wAuto, drones, doors;
-        bool cloak = false, battery = false;
-    };
     InputSnap g_snap;
     // The starting state travels as Intent until the host has taken one; the
     // host says which (its number). What the player changed after that one
@@ -3221,6 +3706,9 @@ namespace
         f.ack = r.U32();
         f.rosterDone = r.U8() != 0;
         f.intentTaken = r.U32();
+        f.cmdSeen = r.U32();
+        f.fightId = r.U32();
+        ReadEnv(r, f.env);
         ReadShipState(r, f.ship[0]);
         ReadShipState(r, f.ship[1]);
         f.projs.resize(r.U8());
@@ -3245,7 +3733,10 @@ namespace
         raw.insert(raw.end(), body.begin(), body.end());
         pvp::Reader r(raw);
         r.Type();
-        r.U64(); r.U32(); r.U8(); r.U32();
+        r.U64(); r.U32(); r.U8(); r.U32(); r.U32(); r.U32();
+        EnvState env;
+        ReadEnv(r, env);
+        if (!r.Ok()) { why = "header / environment runs past the end"; return false; }
         ShipStateData a, b;
         ReadShipState(r, a);
         if (!r.Ok()) { why = "ship 0 state runs past the end"; return false; }
@@ -3279,6 +3770,18 @@ namespace
         FrameData f;
         if (!ParseFrame(body, f)) { Net().Note("guest: malformed Frame"); return; }
         GuestSeeHostTime(f.hostMs);
+        while (!g_unacked.empty() && g_unacked.front().first <= f.cmdSeen) g_unacked.pop_front();
+        if (f.fightId != 0 && f.fightId != g_fightId)
+        {
+            g_fightId = f.fightId;
+            Net().SetFight(2, g_fightId);
+            Net().Note("guest: this is fight #" + std::to_string(g_fightId));
+        }
+        if (g_awaitResume)
+        {
+            g_awaitResume = false;
+            LinkResume("the host's frames are back");
+        }
         if (f.rosterDone && !g_handover)
         {
             // Heard as the frame arrives, not when it is shown a buffer later.
@@ -3298,7 +3801,17 @@ namespace
             else Net().Note("guest: the host took our starting controls from Intent #" + std::to_string(f.intentTaken) + " (no record of it here)");
             g_intentSnaps.clear();
         }
-        for (const Ev &e : f.events) if (e.kind == EV_DA) g_results[e.id] = e.hit != 0;
+        for (const Ev &e : f.events)
+        {
+            if (e.kind == EV_DA)
+            {
+                g_results[e.id] = e.hit != 0;
+                if (e.fin & 1) { FinalDmg fd; fd.has = true; fd.negated = (e.fin & 2) != 0; fd.hull = e.finHull; fd.sys = e.finSys; fd.ion = e.finIon; g_final[e.id] = fd; }
+            }
+            else if (e.kind == EV_BEAMNEG) g_beamNeg.insert(((uint64_t)e.id << 8) | (uint64_t)(e.idx & 0xff));
+        }
+        if (g_final.size() > 4000) g_final.erase(g_final.begin(), std::next(g_final.begin(), 2000));
+        if (g_beamNeg.size() > 4000) g_beamNeg.clear();
         g_frames.push_back(std::move(f));
         if (g_frames.size() > 2000) g_frames.pop_front();
     }
@@ -3689,11 +4202,27 @@ namespace
         GuestZombies();
     }
 
+    // Guest: the arena's environment is the host's (see EnvState).
+    void GuestApplyEnv(const EnvState &e)
+    {
+        if ((int)e.hazard != g_envApplied) ApplyHazard(e.hazard, "guest: the host's");
+        if (WorldManager *world = G_->GetWorld())
+        {
+            // FTL's sun / pulsar flash runs on this timer: ours shows the host's.
+            world->space.flashTimer.running = e.flashRunning;
+            world->space.flashTimer.currTime = e.flashT;
+            world->space.flashTimer.currGoal = e.flashGoal;
+        }
+        for (auto &kv : playerVariables)
+            if (kv.second != 0 && IsEnvVar(kv.first)) kv.second = 0;
+        for (const auto &kv : e.vars) playerVariables[kv.first] = kv.second;
+    }
+
     void SendSysCmd(uint8_t kind, int a, int b, int c, const char *what)
     {
         pvp::Writer w(MsgType::SysCmd);
         w.U32(g_clickSeq).U8(kind).I32(a).I32(b).I32(c);
-        Net().SendGame(w.Data());
+        GuestSendCmd(w.Data());
         char buf[160];
         snprintf(buf, sizeof(buf), "guest: %s (%d, %d, %d) sent to the host", what, a, b, c);
         Net().Note(buf);
@@ -3852,7 +4381,7 @@ namespace
         // (and bumps the Intent number), so the frame shown below doesn't
         // write the host's older value back over a fresh click.
         GuestSendIntent(false);
-        if (g_haveOffset && now - g_timingSent >= 1000)
+        if (g_haveOffset && now - g_timingSent >= 250) // (also the guest's sign of life: the host pauses the fight when it hears nothing)
         {
             g_timingSent = now;
             pvp::Writer w(MsgType::Timing);
@@ -3878,6 +4407,7 @@ namespace
                     else if (e.kind == EV_POWER) GuestPower(e);
                     else if (e.kind == EV_LOCK) GuestLockdown(e);
                     else if (e.kind == EV_CREWFX) GuestCrewFx(e);
+                    else if (e.kind == EV_BEAMNEG) {} // (used from the moment it arrived, see g_beamNeg)
                     else GuestImpact(e);
                 }
                 g_shown.events.clear();
@@ -3888,6 +4418,7 @@ namespace
                 float alpha = 0.f;
                 if (next && next->hostMs > g_shown.hostMs)
                     alpha = std::max(0.f, std::min(1.f, (float)(show - (int64_t)g_shown.hostMs) / (float)(next->hostMs - g_shown.hostMs)));
+                GuestApplyEnv(g_shown.env);
                 GuestShowFrame(g_shown, next, alpha);
             }
         }
@@ -3895,6 +4426,102 @@ namespace
         // Last thing in the tick: from here until FTL's next update only the player changes our controls.
         ShipManager *me = G_->GetShipManager(0);
         g_snap = (me && !me->bDestroyed) ? TakeSnap(me) : InputSnap();
+    }
+
+    // ---- the connection under the fight (see the top of the shared state)
+    void LinkWait(const std::string &why, bool stall)
+    {
+        if (g_link != LINK_OK) return;
+        g_link = LINK_WAIT;
+        g_linkStall = stall;
+        g_linkSince = pvp::NowMs();
+        g_linkWhy = why;
+        PvpArenaLinkPause(true);
+        Net().Note("link: fight PAUSED - " + why + (stall ? " (the connection is still there)" : "; looking for the opponent again, for up to " +
+                   std::to_string(Net().GetConfig().reconnectSeconds) + " s"));
+    }
+
+    void LinkResume(const char *why)
+    {
+        if (g_link != LINK_WAIT) return;
+        g_link = LINK_OK;
+        g_awaitResume = false;
+        PvpArenaLinkPause(false);
+        Net().Note(std::string("link: fight GOES ON (") + why + ") after " + std::to_string((int)(pvp::NowMs() - g_linkSince)) + " ms paused");
+    }
+
+    void LinkOver(const std::string &why, bool won)
+    {
+        if (g_link == LINK_OVER) return;
+        g_link = LINK_OVER;
+        g_linkWon = won;
+        g_linkWhy = why;
+        g_awaitResume = false;
+        PvpArenaLinkPause(false);
+        Net().SetFight(0, 0);
+        Net().Note("link: fight OVER - " + why + (won ? " - ours by forfeit" : ""));
+    }
+
+    // A new connection that continues this fight (pvp::Session::Resumed).
+    void BeginResume()
+    {
+        ++g_reconnects;
+        g_awaitResume = true;
+        g_linkStall = false;
+        if (g_link == LINK_OK) LinkWait("reconnected", false); // (the drop itself went unnoticed: it was that quick)
+        ShipManager *me = G_->GetShipManager(0);
+        if (me) Net().SendGame(BuildLoadout(me));
+        if (IsHost())
+        {
+            g_hostLastBody.clear(); // the next Frame is a whole one
+            Net().Note("link: reconnected into fight #" + std::to_string(g_fightId) + " - waiting for the guest to say where it is");
+            return;
+        }
+        // Guest: everything that belonged to the old stream goes; what we
+        // show stays on screen until the host's frames are back.
+        g_frames.clear();
+        g_guestLastBody.clear();
+        g_deltaBroken = false;
+        g_arrivals.clear();
+        g_haveOffset = false;
+        g_lagMeasured = 0;
+        g_results.clear();
+        g_pendingVolley.clear();
+        g_armedUntil.clear();
+        g_replay = Replay();
+        // Copies of the host's projectiles: the host announces every one
+        // that is still flying again (HostResume), so ours start afresh.
+        g_ghosts.clear();
+        if (WorldManager *world = G_->GetWorld())
+        {
+            std::vector<Projectile*> &list = world->space.projectiles;
+            list.erase(std::remove_if(list.begin(), list.end(), [](Projectile *pr) { return !pr || pr->GetType() != 0; }), list.end());
+        }
+        pvp::Writer w(MsgType::Resume);
+        w.U32(g_fightId).U64(g_haveShown ? g_shown.hostMs : 0).U32((uint32_t)g_unacked.size());
+        Net().SendGame(w.Data());
+        for (const auto &c : g_unacked) Net().SendGame(c.second);
+        Net().Note("link: reconnected into fight #" + std::to_string(g_fightId) + " - told the host, " + std::to_string(g_unacked.size()) +
+                   " order(s) it hadn't confirmed sent again");
+    }
+
+    void HostResume(pvp::Reader &r)
+    {
+        uint32_t fight = r.U32();
+        uint64_t lastShown = r.U64();
+        uint32_t pending = r.U32();
+        if (!r.Ok() || fight != g_fightId)
+        {
+            Net().Note("link: the guest wants to carry on fight #" + std::to_string(fight) + ", ours is #" + std::to_string(g_fightId));
+            LinkOver("the opponent is in another fight", false);
+            return;
+        }
+        // Every projectile is announced again as it flies now (the guest threw its copies away).
+        g_hostShots.clear();
+        g_hostLastBody.clear();
+        Net().Note("link: the guest is back (it last showed host time " + std::to_string((unsigned long long)lastShown) + ", " + std::to_string(pending) +
+                   " order(s) coming again); whole frame and every flying projectile sent afresh");
+        LinkResume("the guest is back");
     }
 
     bool IsArmed(ProjectileFactory *pf)
@@ -4141,12 +4768,21 @@ namespace
 // Player input arrives outside it, which is how the guest tells a player's
 // crew order from FTL moving crew on its own.
 bool g_pvpInGameLoop = false;
+bool g_pvpInputPhase = false;
 
 // ============================================================ public
+
+bool PvpLinkPaused() { return g_link == LINK_WAIT; }
 
 std::string PvpCombatStatus()
 {
     if (!PvpArenaFighting()) return std::string();
+    if (g_link == LINK_OVER) return (g_linkWon ? "VICTORY BY FORFEIT - " : "FIGHT OVER - ") + g_linkWhy + " (Esc > Hangar for a new fight)";
+    if (g_link == LINK_WAIT)
+    {
+        int left = Net().GetConfig().reconnectSeconds - (int)((pvp::NowMs() - g_linkSince) / 1000);
+        return "PAUSED - " + g_linkWhy + (g_awaitResume ? " - catching up" : " - waiting " + std::to_string(std::max(0, left)) + " s");
+    }
     if (IsHost())
         return "HOST | shots " + std::to_string(g_shotsFired) + (g_fairDelayMs ? " | own orders +" + std::to_string(g_fairDelayMs) + " ms" : "") + " | frames " + std::to_string(g_framesSent) + " | " +
                std::to_string(g_framesSent ? (int)(g_bytesSent / g_framesSent) : 0) + " B/frame" + (g_selfCheckFails ? " | FRAME SELF-CHECK FAILED" : "");
@@ -4170,6 +4806,12 @@ std::string PvpCombatStatus()
 void PvpCombatReset()
 {
     g_started = false;
+    g_fightId = 0;
+    if (g_link == LINK_WAIT) PvpArenaLinkPause(false);
+    g_link = LINK_OK; g_linkStall = g_linkWon = g_awaitResume = false; g_linkSince = 0; g_linkWhy.clear(); g_reconnects = 0;
+    g_cmdNo = g_cmdSeen = 0; g_unacked.clear();
+    g_envApplied = -1; g_framesSkipped = 0;
+    PvpGetSession().SetFight(0, 0);
     g_loadoutSeen = false;
     g_lastComposition.clear();
     g_lastFrameSent = g_lastIntentSent = 0;
@@ -4202,6 +4844,9 @@ void PvpCombatReset()
     g_arrivals.clear(); g_lag = g_lagTarget = 0; g_bufferMs = GUEST_DELAY_START_MS; g_spreadMs = 0; g_lagUpdated = g_lagMeasured = g_timingSent = 0;
     g_intentSnaps.clear(); g_handover = false; g_hostIntentTaken = 0;
     g_hostDeferred.clear(); g_guestBufferMs = -1; g_fairDelayMs = 0;
+    g_hostCtl = HostCtl(); g_hostCtlNoted.clear(); g_held = 0;
+    g_final.clear(); g_beamNeg.clear(); g_ctxShot = 0; g_ctxRoom = -1; g_luaFn.clear(); g_luaNotedFiles.clear(); g_luaSkips = 0;
+    LuaInstallFilter();
     g_clockOffset = 0;
     g_intentSeq = 0;
     g_lastIntentBody.clear();
@@ -4258,6 +4903,17 @@ void PvpCombatTick()
     if (!g_started)
     {
         g_started = true;
+        g_linkConn = session.ConnectionNo();
+        if (IsHost())
+        {
+            g_fightId = (uint32_t)(pvp::NowMs() ^ ((uint64_t)std::rand() << 16)) | 1u;
+            session.SetFight(1, g_fightId);
+            session.Note("host: this is fight #" + std::to_string(g_fightId));
+        }
+        // The arena is open space unless the host's pvp_config.txt names a
+        // hazard; the guest follows the host's frames (GuestApplyEnv).
+        ZeroEnvVars();
+        ApplyHazard(IsHost() ? HazardFromName(session.GetConfig().hazard) : HZ_NONE, IsHost() ? "host:" : "guest (until the host says otherwise):");
         ShipManager *me = G_->GetShipManager(0);
         if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
@@ -4271,6 +4927,43 @@ void PvpCombatTick()
         }
     }
 
+    // ---- The connection under the fight.
+    if (g_link != LINK_OVER)
+    {
+        const pvp::Config &cfg = session.GetConfig();
+        uint64_t t = pvp::NowMs();
+        ShipManager *m0 = G_->GetShipManager(0), *m1 = G_->GetShipManager(1);
+        bool decided = !m0 || !m1 || m0->bDestroyed || m1->bDestroyed; // a fight that has a winner needs no line
+        if (session.PeerLeft()) LinkOver("the opponent " + (session.PeerLeftWhy().empty() ? std::string("left") : "left (" + session.PeerLeftWhy() + ")"), !decided);
+        else if (!session.IsReady())
+        {
+            if (g_link == LINK_OK && !decided) LinkWait("connection lost", false);
+            g_linkStall = false;
+            g_awaitResume = false;
+        }
+        else if (session.ConnectionNo() != g_linkConn)
+        {
+            g_linkConn = session.ConnectionNo();
+            if (session.Resumed()) BeginResume();
+            else if (!decided) LinkOver("the opponent is no longer in this fight", false);
+        }
+        else if (!g_awaitResume)
+        {
+            // Flowing = the fight's own traffic has started (the guest's Timing, the host's frames).
+            bool flowing = IsHost() ? g_guestBufferMs >= 0 : g_haveShown;
+            bool silent = cfg.stallPauseMs > 0 && flowing && session.MsSinceHeard() > (uint64_t)cfg.stallPauseMs;
+            if (silent && g_link == LINK_OK && !decided) LinkWait("nothing heard from the opponent for " + std::to_string(cfg.stallPauseMs) + " ms", true);
+            else if (!silent && g_link == LINK_WAIT && g_linkStall) LinkResume("the line is back");
+        }
+        if (g_link == LINK_WAIT && t - g_linkSince > (uint64_t)cfg.reconnectSeconds * 1000)
+            LinkOver("the connection did not come back within " + std::to_string(cfg.reconnectSeconds) + " s (no result: nobody can tell from here whose line it was)", false);
+    }
+    if (g_link == LINK_OVER)
+    {
+        while (session.PopGame(frame)) {}
+        return;
+    }
+
     while (session.PopGame(frame))
     {
         pvp::Reader r(frame);
@@ -4278,7 +4971,15 @@ void PvpCombatTick()
         if (type == MsgType::Loadout) ApplyLoadout(r);
         else if (IsHost())
         {
+            if (type == MsgType::WeaponCmd || type == MsgType::CrewOrder || type == MsgType::SysCmd)
+            {
+                // Numbered: one that arrives again after a reconnect was already done.
+                uint32_t no = r.U32();
+                if (!r.Ok() || no <= g_cmdSeen) continue;
+                g_cmdSeen = no;
+            }
             if (type == MsgType::Intent) HostApplyIntent(r);
+            else if (type == MsgType::Resume) HostResume(r);
             else if (type == MsgType::WeaponCmd) HostApplyWeaponCmd(r);
             else if (type == MsgType::CrewOrder) HostApplyCrewOrder(r);
             else if (type == MsgType::SysCmd) HostApplySysCmd(r);
@@ -4310,11 +5011,20 @@ void PvpCombatTick()
         HostTrackShots();
         HostScanProjectiles();
         Audit();
+        if (g_framesSent % 32 == 0)
+        {
+            // Scripts set these from the beacon's event; the arena's own rule stands.
+            if (g_envApplied <= HZ_NONE || g_envApplied == HZ_ASTEROIDS || g_envApplied == HZ_PULSAR) ZeroEnvVars();
+        }
         if (now - g_lastFrameSent >= FRAME_MIN_MS)
         {
             g_lastFrameSent = now;
-            HostSendFrame();
+            // A line that has stopped taking data gets no more piled on: the
+            // state waits (the next Frame carries the newest), events are kept.
+            if (session.SendBacklog() > 96 * 1024 && g_hostEvents.size() < 200) { if (++g_framesSkipped == 1) session.Note("host: the line is backed up - frames held back until it drains"); }
+            else HostSendFrame();
         }
+        HostTakeCtl(); // last thing in the tick: from here until FTL's next update only the player changes our controls
     }
     else
     {
@@ -4391,7 +5101,7 @@ HOOK_METHOD(ProjectileFactory, Fire, (std::vector<Pointf> &points, int target) -
     pvp::Writer w(MsgType::WeaponCmd);
     w.U8((uint8_t)idx).U8((uint8_t)target);
     WritePoints(w, targetShip, points);
-    Net().SendGame(w.Data());
+    GuestSendCmd(w.Data());
 }
 
 HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
@@ -4409,7 +5119,7 @@ HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
     if (idx < 0) return;
     pvp::Writer w(MsgType::WeaponCmd);
     w.U8((uint8_t)idx).U8(1).U8(0);
-    Net().SendGame(w.Data());
+    GuestSendCmd(w.Data());
 }
 
 // The same for PDS shots (0.9.4): PDSFire has its own CollisionCheck
@@ -4603,13 +5313,59 @@ HOOK_METHOD_PRIORITY(ShipManager, CollisionMoving, -1000, (Pointf start, Pointf 
 }
 
 // Host: a projectile reached its aim point and FTL resolved it -> event.
+// Damage as FTL finally applies it, after every Hyperspace hook and every
+// script (DAMAGE_AREA callbacks may change it: Multiverse's reduction armor).
+// Host: noted here (the innermost hook) and sent with the impact. Guest: the
+// replayed impact is given the host's numbers here, whatever its own copies
+// of those hooks and scripts made of it.
+namespace
+{
+    struct DmgNote { bool seen = false; int hull = 0, sys = 0, ion = 0; };
+    DmgNote g_daNote[8], g_dbNote[8];
+    int g_daDepth = 0, g_dbDepth = 0; // DamageArea / DamageBeam calls in progress (scripts call them from inside one another)
+    std::set<uint64_t> g_hostBeamNeg;
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, DamageArea, 10000, (Pointf location, Damage dmg, bool forceHit) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageArea -> Begin (PvpCombat.cpp)\n")
+    if (PvpArenaFighting() && g_daDepth >= 1 && g_daDepth <= 8)
+    {
+        if (IsHost())
+        {
+            DmgNote &n = g_daNote[g_daDepth - 1];
+            n.seen = true; n.hull = dmg.iDamage; n.sys = dmg.iSystemDamage; n.ion = dmg.iIonDamage;
+        }
+        else if (g_daDepth == 1 && g_replay.ev && g_replay.ev->kind == EV_DA && (g_replay.ev->fin & 1) && g_replay.ship == this)
+        {
+            dmg.iDamage = g_replay.ev->finHull;
+            dmg.iSystemDamage = g_replay.ev->finSys;
+            dmg.iIonDamage = g_replay.ev->finIon;
+        }
+    }
+    return super(location, dmg, forceHit);
+}
+
 HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dmg, bool forceHit) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageArea -> Begin (PvpCombat.cpp)\n")
+    if (!PvpArenaFighting()) return super(location, dmg, forceHit);
+    int depth = g_daDepth++;
+    if (depth < 8) g_daNote[depth] = DmgNote();
+    uint32_t ctxWas = g_ctxShot;
+    if (!IsHost() && depth == 0)
+    {
+        // Guest: which copy is this (for a script that rolls, see LP_HOSTROLL)?
+        Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
+        g_ctxShot = g ? g->id : 0;
+    }
+    int pre = dmg.iDamage;
     bool ret = super(location, dmg, forceHit);
+    --g_daDepth;
+    g_ctxShot = ctxWas;
     if (!IsHostFight()) return ret;
     HostShot *s = HostShotFor(CustomDamageManager::currentProjectile);
-    if (s && s->kind != PK_BEAM && !s->resulted)
+    if (s && s->kind != PK_BEAM && !s->resulted && depth == 0)
     {
         s->resulted = true;
         Ev e;
@@ -4617,8 +5373,65 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dm
         e.id = s->id;
         e.ship = iShipId;
         e.hit = ret ? 1 : 0;
+        if (depth < 8 && g_daNote[depth].seen)
+        {
+            const DmgNote &n = g_daNote[depth];
+            e.fin = 1 | ((pre > 0 && n.hull == 0) ? 2 : 0);
+            e.finHull = n.hull; e.finSys = n.sys; e.finIon = n.ion;
+        }
         g_hostEvents.push_back(e);
         AuditShot("host", iShipId, s->id, "hit", e.hit);
+    }
+    return ret;
+}
+
+// Beams run on the guest's own copy. A script that rolls for each room the
+// beam enters (reduction armor) must roll there what it rolled on the host:
+// the host says for which rooms the beam's damage was taken to 0.
+HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, 10000, (Pointf location1, Pointf location2, Damage dmg) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageBeam -> Begin (PvpCombat.cpp)\n")
+    if (IsHostFight() && g_dbDepth >= 1 && g_dbDepth <= 8)
+    {
+        DmgNote &n = g_dbNote[g_dbDepth - 1];
+        n.seen = true; n.hull = dmg.iDamage;
+    }
+    return super(location1, location2, dmg);
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, -1100, (Pointf location1, Pointf location2, Damage dmg) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageBeam -> Begin (PvpCombat.cpp)\n")
+    if (!PvpArenaFighting()) return super(location1, location2, dmg);
+    int depth = g_dbDepth++;
+    if (depth < 8) g_dbNote[depth] = DmgNote();
+    int room = ship.GetSelectedRoomId((int)location1.x, (int)location1.y, true);
+    uint32_t ctxWas = g_ctxShot;
+    int roomWas = g_ctxRoom;
+    if (!IsHost() && depth == 0)
+    {
+        Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
+        g_ctxShot = g ? g->id : 0;
+        g_ctxRoom = room;
+    }
+    int pre = dmg.iDamage;
+    bool ret = super(location1, location2, dmg);
+    --g_dbDepth;
+    g_ctxShot = ctxWas;
+    g_ctxRoom = roomWas;
+    if (IsHostFight() && depth == 0 && depth < 8 && g_dbNote[depth].seen && pre > 0 && g_dbNote[depth].hull == 0 && room >= 0)
+    {
+        HostShot *s = HostShotFor(CustomDamageManager::currentProjectile);
+        if (s && g_hostBeamNeg.insert(((uint64_t)s->id << 8) | (uint64_t)(room & 0xff)).second)
+        {
+            Ev e;
+            e.kind = EV_BEAMNEG;
+            e.id = s->id;
+            e.ship = iShipId;
+            e.idx = room;
+            g_hostEvents.push_back(e);
+            if (g_hostBeamNeg.size() > 4000) g_hostBeamNeg.clear();
+        }
     }
     return ret;
 }
@@ -4754,7 +5567,7 @@ HOOK_METHOD_PRIORITY(CrewMember, MoveToRoom, -2000, (int roomId, int slotId, boo
     if (it == g_ownIds.idOf.end()) return false;
     pvp::Writer w(MsgType::CrewOrder);
     w.U16(it->second).U8((uint8_t)currentShipId).I32(roomId).I32(slotId).U8(bForceMove ? 1 : 0);
-    Net().SendGame(w.Data());
+    GuestSendCmd(w.Data());
     char b[160];
     snprintf(b, sizeof(b), "guest: ordered crew #%u (%s) to room %d slot %d", it->second, species.c_str(), roomId, slotId);
     Net().Note(b);
@@ -4881,8 +5694,165 @@ HOOK_METHOD_PRIORITY(Fire, UpdateStartTimer, -1000, (int doorLevel) -> void)
 // Guest: before FTL's update (see PvpHooks.cpp).
 void PvpCombatPreUpdate()
 {
+    if (g_link != LINK_OK) return; // paused for the line, or over: nothing is sent, held or performed
     if (IsGuestFight()) GuestPreUpdate();
-    else if (IsHostFight()) HostRunDeferred();
+    else if (IsHostFight())
+    {
+        HostCheckCtl();
+        HostRunDeferred();
+    }
+}
+
+// ============================================================ hooks: the host's own level controls (held like its other orders)
+
+HOOK_METHOD_PRIORITY(ShipSystem, IncreasePower, -1000, (int amount, bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::IncreasePower -> Begin (PvpCombat.cpp)\n")
+    if (_shipObj.iShipId == 0 && iSystemType != 3 && iSystemType != 4 && HostHolds())
+    {
+        ShipSystem *sys = this;
+        if (HostDefer([sys, amount, force]() { if (HostOwnSystem(sys)) sys->IncreasePower(amount, force); })) { ++g_held; return true; }
+    }
+    return super(amount, force);
+}
+
+HOOK_METHOD_PRIORITY(ShipSystem, DecreasePower, -1000, (bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::DecreasePower -> Begin (PvpCombat.cpp)\n")
+    if (_shipObj.iShipId == 0 && iSystemType != 3 && iSystemType != 4 && HostHolds())
+    {
+        ShipSystem *sys = this;
+        if (HostDefer([sys, force]() { if (HostOwnSystem(sys)) sys->DecreasePower(force); })) { ++g_held; return true; }
+    }
+    return super(force);
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, PowerWeapon, -1000, (ProjectileFactory *weapon, bool userDriven, bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::PowerWeapon -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && weapon && HostHolds())
+    {
+        if (HostDefer([weapon, userDriven, force]()
+            {
+                ShipManager *me = G_->GetShipManager(0);
+                if (WeaponIndex(me, weapon) >= 0 && !weapon->powered) me->PowerWeapon(weapon, userDriven, force);
+            })) { ++g_held; return true; }
+    }
+    return super(weapon, userDriven, force);
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, DePowerWeapon, -1000, (ProjectileFactory *weapon, bool userDriven) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DePowerWeapon -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && weapon && HostHolds())
+    {
+        if (HostDefer([weapon, userDriven]()
+            {
+                ShipManager *me = G_->GetShipManager(0);
+                if (WeaponIndex(me, weapon) >= 0 && weapon->powered) me->DePowerWeapon(weapon, userDriven);
+            })) { ++g_held; return true; }
+    }
+    return super(weapon, userDriven);
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, PowerDrone, -1000, (Drone *drone, int roomId, bool userDriven, bool force) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::PowerDrone -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && drone && HostHolds())
+    {
+        if (HostDefer([drone, roomId, userDriven, force]()
+            {
+                ShipManager *me = G_->GetShipManager(0);
+                if (HostOwnDrone(drone) && !drone->powered) me->PowerDrone(drone, roomId, userDriven, force);
+            })) { ++g_held; return true; }
+    }
+    return super(drone, roomId, userDriven, force);
+}
+
+HOOK_METHOD_PRIORITY(ShipManager, DePowerDrone, -1000, (Drone *drone, bool userDriven) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DePowerDrone -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && drone && HostHolds())
+    {
+        if (HostDefer([drone, userDriven]()
+            {
+                ShipManager *me = G_->GetShipManager(0);
+                if (HostOwnDrone(drone) && drone->powered) me->DePowerDrone(drone, userDriven);
+            })) { ++g_held; return true; }
+    }
+    return super(drone, userDriven);
+}
+
+HOOK_METHOD_PRIORITY(ProjectileFactory, SetAutoFire, -1000, (bool autoFire) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ProjectileFactory::SetAutoFire -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && autoFiring != autoFire && HostHolds())
+    {
+        ProjectileFactory *pf = this;
+        if (HostDefer([pf, autoFire]() { if (WeaponIndex(G_->GetShipManager(0), pf) >= 0) pf->SetAutoFire(autoFire); })) { ++g_held; return; }
+    }
+    super(autoFire);
+}
+
+HOOK_METHOD_PRIORITY(Door, Open, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Door::Open -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && !bOpen && HostHolds())
+    {
+        Door *d = this;
+        if (HostDefer([d]() { if (HostOwnDoor(d) && !d->bOpen) d->Open(); })) { ++g_held; return; }
+    }
+    super();
+}
+
+HOOK_METHOD_PRIORITY(Door, Close, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Door::Close -> Begin (PvpCombat.cpp)\n")
+    if (iShipId == 0 && bOpen && HostHolds())
+    {
+        Door *d = this;
+        if (HostDefer([d]() { if (HostOwnDoor(d) && d->bOpen) d->Close(); })) { ++g_held; return; }
+    }
+    super();
+}
+
+HOOK_METHOD_PRIORITY(CloakingSystem, SetTurnedOn, -1000, (bool val) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CloakingSystem::SetTurnedOn -> Begin (PvpCombat.cpp)\n")
+    if (val && !bTurnedOn && _shipObj.iShipId == 0 && HostHolds())
+    {
+        if (HostDefer([]()
+            {
+                ShipManager *me = G_->GetShipManager(0);
+                CloakingSystem *cs = me ? me->cloakSystem : nullptr;
+                if (cs && !cs->bTurnedOn && cs->Ready()) cs->SetTurnedOn(true);
+            })) { ++g_held; return; }
+    }
+    super(val);
+}
+
+// Guest: no asteroids of its own in an asteroid-field arena; the host's are
+// announced like every other projectile (SpaceManager::OnLoop takes "none"
+// for an answer: FTLGame.exe 0x41cc14).
+HOOK_METHOD_PRIORITY(AsteroidGenerator, GetNextAsteroid, -1000, () -> Projectile*)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> AsteroidGenerator::GetNextAsteroid -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight()) return nullptr;
+    return super();
+}
+
+// Game speed: one speed for both players. Hyperspace's speed setting (its
+// hotkey, the console's SPEED, Multiverse's speed buttons) changes
+// CFPS::speedLevel; in an arena fight the frame is timed as if it were 0.
+// Innermost, so it also overrides Hyperspace's own hook on this function.
+HOOK_METHOD_PRIORITY(CFPS, OnLoop, 10000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CFPS::OnLoop -> Begin (PvpCombat.cpp)\n")
+    if (!PvpArenaFighting()) return super();
+    int was = speedLevel;
+    speedLevel = 0;
+    super();
+    speedLevel = was;
 }
 
 // Guest: drones don't fire on their own; their shots are the host's
