@@ -32,10 +32,26 @@ port=27015
 # 3) A virtual LAN (Tailscale, ZeroTier, Radmin VPN): use host / join above
 #    with the address the VPN gives the host.
 
-# The host's own orders (weapon aim, crew orders, teleporter...) are held for
-# as long as the guest's take to arrive (round trip + the guest's buffer), so
-# neither player is quicker. 0 switches that off.
+# The host's own orders (weapon aim, crew orders, teleporter, and since 0.10
+# also power bars, weapon / drone switches, doors, cloak, battery) are held
+# for as long as the guest's take to arrive (round trip + the guest's
+# buffer), so neither player is quicker. 0 switches that off.
 fair_delay=1
+
+# When the connection drops in the middle of a fight, both games pause and
+# look for each other again for this many seconds; the fight then goes on
+# where it stopped. After that it is over without a result. (Closing the
+# game or going back to the menu is a forfeit at once.)
+reconnect_s=60
+# Nothing heard from the opponent for this long (their game froze, the line
+# stalled): both games pause until it is back. 0 = never pause for that.
+stall_pause_ms=1500
+
+# The arena's environment. Only the HOST's setting counts; the guest gets it
+# from the host. none = open space (the default), or one of FTL's hazards for
+# both ships: asteroids, sun, pulsar, nebula, storm (ion storm: nebula and
+# half the reactor).
+hazard=none
 
 # Every PvP message is written here, for tracking down desyncs.
 log_file=pvp_netlog.txt

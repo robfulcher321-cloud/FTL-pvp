@@ -1,0 +1,1800 @@
+kind,name,status,classes
+weapon,LASER_BURST_2_A,integrated,art roll text volley
+weapon,LASER_BURST_3,integrated,art roll text volley
+weapon,LASER_BURST_5,integrated,art roll text volley
+weapon,LASER_HEAVY_1,integrated,art roll text volley
+weapon,LASER_HEAVY_2,integrated,art roll text volley
+weapon,MISSILES_3,integrated,art roll text volley
+weapon,MISSILES_BURST,integrated,art roll text volley
+weapon,MISSILES_BREACH,integrated,art roll text volley
+weapon,BEAM_LONG,integrated,art roll text volley
+weapon,BEAM_2,integrated,art roll text volley
+weapon,BEAM_3,integrated,art roll text volley
+weapon,BEAM_FIRE,integrated,art roll text volley
+weapon,BEAM_BIO,integrated,art roll text volley
+weapon,LASER_HULL_1,integrated,art roll text volley
+weapon,LASER_HULL_2,integrated,art roll text volley
+weapon,BEAM_HULL,integrated,art roll text volley
+weapon,MISSILES_HULL,integrated,art roll text volley
+weapon,ION_1,integrated,art roll text volley
+weapon,ION_2,integrated,art roll text volley
+weapon,ION_4,integrated,art roll text volley
+weapon,BOMB_1,integrated,art roll text volley
+weapon,BOMB_BREACH_2,integrated,art roll text volley
+weapon,BOMB_FIRE,integrated,art roll text volley
+weapon,BOMB_ION,integrated,art roll text volley
+weapon,BOMB_HEAL,integrated,art roll text volley
+weapon,OBSIDIAN_ARMOR_PROJ,integrated,art roll text volley
+weapon,CRYSTAL_ARMOR_PROJ_SHATTER,integrated,art roll text volley
+weapon,CRYSTAL_1,integrated,art roll text volley
+weapon,CRYSTAL_ARMOR_PROJ,integrated,art roll text volley
+weapon,LASER_BURST_1,integrated,art roll text volley
+weapon,LASER_BURST_2,integrated,art roll text volley
+weapon,LASER_BURST_2_ENEMY,integrated,art roll text volley
+weapon,LASER_BURST_2_A,integrated,art roll text volley
+weapon,LASER_BURST_3,integrated,art roll text volley
+weapon,LASER_BURST_5,integrated,art roll text volley
+weapon,LASER_BURST_8,integrated,art roll text volley
+weapon,LASER_HEAVY_1,integrated,art roll text volley
+weapon,LASER_HEAVY_2,integrated,art roll text volley
+weapon,LASER_HEAVY_3,integrated,art roll text volley
+weapon,LASER_HEAVY_CHAINGUN,integrated,art charge roll text volley
+weapon,LASER_HEAVY_PIERCE,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LASER_HULL_1,integrated,art roll text volley
+weapon,LASER_HULL_1_ENEMY,integrated,art roll text volley
+weapon,LASER_HULL_2,integrated,art roll text volley
+weapon,LASER_HULL_3,integrated,art roll text volley
+weapon,LASER_HULL_3_PLAYER,integrated,art roll text volley
+weapon,LASER_HULL_CHAINGUN,integrated,art charge roll text volley
+weapon,LASER_LIGHT,integrated,art roll text volley
+weapon,LASER_LIGHT_2,integrated,art roll text volley
+weapon,LASER_PIERCE,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LASER_PIERCE_ENEMY,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LASER_PIERCE_2,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LASER_PIERCE_2_ENEMY,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LASER_CHAINGUN,integrated,art charge roll text volley
+weapon,LASER_CHAINGUN_ENEMY,integrated,art charge roll text volley
+weapon,LASER_CHAINGUN_2,integrated,art charge roll text volley
+weapon,LASER_CHARGEGUN,integrated,art charge roll text volley
+weapon,LASER_CHARGEGUN_ENEMY,integrated,art charge roll text volley
+weapon,LASER_CHARGEGUN_2,integrated,art charge roll text volley
+weapon,LASER_CHARGEGUN_3,integrated,art charge roll text volley
+weapon,LASER_CHARGE_CHAIN,integrated,art charge roll text volley
+weapon,LASER_CHAINGUN_DAMAGE,integrated,art charge roll text volley
+weapon,LASER_FIRE,integrated,art roll text volley
+weapon,LASER_FIRE_PLAYER,integrated,art roll text volley
+weapon,LASER_STUN,integrated,art roll text volley
+weapon,LASER_FROST_1,integrated,art charge roll roomanim statboost text volley
+weapon,LASER_FROST_2,integrated,art charge roll roomanim statboost text volley
+weapon,LASER_FROST_2_PLAYER,integrated,art charge roll roomanim statboost text volley
+weapon,LASER_BIO,integrated,art roll statboost text volley
+weapon,LASER_PARTICLE,integrated,art roll text volley
+weapon,LASER_PARTICLE_2,integrated,art roll text volley
+weapon,BEAM_PARTICLE,integrated,art roll text volley
+weapon,MISSILES_PARTICLE,integrated,art roll text volley
+weapon,MISSILES_PARTICLE_PLAYER,integrated,art roll text volley
+weapon,MISSILES_ENERGY,integrated,art roll text volley
+weapon,ION_1,integrated,art roll text volley
+weapon,ION_2,integrated,art roll text volley
+weapon,ION_3,integrated,art roll text volley
+weapon,ION_4,integrated,art roll text volley
+weapon,ION_HEAVY,integrated,art roll text volley
+weapon,ION_TRI,integrated,art roll text volley
+weapon,ION_INSTANT,integrated,art lua-tag:mv-aiSystemTarget lua-tag:mv-conservative roll text volley
+weapon,ION_CHAINGUN,integrated,art charge roll text volley
+weapon,ION_CHARGEGUN,integrated,art charge roll text volley
+weapon,ION_CHARGEGUN_2,integrated,art charge roll text volley
+weapon,ION_STUN,integrated,art roll text volley
+weapon,ION_STUN_2,integrated,art roll text volley
+weapon,ION_STUN_HEAVY,integrated,art roll text volley
+weapon,ION_STUN_CHARGEGUN,integrated,art charge roll text volley
+weapon,ION_STUN_CHARGEGUN_PLAYER,integrated,art charge roll text volley
+weapon,ION_PIERCE_DISCO,integrated,art roll text volley
+weapon,ION_PIERCE_1,integrated,art roll text volley
+weapon,ION_PIERCE_2,integrated,art roll text volley
+weapon,ION_FIRE,integrated,art roll text volley
+weapon,ION_FIRE_PLAYER,integrated,art roll text volley
+weapon,ION_BIO,integrated,art roll statboost text volley
+weapon,MISSILES_1,integrated,art roll text volley
+weapon,MISSILES_1_ENEMY,integrated,art roll text volley
+weapon,MISSILES_2,integrated,art roll text volley
+weapon,MISSILES_2_ENEMY,integrated,art roll text volley
+weapon,MISSILES_3,integrated,art roll text volley
+weapon,MISSILES_3_ENEMY,integrated,art roll text volley
+weapon,MISSILES_4,integrated,art roll text volley
+weapon,MISSILES_4_ENEMY,integrated,art roll text volley
+weapon,MISSILES_BURST,integrated,art charge roll text volley
+weapon,MISSILES_BURST_ENEMY,integrated,art charge roll text volley
+weapon,MISSILES_BURST_2,integrated,art charge roll text volley
+weapon,MISSILES_BURST_2_PLAYER,integrated,art charge roll text volley
+weapon,MISSILES_BURST_2_ENEMY,integrated,art charge roll text volley
+weapon,MISSILES_CLOAK,integrated,art lua-tag:mv-stealth roll text volley
+weapon,MISSILES_CLOAK_PLAYER,integrated,art lua-tag:mv-stealth roll text volley
+weapon,MISSILES_FIRE,integrated,art roll text volley
+weapon,MISSILES_FIRE_PLAYER,integrated,art roll text volley
+weapon,MISSILES_FIRE_ENEMY,integrated,art roll text volley
+weapon,MISSILES_FREE,integrated,art roll text volley
+weapon,MISSILES_BIO,integrated,art roll statboost text volley
+weapon,MISSILES_STUN,integrated,art roll text volley
+weapon,MISSILES_STUN_ENEMY,integrated,art roll text volley
+weapon,BEAM_1,integrated,art roll text volley
+weapon,BEAM_2,integrated,art roll text volley
+weapon,BEAM_2_PLAYER,integrated,art roll text volley
+weapon,BEAM_3,integrated,art roll text volley
+weapon,BEAM_4,integrated,art roll text volley
+weapon,BEAM_LONG,integrated,art roll text volley
+weapon,BEAM_LONG_PLAYER,integrated,art roll text volley
+weapon,BEAM_LONG_2,integrated,art roll text volley
+weapon,BEAM_LONG_2_PLAYER,integrated,art roll text volley
+weapon,BEAM_SCYTHE,integrated,art roll text volley
+weapon,BEAM_CHAIN,integrated,art charge roll text volley
+weapon,BEAM_PIERCE,integrated,art roll text volley
+weapon,BEAM_FIRE,integrated,art roll text volley
+weapon,BEAM_FIRE_PIERCE,integrated,art roll text volley
+weapon,BEAM_FIRE_INSTANT,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BEAM_BREACH,integrated,art roll text volley
+weapon,BEAM_HULL,integrated,art roll text volley
+weapon,BEAM_HULL_2,integrated,art roll text volley
+weapon,BEAM_MINING,integrated,art roll text volley
+weapon,BEAM_ADAPT,integrated,art charge roll text volley
+weapon,BEAM_ADAPT_2,integrated,art charge roll text volley
+weapon,BEAM_BIO,integrated,art roll statboost text volley
+weapon,BEAM_BIO_CHAIN,integrated,art charge roll statboost text volley
+weapon,BEAM_STUN,integrated,art roll text volley
+weapon,BEAM_GUILLOTINE,integrated,art roll statboost text volley
+weapon,BEAM_GUILLOTINE_PLAYER,integrated,art roll statboost text volley
+weapon,FOCUS_1,integrated,art roll text volley
+weapon,FOCUS_2,integrated,art roll text volley
+weapon,FOCUS_3,integrated,art roll text volley
+weapon,FOCUS_CHAIN,integrated,art charge roll text volley
+weapon,FOCUS_CHAIN_ENEMY,integrated,art charge roll text volley
+weapon,FOCUS_BIO,integrated,art roll statboost text volley
+weapon,BOMB_1,integrated,art roll text volley
+weapon,BOMB_1_ENEMY,integrated,art roll text volley
+weapon,BOMB_BREACH_1,integrated,art roll text volley
+weapon,BOMB_BREACH_1_ENEMY,integrated,art roll text volley
+weapon,BOMB_FIRE,integrated,art roll text volley
+weapon,BOMB_FIRE_ENEMY,integrated,art roll text volley
+weapon,BOMB_FREE,integrated,art roll text volley
+weapon,BOMB_ION,integrated,art roll text volley
+weapon,BOMB_ION_ENEMY,integrated,art roll text volley
+weapon,BOMB_STUN,integrated,art roll text volley
+weapon,BOMB_STUN_ENEMY,integrated,art roll text volley
+weapon,BOMB_BIO,integrated,art roll statboost text volley
+weapon,BOMB_LOCK,integrated,art roll text volley
+weapon,BOMB_LOCK_ENEMY,integrated,art roll text volley
+weapon,BOMB_HEAL,integrated,art charge lua-tag:mv-conservative roll statboost text volley
+weapon,BOMB_HEAL_SYSTEM,integrated,art lua-tag:mv-aiSystemTarget lua-tag:mv-conservative roll text volley
+weapon,BOMB_HEAL_SYSTEM_STRONG,integrated,art lua-tag:mv-aiSystemTarget lua-tag:mv-conservative roll text volley
+weapon,BOMB_BUFF,integrated,art charge roll statboost text volley
+weapon,ENERGY_1,integrated,art roll text volley
+weapon,ENERGY_2,integrated,art roll text volley
+weapon,ENERGY_2_PLAYER,integrated,art roll text volley
+weapon,ENERGY_3,integrated,art roll text volley
+weapon,ENERGY_HULL,integrated,art roll text volley
+weapon,ENERGY_STUN,integrated,art roll text volley
+weapon,ENERGY_STUN_PLAYER,integrated,art roll text volley
+weapon,ENERGY_CHAINGUN,integrated,art charge roll text volley
+weapon,ENERGY_CHARGEGUN,integrated,art charge roll text volley
+weapon,ENERGY_CHARGEGUN_PLAYER,integrated,art charge roll text volley
+weapon,SHOTGUN_1,integrated,art roll text volley
+weapon,SHOTGUN_1_ENEMY,integrated,art roll text volley
+weapon,SHOTGUN_2,integrated,art roll text volley
+weapon,SHOTGUN_2_PLAYER,integrated,art roll text volley
+weapon,SHOTGUN_3,integrated,art roll text volley
+weapon,SHOTGUN_4,integrated,art roll text volley
+weapon,SHOTGUN_CHARGE,integrated,art charge roll text volley
+weapon,SHOTGUN_CHAIN,integrated,art charge roll text volley
+weapon,SHOTGUN_INSTANT,integrated,art lua-tag:mv-conservative roll text volley
+weapon,SHOTGUN_FIRE,integrated,art roll text volley
+weapon,SHOTGUN_ION,integrated,art roll text volley
+weapon,SHOTGUN_TOXIC,integrated,art roll statboost text volley
+weapon,SHOTGUN_TOXIC_PLAYER,integrated,art roll statboost text volley
+weapon,KERNEL_1,integrated,art roll text volley
+weapon,KERNEL_1_ENEMY,integrated,art roll text volley
+weapon,KERNEL_1_ELITE,integrated,art roll text volley
+weapon,KERNEL_1_ELITE_ENEMY,integrated,art roll text volley
+weapon,KERNEL_2,integrated,art roll text volley
+weapon,KERNEL_2_ENEMY,integrated,art roll text volley
+weapon,KERNEL_2_ELITE,integrated,art roll text volley
+weapon,KERNEL_2_ELITE_ENEMY,integrated,art roll text volley
+weapon,KERNEL_HEAVY,integrated,art roll text volley
+weapon,KERNEL_HEAVY_ENEMY,integrated,art roll text volley
+weapon,KERNEL_HEAVY_ELITE,integrated,art roll text volley
+weapon,KERNEL_HEAVY_ELITE_ENEMY,integrated,art roll text volley
+weapon,KERNEL_FIRE,integrated,art roll text volley
+weapon,KERNEL_FIRE_ENEMY,integrated,art roll text volley
+weapon,KERNEL_FIRE_ELITE,integrated,art roll text volley
+weapon,KERNEL_FIRE_ELITE_ENEMY,integrated,art roll text volley
+weapon,KERNEL_CHAIN,integrated,art charge roll text volley
+weapon,KERNEL_CHAIN_ENEMY,integrated,art charge roll text volley
+weapon,KERNEL_CHAIN_ELITE,integrated,art charge roll text volley
+weapon,KERNEL_CHAIN_ELITE_ENEMY,integrated,art charge roll text volley
+weapon,KERNEL_CHARGE,integrated,art charge roll text volley
+weapon,KERNEL_CHARGE_ENEMY,integrated,art charge roll text volley
+weapon,KERNEL_CHARGE_ELITE,integrated,art charge roll text volley
+weapon,KERNEL_CHARGE_ELITE_ENEMY,integrated,art charge roll text volley
+weapon,SPORE_1,integrated,art roll text volley
+weapon,SPORE_1_ENEMY,integrated,art roll text volley
+weapon,SPORE_1_ELITE,integrated,art charge roll statboost text volley
+weapon,SPORE_1_ELITE_ENEMY,integrated,art charge roll statboost text volley
+weapon,SPORE_2,integrated,art roll text volley
+weapon,SPORE_2_ENEMY,integrated,art roll text volley
+weapon,SPORE_2_ELITE,integrated,art charge roll statboost text volley
+weapon,SPORE_2_ELITE_ENEMY,integrated,art charge roll statboost text volley
+weapon,SPORE_HEAVY,integrated,art roll text volley
+weapon,SPORE_HEAVY_ENEMY,integrated,art roll text volley
+weapon,SPORE_HEAVY_ELITE,integrated,art charge roll statboost text volley
+weapon,SPORE_HEAVY_ELITE_ENEMY,integrated,art charge roll statboost text volley
+weapon,SPORE_CHAIN,integrated,art charge roll text volley
+weapon,SPORE_CHAIN_ENEMY,integrated,art charge roll text volley
+weapon,SPORE_CHAIN_ELITE,integrated,art charge roll statboost text volley
+weapon,SPORE_CHAIN_ELITE_ENEMY,integrated,art charge roll statboost text volley
+weapon,SPORE_STUN,integrated,art roll text volley
+weapon,SPORE_STUN_ENEMY,integrated,art roll text volley
+weapon,SPORE_STUN_ELITE,integrated,art charge roll statboost text volley
+weapon,SPORE_STUN_ELITE_ENEMY,integrated,art charge roll statboost text volley
+weapon,CRYSTAL_BURST_1,integrated,art roll text volley
+weapon,CRYSTAL_BURST_1_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_BURST_1_RED,integrated,art roll text volley
+weapon,CRYSTAL_BURST_1_RED_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_BURST_2,integrated,art roll text volley
+weapon,CRYSTAL_BURST_2_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_BURST_2_RED,integrated,art roll text volley
+weapon,CRYSTAL_BURST_2_RED_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_1,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_1_RED,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_2,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_2_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_2_RED,integrated,art roll text volley
+weapon,CRYSTAL_HEAVY_2_RED_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_STUN,integrated,art roll text volley
+weapon,CRYSTAL_STUN_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_STUN_RED,integrated,art roll text volley
+weapon,CRYSTAL_STUN_RED_ENEMY,integrated,art roll text volley
+weapon,CRYSTAL_SHOTGUN,integrated,art roll text volley
+weapon,CRYSTAL_SHOTGUN_RED,integrated,art roll text volley
+weapon,CRYSTAL_CHARGEGUN,integrated,art charge roll text volley
+weapon,CRYSTAL_CHARGEGUN_ENEMY,integrated,art charge roll text volley
+weapon,CRYSTAL_CHARGEGUN_RED,integrated,art charge roll text volley
+weapon,CRYSTAL_CHARGEGUN_RED_ENEMY,integrated,art charge roll text volley
+weapon,MINELAUNCHER_1,integrated,art roll text volley
+weapon,MINELAUNCHER_2,integrated,art roll text volley
+weapon,MINELAUNCHER_3,integrated,art roll text volley
+weapon,MINELAUNCHER_FREE,integrated,art roll text volley
+weapon,MINELAUNCHER_FIRE,integrated,art roll text volley
+weapon,MINELAUNCHER_BREACH,integrated,art roll text volley
+weapon,MINELAUNCHER_STUN,integrated,art roll text volley
+weapon,MINELAUNCHER_CRYSTAL,integrated,art roll text volley
+weapon,MINELAUNCHER_KERNEL,integrated,art roll text volley
+weapon,LASER_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BEAM_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,ION_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,MISSILES_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BOMB_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,ENERGY_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BEAM_BIO_CONSERVATIVE,integrated,art lua-tag:mv-conservative roll statboost text volley
+weapon,ZENITH_1,integrated,art roll text volley
+weapon,LANCE_1,integrated,art roll text volley
+weapon,BOMB_CLUSTER,integrated,art roll text volley
+weapon,BOMB_CLUSTER_ENEMY,integrated,art roll text volley
+weapon,ANCIENT_LASER,integrated,art roll text volley
+weapon,ANCIENT_LASER_2,integrated,art roll text volley
+weapon,ANCIENT_LASER_3,integrated,art roll text volley
+weapon,ANCIENT_LASER_WRECK,integrated,art roll text volley
+weapon,ANCIENT_LASER_2_WRECK,integrated,art roll text volley
+weapon,ANCIENT_MISSILES,integrated,art roll text volley
+weapon,ANCIENT_BOMB,integrated,art roll text volley
+weapon,ANCIENT_BOMB_ENEMY,integrated,art roll text volley
+weapon,ANCIENT_MINELAUNCHER,integrated,art roll text volley
+weapon,ANCIENT_BEAM,integrated,art roll text volley
+weapon,ANCIENT_BEAM_2,integrated,art roll text volley
+weapon,ANCIENT_BEAM_3,integrated,art roll text volley
+weapon,ANCIENT_HAVOC,integrated,art roll text volley
+weapon,ANCIENT_FOCUS,integrated,art roll text volley
+weapon,ANCIENT_FOCUS_2,integrated,art roll text volley
+weapon,ANCIENT_FOCUS_2_ENEMY,integrated,art roll text volley
+weapon,ANCIENT_ION_1,integrated,art roll text volley
+weapon,ANCIENT_ION_2,integrated,art roll text volley
+weapon,ANCIENT_STUN,integrated,art roll text volley
+weapon,ROYAL_LASER_3,integrated,art roll text volley
+weapon,ROYAL_BEAM_3,integrated,art roll text volley
+weapon,ROYAL_HAVOC,integrated,art roll text volley
+weapon,ROYAL_FOCUS,integrated,art roll text volley
+weapon,ROYAL_MISSILES,integrated,art roll text volley
+weapon,ROYAL_BOMB,integrated,art roll text volley
+weapon,ROYAL_ION_2,integrated,art roll text volley
+weapon,ANCIENT_ARTILLERY,integrated,art roll text volley
+weapon,ROYAL_ARTILLERY,integrated,art roll text volley
+weapon,ARTILLERY_ANCIENT_A,integrated,art roll text volley
+weapon,ARTILLERY_ANCIENT_B,integrated,art roll text volley
+weapon,ARTILLERY_ANCIENT_C,integrated,art roll text volley
+weapon,ARTILLERY_WITHER,integrated,art roll text volley
+weapon,ARBITER,integrated,art roll text volley
+weapon,PRIME_LASER,integrated,art roll text volley
+weapon,PRIME_LASER_DESYNC,integrated,art roll text volley
+weapon,DRONE_LASER_PRIME,integrated,art roll text volley
+weapon,DRONE_BEAM_PRIME,integrated,art roll text volley
+weapon,AWESOME_LASER_RED,integrated,art roll text volley
+weapon,AWESOME_LASER_BLUE,integrated,art roll text volley
+weapon,AWESOME_LASER_GREEN,integrated,art roll text volley
+weapon,AWESOME_LASER_YELLOW,integrated,art roll text volley
+weapon,AWESOME_LASER_PINK,integrated,art roll text volley
+weapon,AWESOME_LASER_BLACK,integrated,art roll text volley
+weapon,BEAM_REPAIR,integrated,art lua-tag:mv-conservative roll text volley
+weapon,CRASH_LASER,integrated,art charge roll roomanim spawncrew statboost text volley
+weapon,BEAM_HARDSCIFI,integrated,art roll text volley
+weapon,LASER_BURST_SYLVAN,integrated,art roll text volley
+weapon,LASER_BURST_SYLVAN_DELAY,integrated,art roll text volley
+weapon,LASER_BURST_5_SYLVAN,integrated,art roll text volley
+weapon,BEAM_4_SYLVAN,integrated,art roll text volley
+weapon,SHOTGUN_GOLD_3,integrated,art roll text volley
+weapon,BA_LASER_ARTILLERY_2,integrated,art roll text volley
+weapon,HORSE_GUN,integrated,art roll text volley
+weapon,MISSILES_ROCK,integrated,art roll text volley
+weapon,LASER_BISHOP,integrated,art roll text volley
+weapon,ION_PIERCE_CHAIN,integrated,art charge roll text volley
+weapon,LASER_FIRE_SPECIAL,integrated,art roll text volley
+weapon,BOMB_CHERRI,integrated,art charge roll text volley
+weapon,LASER_CHAINGUN_GOLD,integrated,art charge roll text volley
+weapon,LASER_CHAINGUN_GOLD_PLAYER,integrated,art charge roll text volley
+weapon,SALT_LAUNCHER,integrated,art charge roll spawncrew statboost text volley
+weapon,SALT_LAUNCHER_ENEMY,integrated,art roll text volley
+weapon,SHOTGUN_GOLD,integrated,art roll text volley
+weapon,BEAM_SHELL,integrated,art roll text volley
+weapon,BEAM_MADNESS,integrated,art lua-tag:mv-prideBeam roll spawncrew statboost text volley
+weapon,BEAM_MADNESS_CHAOS,integrated,art roll spawncrew statboost text volley
+weapon,BEAM_MADNESS_ELITE,integrated,art charge roll spawncrew statboost text volley
+weapon,BEAM_MADNESS_VISION,integrated,art charge roll spawncrew statboost text volley
+weapon,ARTILLERY_MADNESS,integrated,art roll spawncrew statboost text volley
+weapon,ARTILLERY_MADNESS_ELITE,integrated,art roll text volley
+weapon,ARTILLERY_MADNESS_VISION,integrated,art roll text volley
+weapon,ZOLTAN_DELETER,integrated,art charge roll spawncrew statboost text volley
+weapon,GATLING_VERSION1,integrated,art charge roll text volley
+weapon,GATLING_VERSION2,integrated,art charge roll text volley
+weapon,GATLING_VERSION3,integrated,art charge roll text volley
+weapon,GATLING_VERSION4,integrated,art charge roll text volley
+weapon,GATLING_VERSION5,integrated,art charge roll text volley
+weapon,GATLING_VERSION6,integrated,art charge roll text volley
+weapon,GATLING_VERSION7,integrated,art charge roll text volley
+weapon,GATLING_VERSION8,integrated,art charge roll text volley
+weapon,GATLING,integrated,art charge roll text volley
+weapon,GATLING_SYLVAN,integrated,art charge roll text volley
+weapon,GATLING_SYLVAN_HONOR,integrated,art charge roll text volley
+weapon,GATLING_ANCIENT,integrated,art roll text volley
+weapon,PART_GATLING_BARREL,integrated,art text volley
+weapon,PART_GATLING_BASE,integrated,art text volley
+weapon,LOOT_UNION_1,integrated,art roll text volley
+weapon,LOOT_UNION_2,integrated,art roll text volley
+weapon,LOOT_MILITIA_1,integrated,art roll text volley
+weapon,LOOT_FEDERATION_1,integrated,art roll text volley
+weapon,LOOT_FEDERATION_2,integrated,art roll text volley
+weapon,LOOT_REBEL_1,integrated,art charge roll text volley
+weapon,LOOT_ZOLTAN_1,integrated,art roll text volley
+weapon,LOOT_DUSKBRINGER_1,integrated,art roll text volley
+weapon,LOOT_MANTIS_1,integrated,art roll text volley
+weapon,LOOT_MANTIS_2,integrated,art roll text volley
+weapon,LOOT_FREEMANTIS_1,integrated,art roll text volley
+weapon,LOOT_FREEMANTIS_2,integrated,art roll text volley
+weapon,LOOT_ROCK_1,integrated,art roll text volley
+weapon,LOOT_LOSTSUN_1,integrated,art roll text volley
+weapon,LOOT_LOSTSUN_2,integrated,art roll text volley
+weapon,LOOT_SLUG_1,integrated,art roll statboost text volley
+weapon,LOOT_SLUG_2,integrated,art roll text volley
+weapon,LOOT_CLAN_1,integrated,art roll statboost text volley
+weapon,LOOT_LANIUS_1,integrated,art charge roll text volley
+weapon,LOOT_DYNASTY_1,integrated,art roll text volley
+weapon,LOOT_DYNASTY_2,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LOOT_SHELL_1,integrated,art roll text volley
+weapon,LOOT_SHELL_2,integrated,art roll text volley
+weapon,LOOT_LEECH_1,integrated,art roll text volley
+weapon,LOOT_COALITION_1,integrated,art lua-tag:mv-stealth roll text volley
+weapon,LOOT_CULTIST_1,integrated,art roll text volley
+weapon,LOOT_KNIGHT_1,integrated,art charge roll statboost text volley
+weapon,LOOT_MATH_1,integrated,art charge roll text volley
+weapon,LOOT_MATH_2,integrated,art roll statboost text volley
+weapon,LOOT_MATH_3,integrated,art charge roll text volley
+weapon,LOOT_MATH_4,integrated,art roll text volley
+weapon,LOOT_MATH_5,integrated,art lua-tag:mv-conservative roll text volley
+weapon,LOOT_MATH_6,integrated,art roll text volley
+weapon,LOOT_MATH_7,integrated,art lua-tag:mv-stealth roll text volley
+weapon,BEAM_BATTERY,integrated,art roll text volley
+weapon,BEAM_BATTERY_CHAOS,integrated,art roll text volley
+weapon,BEAM_QUICK,integrated,art roll text volley
+weapon,BEAM_QUICK_CHAOS,integrated,art roll text volley
+weapon,BEAM_ADAPT_3,integrated,art charge roll text volley
+weapon,BEAM_ADAPT_3_CHAOS,integrated,art charge roll text volley
+weapon,BIG_ION,integrated,art lua-tag:mv-aiSystemTarget lua-tag:mv-conservative roll text volley
+weapon,BIG_ION_CHAOS,integrated,art lua-tag:mv-aiSystemTarget lua-tag:mv-conservative roll text volley
+weapon,BOMB_CONSERVRECYCLER,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BOMB_CONSERVRECYCLER_CHAOS,integrated,art roll text volley
+weapon,BOMB_DRAIN,integrated,art charge roll statboost text volley
+weapon,BOMB_DRAIN_CHAOS,integrated,art charge roll statboost text volley
+weapon,FROST_CHARGEGUN,integrated,art charge roll roomanim statboost text volley
+weapon,FROST_CHARGEGUN_CHAOS,integrated,art charge roll spawncrew text volley
+weapon,ION_CHAIN_CHARGEGUN,integrated,art charge roll text volley
+weapon,ION_CHAIN_CHARGEGUN_CHAOS,integrated,art charge roll text volley
+weapon,MISSILES_OBSIDIAN,integrated,art roll text volley
+weapon,MISSILES_OBSIDIAN_ENEMY,integrated,art roll text volley
+weapon,MISSILES_OBSIDIAN_CHAOS,integrated,art roll text volley
+weapon,SNIPER,integrated,art lua-tag:mv-stealth roll text volley
+weapon,SNIPER_ENEMY,integrated,art lua-tag:mv-stealth roll text volley
+weapon,SNIPER_CHAOS,integrated,art roll text volley
+weapon,SHOTGUN_STEEL,integrated,art roll text volley
+weapon,SHOTGUN_STEEL_CHAOS,integrated,art roll text volley
+weapon,SLOTGUN,integrated,art roll text volley
+weapon,SLOTGUN_CHAOS,integrated,art roll text volley
+weapon,SHOTGUN_TOGGLE_FIRE,integrated,art roll text volley
+weapon,SHOTGUN_TOGGLE_ION,integrated,art roll text volley
+weapon,SHOTGUN_TOGGLE_TOXIC,integrated,art roll statboost text volley
+weapon,CHAOS_TOGGLE_FIRE,integrated,art roll text volley
+weapon,CHAOS_TOGGLE_ION,integrated,art roll text volley
+weapon,CHAOS_TOGGLE_TOXIC,integrated,art roll statboost text volley
+weapon,SHOTGUN_TOGGLE_CHAOS,integrated,art roll text volley
+weapon,SHELL_LAUNCHER,integrated,art roll text volley
+weapon,SHELL_LAUNCHER_CHAOS,integrated,art roll text volley
+weapon,UNSPOOLER,integrated,art lua-tag:mv-stealth roll text volley
+weapon,UNSPOOLER_CHAOS,integrated,art lua-tag:mv-stealth roll spawncrew text volley
+weapon,MINELAUNCHER_GIANT,integrated,art roll text volley
+weapon,MINELAUNCHER_GIANT_ENEMY,integrated,art roll text volley
+weapon,MINELAUNCHER_GIANT_CHAOS,integrated,art roll text volley
+weapon,LASER_LIGHT_CHARGEGUN,integrated,art charge roll text volley
+weapon,LASER_LIGHT_CHARGEGUN_CHAOS,integrated,art charge roll text volley
+weapon,CRYSTAL_BURST_FIRE,integrated,art roll text volley
+weapon,CRYSTAL_BURST_FIRE_CHAOS,integrated,art roll statboost text volley
+weapon,STRAWBERRY,integrated,art roll text volley
+weapon,STRAWBERRY_CHAOS,integrated,art roll text volley
+weapon,BOMB_ELITE,integrated,art charge roll spawncrew statboost text volley
+weapon,BOMB_ELITE_CHAOS,integrated,art roll spawncrew statboost text volley
+weapon,DRONE_BEAM_MINER,integrated,art roll text volley
+weapon,DRONE_BEAM_MINER_CHAOS,integrated,art roll text volley
+weapon,GASTER_BLASTER,integrated,art charge lua-tag:mv-conservative roll text volley
+weapon,GASTER_BLASTER_CHAOS,integrated,art lua-tag:mv-conservative roll text volley
+weapon,BEAM_HACK,integrated,art lua-tag:mv-hack roll text volley
+weapon,BEAM_HACK_CHAOS,integrated,art lua-tag:mv-hack roll text volley
+weapon,MODULAR_CHARGE_BASE,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_BASE_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_BASE_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_BASE_LOCKDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_BASE_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_ACCURACY,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_ACCURACY_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_ACCURACY_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_ACCURACY_LOCKDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_ACCURACY_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_FIRE,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_FIRE_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_FIRE_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_FIRE_LOCKDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_FIRE_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_HULL,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_HULL_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_HULL_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_HULL_LOCKDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_HULL_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_POWER,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_POWER_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_POWER_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_POWER_LOCKDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_POWER_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_BASE,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_BASE_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_BASE_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_BASE_LOCKDOWN,integrated,art charge roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_BASE_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_ACCURACY,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_ACCURACY_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_ACCURACY_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_ACCURACY_LOCKDOWN,integrated,art charge roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_ACCURACY_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_FIRE,integrated,art charge erosion roll roomanim text volley
+weapon,MODULAR_CHARGE_CHAOS_FIRE_BIO,integrated,art charge erosion roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_FIRE_COOLDOWN,integrated,art charge erosion roll roomanim text volley
+weapon,MODULAR_CHARGE_CHAOS_FIRE_LOCKDOWN,integrated,art charge erosion roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_FIRE_STUN,integrated,art charge erosion roll roomanim text volley
+weapon,MODULAR_CHARGE_CHAOS_HULL,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_HULL_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_HULL_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_HULL_LOCKDOWN,integrated,art charge roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_HULL_STUN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_POWER,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_POWER_BIO,integrated,art charge roll statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_POWER_COOLDOWN,integrated,art charge roll text volley
+weapon,MODULAR_CHARGE_CHAOS_POWER_LOCKDOWN,integrated,art charge roll roomanim statboost text volley
+weapon,MODULAR_CHARGE_CHAOS_POWER_STUN,integrated,art charge roll text volley
+weapon,RUSTY_LASER_BURST_2,integrated,art roll text volley
+weapon,RUSTY_LASER_BURST_3,integrated,art roll text volley
+weapon,RUSTY_LASER_BURST_5,integrated,art roll text volley
+weapon,RUSTY_LASER_HEAVY_1,integrated,art roll text volley
+weapon,RUSTY_MISSILES_1,integrated,art roll text volley
+weapon,RUSTY_MISSILES_2,integrated,art roll text volley
+weapon,RUSTY_MISSILES_3,integrated,art roll text volley
+weapon,RUSTY_MISSILES_BURST,integrated,art roll text volley
+weapon,SENTRY_NORMAL,integrated,art charge lua-tag:mv-sys-limit roll roomanim statboost text volley
+weapon,SENTRY_MIND,integrated,art charge lua-tag:mv-sys-limit roll roomanim statboost text volley
+weapon,SENTRY_HEAL,integrated,art charge lua-tag:mv-sys-limit roll roomanim statboost text volley
+weapon,SENTRY_FROST,integrated,art charge lua-tag:mv-sys-limit roll roomanim statboost text volley
+weapon,SENTRY_VAMP,integrated,art charge lua-tag:mv-sys-limit roll roomanim statboost text volley
+weapon,SENTRY_NORMAL_SURGE,integrated,art charge roll roomanim statboost text volley
+weapon,SENTRY_FROST_SURGE,integrated,art charge roll roomanim statboost text volley
+weapon,MODULE_BIO,integrated,art text volley
+weapon,MODULE_COOLDOWN,integrated,art text volley
+weapon,MODULE_LOCKDOWN,integrated,art text volley
+weapon,MODULE_PIERCE,integrated,art text volley
+weapon,MODULE_STUN,integrated,art text volley
+weapon,MODULE_ACCURACY,integrated,art text volley
+weapon,MODULE_FIRE,integrated,art text volley
+weapon,MODULE_HULL,integrated,art text volley
+weapon,MODULE_HULL_VISIBLE,integrated,art text volley
+weapon,MODULE_POWER,integrated,art text volley
+weapon,MODULAR_LASER_BASE,integrated,art roll text volley
+weapon,MODULAR_LASER_BASE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_LASER_BASE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_BASE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_BASE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_LASER_BASE_STUN,integrated,art roll text volley
+weapon,MODULAR_LASER_ACCURACY,integrated,art roll text volley
+weapon,MODULAR_LASER_ACCURACY_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_LASER_ACCURACY_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_ACCURACY_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_ACCURACY_PIERCE,integrated,art roll text volley
+weapon,MODULAR_LASER_ACCURACY_STUN,integrated,art roll text volley
+weapon,MODULAR_LASER_FIRE,integrated,art roll text volley
+weapon,MODULAR_LASER_FIRE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_LASER_FIRE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_FIRE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_FIRE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_LASER_FIRE_STUN,integrated,art roll text volley
+weapon,MODULAR_LASER_HULL,integrated,art roll text volley
+weapon,MODULAR_LASER_HULL_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_LASER_HULL_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_HULL_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_HULL_PIERCE,integrated,art roll text volley
+weapon,MODULAR_LASER_HULL_STUN,integrated,art roll text volley
+weapon,MODULAR_LASER_POWER,integrated,art roll text volley
+weapon,MODULAR_LASER_POWER_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_LASER_POWER_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_POWER_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_LASER_POWER_PIERCE,integrated,art roll text volley
+weapon,MODULAR_LASER_POWER_STUN,integrated,art roll text volley
+weapon,MODULAR_BEAM_BASE,integrated,art roll text volley
+weapon,MODULAR_BEAM_BASE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_BEAM_BASE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_BEAM_BASE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_BEAM_BASE_STUN,integrated,art roll text volley
+weapon,MODULAR_BEAM_FIRE,integrated,art roll text volley
+weapon,MODULAR_BEAM_FIRE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_BEAM_FIRE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_BEAM_FIRE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_BEAM_FIRE_STUN,integrated,art roll text volley
+weapon,MODULAR_BEAM_HULL,integrated,art roll text volley
+weapon,MODULAR_BEAM_HULL_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_BEAM_HULL_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_BEAM_HULL_PIERCE,integrated,art roll text volley
+weapon,MODULAR_BEAM_HULL_STUN,integrated,art roll text volley
+weapon,MODULAR_BEAM_POWER,integrated,art roll text volley
+weapon,MODULAR_BEAM_POWER_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_BEAM_POWER_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_BEAM_POWER_PIERCE,integrated,art roll text volley
+weapon,MODULAR_BEAM_POWER_STUN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_BASE,integrated,art roll text volley
+weapon,MODULAR_MISSILE_BASE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_MISSILE_BASE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_BASE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_BASE_STUN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_ACCURACY,integrated,art roll text volley
+weapon,MODULAR_MISSILE_ACCURACY_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_MISSILE_ACCURACY_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_ACCURACY_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_ACCURACY_STUN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_FIRE,integrated,art roll text volley
+weapon,MODULAR_MISSILE_FIRE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_MISSILE_FIRE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_FIRE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_FIRE_STUN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_HULL,integrated,art roll text volley
+weapon,MODULAR_MISSILE_HULL_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_MISSILE_HULL_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_HULL_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_HULL_STUN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_POWER,integrated,art roll text volley
+weapon,MODULAR_MISSILE_POWER_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_MISSILE_POWER_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_POWER_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_MISSILE_POWER_STUN,integrated,art roll text volley
+weapon,MODULAR_ION_BASE,integrated,art roll text volley
+weapon,MODULAR_ION_BASE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_ION_BASE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_BASE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_BASE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_ION_BASE_STUN,integrated,art roll text volley
+weapon,MODULAR_ION_ACCURACY,integrated,art roll text volley
+weapon,MODULAR_ION_ACCURACY_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_ION_ACCURACY_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_ACCURACY_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_ACCURACY_PIERCE,integrated,art roll text volley
+weapon,MODULAR_ION_ACCURACY_STUN,integrated,art roll text volley
+weapon,MODULAR_ION_FIRE,integrated,art roll text volley
+weapon,MODULAR_ION_FIRE_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_ION_FIRE_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_FIRE_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_FIRE_PIERCE,integrated,art roll text volley
+weapon,MODULAR_ION_FIRE_STUN,integrated,art roll text volley
+weapon,MODULAR_ION_HULL,integrated,art roll text volley
+weapon,MODULAR_ION_HULL_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_ION_HULL_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_HULL_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_HULL_PIERCE,integrated,art roll text volley
+weapon,MODULAR_ION_HULL_STUN,integrated,art roll text volley
+weapon,MODULAR_ION_POWER,integrated,art roll text volley
+weapon,MODULAR_ION_POWER_BIO,integrated,art roll statboost text volley
+weapon,MODULAR_ION_POWER_COOLDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_POWER_LOCKDOWN,integrated,art roll text volley
+weapon,MODULAR_ION_POWER_PIERCE,integrated,art roll text volley
+weapon,MODULAR_ION_POWER_STUN,integrated,art roll text volley
+weapon,POWER_CORE,integrated,art text volley
+weapon,SCANNER_RECON,integrated,art lua-tag:mv-conservative roll text volley
+weapon,SCANNER_BAIT,integrated,art lua-tag:mv-conservative roll spawncrew statboost text volley
+weapon,HARPOON_LAUNCHER,integrated,art charge roll statboost text volley
+weapon,CLONE_CANNON,integrated,art roll text volley
+weapon,CLONE_CANNON_BABYORCHID,integrated,art lua-tag:mv-conservative roll text volley
+weapon,CLONE_CANNON_ANCIENT,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_BIRD,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_AVATAR,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_AVATAR_ROYAL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_AUGMENTED,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_BISHOP,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CARETAKER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CLAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_COMMANDO,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CRUSADER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PALADIN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CRYSTAL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SSLG,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CULTIST,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_DEFEND,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_DUSK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ENGINEER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_TECHNICIAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_TECHNICIAN_DRONE,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ENGI,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PHANTOM,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PHANTOM_ALPHA,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_GOUL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_GOUL_ALPHA,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MARE,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MARE_ALPHA,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_WRAITH,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_WRAITH_ALPHA,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_HATCH,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_HUMAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_LANIUS,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_LIZARD,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MANTIS,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_FREEMANTIS,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MEDIC,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MONK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_INFERNUM,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ORCHID,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PRAETOR,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_VAMPWEED,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_CULTIVATOR,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_OSMIAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_OSMIAN_HOLOGRAM,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_OUTCAST,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PEACE,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PONY,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_PONYC,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_QUEEN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_RADIANT,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_RADICAL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_DEVORAK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ANURAK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_RANGER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ROCK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ROYAL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SABO,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_KNIGHT,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SENTINEL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SEPARATIST,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SHELL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SHELL_MECH,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SHELL_MEDIC,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SHELL_GUARDIAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SIREN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_HARPY,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SLUG,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_HEKTAR,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SOLDIER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_MFK,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ANGEL,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SPIDER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_SUZERAIN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_WARLORD,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_WEAVER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_WELDER,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_ZOLTAN,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_LEECH,integrated,art charge roll spawncrew statboost text volley
+weapon,CLONE_CANNON_AMPERE,integrated,art charge roll spawncrew statboost text volley
+weapon,PDS_SHOT,integrated,art roll text volley
+weapon,ASTEROID_ENEMY,integrated,art roll text volley
+weapon,DRONE_ASTEROID_DRUG,integrated,art roll text volley
+weapon,DRONE_LASER_DEFENSE,integrated,art roll text volley
+weapon,DRONE_MISSILE_DEFENSE,integrated,art roll text volley
+weapon,DRONE_ION_DEFENSE,integrated,art roll text volley
+weapon,DRONE_LASER_COMBAT,integrated,art roll text volley
+weapon,DRONE_BEAM_COMBAT,integrated,art roll text volley
+weapon,DRONE_PARTICLE_COMBAT,integrated,art roll text volley
+weapon,DRONE_PIERCE_COMBAT,integrated,art roll text volley
+weapon,DRONE_FIREBEAM_COMBAT,integrated,art roll text volley
+weapon,DRONE_HULLBEAM_COMBAT,integrated,art roll text volley
+weapon,DRONE_DEBUFF_COMBAT,integrated,art charge roll statboost text volley
+weapon,DRONE_BREACH_COMBAT,integrated,art roll text volley
+weapon,DRONE_ION_AMP_1,integrated,art roll text volley
+weapon,DRONE_ION_AMP_2,integrated,art roll text volley
+weapon,DRONE_ION_AMP_3,integrated,art roll text volley
+weapon,DRONE_ENERGY_AMP_1,integrated,art roll text volley
+weapon,DRONE_ENERGY_AMP_2,integrated,art roll text volley
+weapon,DRONE_ENERGY_AMP_3,integrated,art roll text volley
+weapon,DRONE_FOCUS_AMP_1,integrated,art roll text volley
+weapon,DRONE_FOCUS_AMP_2,integrated,art roll text volley
+weapon,DRONE_FOCUS_AMP_3,integrated,art roll text volley
+weapon,DRONE_FLAK_AMP_1,integrated,art roll text volley
+weapon,DRONE_FLAK_AMP_2,integrated,art roll text volley
+weapon,DRONE_FLAK_AMP_3,integrated,art roll text volley
+weapon,DRONE_OMNI_LASER,integrated,art roll text volley
+weapon,DRONE_BEAM_COMBAT_RANDOM,integrated,art roll text volley
+weapon,DRONE_BEAM_ENGINEER,integrated,art roll text volley
+weapon,DRONE_BIO_BEAM,integrated,art roll statboost text volley
+weapon,ANCIENT_DRONE_LASER,integrated,art roll text volley
+weapon,ROYAL_DRONE_LASER,integrated,art roll text volley
+weapon,ANCIENT_DRONE_DEFENSE,integrated,art roll text volley
+weapon,ROYAL_DRONE_DEFENSE,integrated,art roll text volley
+weapon,ANCIENT_DRONE_ION,integrated,art roll text volley
+weapon,ROYAL_DRONE_ION,integrated,art roll text volley
+weapon,ANCIENT_DRONE_MISSILES,integrated,art roll text volley
+weapon,ANCIENT_ROYAL_MISSILES,integrated,art roll text volley
+weapon,DRONE_LASER_ENGI_DEFENSE_LOOT,integrated,art roll text volley
+weapon,DRONE_AUG_FLAK_AMP_1,integrated,art roll text volley
+weapon,DRONE_AUG_FLAK_AMP_2,integrated,art roll text volley
+weapon,DRONE_AUG_FLAK_AMP_3,integrated,art roll text volley
+weapon,SYMBIONT,integrated,art text volley
+weapon,SYMBIONT_CHAOS,integrated,art text volley
+weapon,BARRAGE_FLAK,integrated,art roll text volley
+weapon,BARRAGE_LASER,integrated,art roll text volley
+weapon,BARRAGE_FIRE,integrated,art roll text volley
+weapon,BARRAGE_MELTDOWN,integrated,art roll text volley
+weapon,ARTILLERY_LASER,integrated,art roll text volley
+weapon,ARTILLERY_BEAM,integrated,art roll text volley
+weapon,ARTILLERY_BEAM_ELITE,integrated,art roll text volley
+weapon,ARTILLERY_FLAK,integrated,art roll text volley
+weapon,ARTILLERY_MINELAUNCHER,integrated,art roll text volley
+weapon,ARTILLERY_MINELAUNCHER_ENEMY,integrated,art roll text volley
+weapon,ARTILLERY_FIRE,integrated,art roll text volley
+weapon,ARTILLERY_JERRY,integrated,art roll spawncrew statboost text volley
+weapon,ARTILLERY_REBEL_LASER,integrated,art roll text volley
+weapon,ARTILLERY_REBEL_BEAM,integrated,art roll text volley
+weapon,ARTILLERY_REBEL_ION,integrated,art roll text volley
+weapon,ARTILLERY_REBEL_MISSILE,integrated,art roll text volley
+weapon,ARTILLERY_BOSSMV_LASER,integrated,art charge roll text volley
+weapon,ARTILLERY_BOSSMV_MISSILE,integrated,art charge roll text volley
+weapon,ARTILLERY_BOSSMV_BEAM,integrated,art charge roll text volley
+weapon,ARTILLERY_BOSSMV_PHASE,integrated,art roll text volley
+weapon,ARTILLERY_MFK_1,integrated,art roll text volley
+weapon,ARTILLERY_MFK_2,integrated,art roll text volley
+weapon,ARTILLERY_MFK_3,integrated,art roll text volley
+weapon,ARTILLERY_MFK_4,integrated,art roll text volley
+weapon,ARTILLERY_MFK_DYLAN,integrated,art roll text volley
+weapon,ANCIENT_DREAD,integrated,art roll text volley
+weapon,ROYAL_DREAD,integrated,art roll text volley
+weapon,ARTILLERY_BEAM_ENEMY,integrated,art roll text volley
+weapon,ARTILLERY_BOSS_2,integrated,art roll text volley
+weapon,ARTILLERY_BOSS_AUTO,integrated,art roll text volley
+weapon,ARTILLERY_AUTO_MINELAUNCHER,integrated,art roll text volley
+weapon,ARTILLERY_COALITION_CEALAFORMER,integrated,art roll text volley
+weapon,ARTILLERY_ROCK_MINIBOSS,integrated,art roll text volley
+drone,COMBAT_1,integrated,drone-space
+drone,COMBAT_2,integrated,drone-space
+drone,COMBAT_BEAM,integrated,drone-space
+drone,SHIP_REPAIR,integrated,drone-space
+drone,DEFENSE_1,integrated,drone-space
+drone,DEFENSE_2,integrated,drone-space
+drone,REPAIR,integrated,drone-crew
+drone,BATTLE,integrated,drone-crew
+drone,BOARDER,integrated,drone-boarder
+drone,SPAWN_BATTLE,integrated,drone-crew
+drone,SPAWN_BOARDER,integrated,drone-boarder
+drone,GANA_BATTLE,integrated,drone-crew
+drone,GANA_BOARDER,integrated,drone-boarder
+drone,A55_BATTLE,integrated,drone-crew
+drone,A55_BOARDER,integrated,drone-boarder
+drone,DEFENSE_PRIME,integrated,drone-space
+drone,COMBAT_PRIME,integrated,drone-space
+drone,SALT_MINER,integrated,drone-space
+drone,SALT_MINER_CHAOS,integrated,drone-space
+drone,COMBAT_ASTEROID_DRUG,integrated,drone-space
+drone,DEFENSE_1,integrated,drone-space
+drone,DEFENSE_2,integrated,drone-space
+drone,DEFENSE_3,integrated,drone-space
+drone,DEFENSE_3_PLAYER_PLAYER,integrated,drone-space
+drone,DEFENSE_1_ENEMY,integrated,drone-space
+drone,DEFENSE_2_ENEMY,integrated,drone-space
+drone,DEFENSE_3_ENEMY,integrated,drone-space
+drone,GUARDIAN_1_MISSILE,integrated,drone-space
+drone,GUARDIAN_1_DRONE,integrated,drone-space
+drone,GUARDIAN_2_MISSILE,integrated,drone-space
+drone,GUARDIAN_2_DRONE,integrated,drone-space
+drone,COMBAT_1_LASER,integrated,drone-space
+drone,COMBAT_1_BEAM,integrated,drone-space
+drone,COMBAT_2_LASER,integrated,drone-space
+drone,COMBAT_2_BEAM,integrated,drone-space
+drone,COMBAT_CONSERVATIVE_LASER,integrated,drone-space
+drone,COMBAT_CONSERVATIVE_BEAM,integrated,drone-space
+drone,ASSAULT_PARTICLE,integrated,drone-space
+drone,ASSAULT_PIERCE,integrated,drone-space
+drone,HELLRAISER_FIRE,integrated,drone-space
+drone,HELLRAISER_HULL,integrated,drone-space
+drone,HELLRAISER_FIRE_PLAYER,integrated,drone-space
+drone,HELLRAISER_HULL_PLAYER,integrated,drone-space
+drone,PEST_RAD,integrated,drone-space
+drone,PEST_DEBUFF,integrated,drone-space
+drone,PEST_RAD_ENEMY,integrated,drone-space
+drone,PEST_DEBUFF_ENEMY,integrated,drone-space
+drone,ION_1_AMP2,integrated,drone-space
+drone,ION_1_AMP2_ENEMY,integrated,drone-space
+drone,ION_1_AMP3,integrated,drone-space
+drone,ION_1_AMP3_ENEMY,integrated,drone-space
+drone,ION_1_AMP4,integrated,drone-space
+drone,ENERGY_1_AMP2,integrated,drone-space
+drone,ENERGY_1_AMP2_ENEMY,integrated,drone-space
+drone,ENERGY_1_AMP3,integrated,drone-space
+drone,ENERGY_1_AMP3_ENEMY,integrated,drone-space
+drone,ENERGY_1_AMP4,integrated,drone-space
+drone,FOCUS_1_AMP2,integrated,drone-space
+drone,FOCUS_1_AMP3,integrated,drone-space
+drone,FOCUS_1_AMP4,integrated,drone-space
+drone,FLAK_1_AMP2,integrated,drone-space
+drone,FLAK_1_AMP3,integrated,drone-space
+drone,FLAK_1_AMP4,integrated,drone-space
+drone,REPAIR,integrated,drone-crew
+drone,RECON_DEFENSE,integrated,drone-crew
+drone,RECON_BOARDER,integrated,drone-boarder
+drone,BATTLETOG_DEFEND,integrated,drone-crew
+drone,BATTLETOG_BOARDER,integrated,drone-boarder
+drone,BATTLETOG2_DEFEND,integrated,drone-crew
+drone,BATTLETOG2_BOARDER,integrated,drone-boarder
+drone,BATTLETOG2_BOARDER_SYLVAN,integrated,drone-boarder
+drone,DOCTOR_DEFENSE,integrated,drone-crew
+drone,DOCTOR_BOARDER,integrated,drone-boarder
+drone,MANNING,integrated,drone-crew
+drone,MANNING_ENEMY,integrated,drone-crew
+drone,AMPHI_COMBAT,integrated,drone-space
+drone,AMPHI_DEFENSE,integrated,drone-space
+drone,REPAIR_BOARDER,integrated,drone-boarder
+drone,SHIP_REPAIR,integrated,drone-space
+drone,SHIP_REPAIR_ENEMY,integrated,drone-space
+drone,DRONE_SHIELD,integrated,drone-space
+drone,DRONE_SHIELD_POWERLESS,integrated,drone-space
+drone,CONSTRUCTOR,integrated,drone-crew
+drone,PRODUCER,integrated,drone-crew
+drone,GRAZIER_BATTLE,integrated,drone-crew
+drone,GRAZIER_BOARDER,integrated,drone-boarder
+drone,OMNI_DRONE,integrated,drone-space
+drone,BUTLER_DEFENSE,integrated,drone-crew
+drone,BUTLER_BOARDER,integrated,drone-boarder
+drone,DIVREPAIR,integrated,drone-crew
+drone,COMBAT_RANDOM,integrated,drone-space
+drone,COMBAT_ENGINEER,integrated,drone-space
+drone,COMBAT_BIO_BEAM,integrated,drone-space
+drone,ANCIENT_COMBAT_LASER,integrated,drone-space
+drone,ANCIENT_COMBAT_LASER_2,integrated,drone-space
+drone,ROYAL_COMBAT_LASER_2,integrated,drone-space
+drone,ANCIENT_DEFENSE_1,integrated,drone-space
+drone,ANCIENT_DEFENSE_1_ENEMY,integrated,drone-space
+drone,ROYAL_DEFENSE_1,integrated,drone-space
+drone,ANCIENT_COMBAT_ION,integrated,drone-space
+drone,ROYAL_COMBAT_ION,integrated,drone-space
+drone,ANCIENT_COMBAT_MISSILE,integrated,drone-space
+drone,ROYAL_COMBAT_MISSILE,integrated,drone-space
+drone,MENDER,integrated,drone-crew
+drone,MENDERR,integrated,drone-crew
+drone,DIRECTOR,integrated,drone-crew
+drone,ATOM_DEFEND,integrated,drone-crew
+drone,ATOM_BOARDER,integrated,drone-boarder
+drone,ATOMR_DEFEND,integrated,drone-crew
+drone,ATOMR_BOARDER,integrated,drone-boarder
+drone,ROOMBA_DEFEND,integrated,drone-crew
+drone,ROOMBA_BOARDER,integrated,drone-boarder
+drone,LOOT_AUTO_1_LASER,integrated,drone-space
+drone,LOOT_AUTO_1_BEAM,integrated,drone-space
+drone,LOOT_ENGI_1,integrated,drone-space
+drone,LOOT_ENGI_2,integrated,drone-space
+drone,LOOT_SEPARATIST_1_DEFEND,integrated,drone-crew
+drone,LOOT_SEPARATIST_1_BOARDER,integrated,drone-boarder
+drone,LOOT_ESTATE_1_COMBAT,integrated,drone-space
+drone,LOOT_ESTATE_1_DEFENSE,integrated,drone-space
+drone,LOOT_AUG_1_AMP2,integrated,drone-space
+drone,LOOT_AUG_1_AMP3,integrated,drone-space
+drone,LOOT_AUG_1_AMP4,integrated,drone-space
+drone,DEFENSE_TRINITY_MISSILE,integrated,drone-space
+drone,DEFENSE_TRINITY_DRONE,integrated,drone-space
+drone,DEFENSE_TRINITY_PROJECTILE,integrated,drone-space
+drone,DEFENSE_TRINITY_CHAOS,integrated,drone-space
+drone,YINYANG_BATTLE,integrated,drone-crew
+drone,YINYANG_BOARDER,integrated,drone-boarder
+drone,YINYANG_BATTLE_CHAOS,integrated,drone-crew
+drone,YINYANG_BOARDER_CHAOS,integrated,drone-boarder
+drone,SURGEON_BATTLE,integrated,drone-crew
+drone,SURGEON_BOARDER,integrated,drone-boarder
+drone,SURGEON_BATTLE_CHAOS,integrated,drone-crew
+drone,SURGEON_BOARDER_CHAOS,integrated,drone-boarder
+drone,FOREMAN_BATTLE,integrated,drone-crew
+drone,FOREMAN_BOARDER,integrated,drone-boarder
+drone,FOREMAN_BATTLE_CHAOS,integrated,drone-crew
+drone,FOREMAN_BOARDER_CHAOS,integrated,drone-boarder
+drone,HOLODRONE_BATTLE,integrated,drone-crew
+drone,HOLODRONE_BOARDER,integrated,drone-boarder
+drone,HOLODRONE_BATTLE_CHAOS,integrated,drone-crew
+drone,HOLODRONE_BOARDER_CHAOS,integrated,drone-boarder
+drone,SYMBIONT_DEFENSE,integrated,drone-space
+drone,SYMBIONT_DEFENSE_MISSILE,integrated,drone-space
+drone,SYMBIONT_DEFENSE_DRONE,integrated,drone-space
+drone,SYMBIONT_LASER,integrated,drone-space
+drone,SYMBIONT_BEAM,integrated,drone-space
+drone,SYMBIONT_FIRE,integrated,drone-space
+drone,SYMBIONT_HULL,integrated,drone-space
+drone,SYMBIONT_ION,integrated,drone-space
+drone,SYMBIONT_ENERGY,integrated,drone-space
+drone,SYMBIONT_FOCUS,integrated,drone-space
+drone,SYMBIONT_FLAK,integrated,drone-space
+drone,SYMBIONT_OMNI,integrated,drone-space
+drone,SYMBIONT_ANCIENT_LASER,integrated,drone-space
+drone,SYMBIONT_ANCIENT_DEFENSE,integrated,drone-space
+drone,SYMBIONT_ANCIENT_ION,integrated,drone-space
+drone,SYMBIONT_ANCIENT_MISSILE,integrated,drone-space
+drone,SYMBIONT_CHAOS_DEFENSE,integrated,drone-space
+drone,SYMBIONT_CHAOS_DEFENSE_MISSILE,integrated,drone-space
+drone,SYMBIONT_CHAOS_DEFENSE_DRONE,integrated,drone-space
+drone,SYMBIONT_CHAOS_LASER,integrated,drone-space
+drone,SYMBIONT_CHAOS_BEAM,integrated,drone-space
+drone,SYMBIONT_CHAOS_FIRE,integrated,drone-space
+drone,SYMBIONT_CHAOS_HULL,integrated,drone-space
+drone,SYMBIONT_CHAOS_ION,integrated,drone-space
+drone,SYMBIONT_CHAOS_ENERGY,integrated,drone-space
+drone,SYMBIONT_CHAOS_FOCUS,integrated,drone-space
+drone,SYMBIONT_CHAOS_FLAK,integrated,drone-space
+drone,SYMBIONT_CHAOS_OMNI,integrated,drone-space
+drone,SYMBIONT_CHAOS_ANCIENT_LASER,integrated,drone-space
+drone,SYMBIONT_CHAOS_ANCIENT_DEFENSE,integrated,drone-space
+drone,SYMBIONT_CHAOS_ANCIENT_ION,integrated,drone-space
+drone,SYMBIONT_CHAOS_ANCIENT_MISSILE,integrated,drone-space
+drone,BOARDER_ION,integrated,drone-boarder
+augment,ADV_SCANNERS,not applicable,aug-nofight
+augment,ADV_SCANNERS_CLOAK,integrated,aug-script fn:ADV_SCANNERS
+augment,ANCIENT_ACTIVATOR,not applicable,aug-none
+augment,ANCIENT_COMBAT_ASB,not applicable,aug-none
+augment,ANCIENT_COMBAT_EQUALIZER,not applicable,aug-none
+augment,ANCIENT_CONSTRUCTOR,not applicable,aug-none
+augment,ANCIENT_DNA,integrated,aug-boost
+augment,ANCIENT_PREIGNITE,integrated,aug-engine aug-script fn:AUTO_COOLDOWN fn:WEAPON_PREIGNITE
+augment,ANCIENT_PROTECTANT,integrated,aug-boost aug-engine fn:SYSTEM_CASING
+augment,ANCIENT_REPLICATOR,integrated,aug-engine fn:EXPLOSIVE_REPLICATOR fn:SCRAP_COLLECTOR
+augment,ANCIENT_SHIELD,integrated,aug-engine aug-shield fn:SHIELD_RECHARGE
+augment,ANCIENT_SHIELD_PLAYER,integrated,aug-engine aug-shield fn:SHIELD_RECHARGE
+augment,ANTICOAL_AUG,integrated,aug-boost aug-engine aug-shield fn:CRYSTAL_SHARDS
+augment,ANTICOAL_AUG_CHAOS,integrated,aug-boost aug-script aug-shield
+augment,ANTI_VIRUS,not applicable,aug-none
+augment,ANURAK_PRAYER,integrated,aug-boost
+augment,ARTILLERY_ORDER,integrated,aug-engine
+augment,ASTROMETRICS,integrated,aug-script
+augment,ATM_MACHINE,not applicable,aug-none
+augment,AUTO_COOLDOWN,integrated,aug-engine aug-script
+augment,BACKUP_DNA,integrated,aug-engine
+augment,BATTERY_BOOSTER,integrated,aug-engine
+augment,BEACON_PARTS,not applicable,aug-none
+augment,BOARDER_RECOVERY,not applicable,aug-nofight
+augment,CARETAKER_BUFF,integrated,aug-boost
+augment,CHAOS,integrated,aug-boost
+augment,CHUNGUS_MAKER,integrated,aug-boost
+augment,CLOAK_FIRE,integrated,aug-engine aug-script
+augment,COMBAT_CLOAKING_JAMMER,not applicable,aug-none
+augment,COMBAT_ENGINE_JAMMER,not applicable,aug-none
+augment,COMBAT_EXPLOSIVE,not applicable,aug-none
+augment,COMBAT_HAZARD,integrated,aug-script
+augment,COMBAT_IONSTORM,not applicable,aug-none
+augment,COMBAT_OXYGEN_JAMMER,not applicable,aug-none
+augment,COMBAT_OXYGEN_UNSTABLE,not applicable,aug-none
+augment,COMBAT_PANIC_BUTTON,not applicable,aug-none
+augment,COMBAT_PILOT_JAMMER,not applicable,aug-none
+augment,COMBAT_REACTOR_JAMMER,not applicable,aug-none
+augment,COMBAT_REPAIR,not applicable,aug-none
+augment,COMBAT_SHIELDS_JAMMER,not applicable,aug-none
+augment,COMBAT_WARP_JAMMER,not applicable,aug-none
+augment,COMBAT_WEAPON_JAMMER,not applicable,aug-none
+augment,COMIC_DEVORAK,not applicable,aug-none
+augment,COMIC_TULLY,not applicable,aug-none
+augment,COMIC_WAR,not applicable,aug-none
+augment,CRATE_DRONES,not applicable,aug-none
+augment,CRATE_FUEL,not applicable,aug-none
+augment,CRATE_MISSILES,not applicable,aug-none
+augment,CRATE_SCRAP,not applicable,aug-none
+augment,CRATE_SCRAP_HUGE,not applicable,aug-none
+augment,CREW_FIREARMS,integrated,aug-boost
+augment,CREW_OXYGEN,integrated,aug-boost
+augment,CREW_STIMS,integrated,aug-boost aug-engine
+augment,CREW_STIMS_ULTRA,integrated,aug-engine fn:CREW_STIMS
+augment,CRYSTAL_ARMOR,integrated,aug-boost aug-engine fn:CRYSTAL_SHARDS
+augment,CRYSTAL_ARMOR_100,integrated,aug-boost aug-engine fn:CRYSTAL_SHARDS
+augment,CRYSTAL_ARMOR_ENEMY,integrated,aug-engine fn:CRYSTAL_SHARDS
+augment,CURA_SURGES_DAMAGE,not applicable,aug-none
+augment,CURA_SURGES_DRONES,not applicable,aug-none
+augment,CURA_SURGES_FIRE,not applicable,aug-none
+augment,DEATH_VESTS,integrated,aug-boost
+augment,DEBUG_GENERATOR,not applicable,aug-none
+augment,DEFENSE_SCRAMBLER,integrated,aug-engine
+augment,DISTRACTION_BUOY,not applicable,aug-none
+augment,DRONE_AI_ENABLED,integrated,aug-boost
+augment,DRONE_RECOVERY,not applicable,aug-nofight
+augment,EMERGENCY_DRIVE,not applicable,aug-none
+augment,ENEMY_RESIST_50,integrated,aug-engine fn:ROCK_ARMOR
+augment,ENERGY_SHIELD,integrated,aug-engine
+augment,EQUINOID_DUPLICATOR,not applicable,aug-none
+augment,EXPLOSIVE_REPLICATOR,integrated,aug-engine
+augment,EXTRA_LIFE,not applicable,aug-none
+augment,EXTRA_PREP,not applicable,aug-none
+augment,EX_ARTILLERY_TARGETING,integrated,aug-engine aug-script fn:ARTILLERY_ORDER
+augment,EX_AUTO_COOLDOWN,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,EX_BACKUP_DNA,integrated,aug-engine fn:BACKUP_DNA
+augment,EX_BATTERY_BOOSTER,not applicable,aug-none
+augment,EX_BATTERY_GENERATOR,not applicable,aug-none fn:DEBUG_GENERATOR
+augment,EX_BREACH_SEALANT,integrated,aug-engine fn:SLUG_GEL
+augment,EX_CLOAK_FIRE,integrated,aug-engine aug-script fn:CLOAK_FIRE
+augment,EX_DEFENSE_SCRAMBLER,integrated,aug-engine fn:DEFENSE_SCRAMBLER
+augment,EX_DRONE_SPEED,integrated,aug-boost
+augment,EX_EXPLOSIVE_REPLICATOR,integrated,aug-engine fn:EXPLOSIVE_REPLICATOR
+augment,EX_FIRE_EXTINGUISHERS,integrated,aug-engine fn:FIRE_EXTINGUISHERS
+augment,EX_FTL_BOOSTER,not applicable,aug-nofight fn:FTL_BOOSTER
+augment,EX_FTL_JAMMER,not applicable,aug-nofight fn:FTL_JAMMER
+augment,EX_FTL_JUMPER,not applicable,aug-nofight fn:FTL_JUMPER
+augment,EX_HACKING_STUN,integrated,aug-engine fn:HACKING_STUN
+augment,EX_ION_ARMOR,integrated,aug-engine fn:ION_ARMOR
+augment,EX_LAB_ANCIENT_ONEPUNCH,integrated,aug-boost
+augment,EX_LAB_COGNITIVE_RAGE,integrated,aug-boost
+augment,EX_LAB_CRYSTAL_SUFFOCATION,integrated,aug-boost
+augment,EX_LAB_CULTIST_MIND,integrated,aug-boost
+augment,EX_LAB_ENGI_ADAPT,integrated,aug-boost
+augment,EX_LAB_ENGI_COMBAT,integrated,aug-boost
+augment,EX_LAB_GHOST_FIRE,integrated,aug-boost
+augment,EX_LAB_LANIUS_HEALTH,integrated,aug-boost
+augment,EX_LAB_LIZARD_TECH,integrated,aug-boost
+augment,EX_LAB_MANTIS_FIRE,integrated,aug-boost
+augment,EX_LAB_MORPH_DOOR,integrated,aug-boost
+augment,EX_LAB_MORPH_HEALTH,integrated,aug-boost
+augment,EX_LAB_ORCHID_DEPRESSURIZED,integrated,aug-boost
+augment,EX_LAB_PHANTOM_SABOTAGE,integrated,aug-boost
+augment,EX_LAB_ROCK_SKIN,integrated,aug-boost
+augment,EX_LAB_SPIDER_SILK,integrated,aug-boost
+augment,EX_LAB_SPIDER_WEBS,integrated,aug-boost
+augment,EX_LAB_SUZERAIN_SLAVES,integrated,aug-boost
+augment,EX_LAB_ZOLTAN_OVERCLOCK,integrated,aug-boost
+augment,EX_LIFE_SCANNER,not applicable,aug-nofight fn:LIFE_SCANNER
+augment,EX_MEDBAY_NANO,integrated,aug-boost aug-engine fn:NANO_MEDBAY
+augment,EX_MEDBAY_RESISTANCE,integrated,aug-boost
+augment,EX_MEDBAY_SPEED,integrated,aug-boost
+augment,EX_MIND_BUFF,integrated,aug-boost
+augment,EX_MIND_IMMUNITY,integrated,aug-boost
+augment,EX_O2_MASKS,integrated,aug-boost aug-engine fn:O2_MASKS
+augment,EX_PAYLOAD_CREATOR,not applicable,aug-none fn:PAYLOAD_CREATOR
+augment,EX_PILOT_REROUTE,integrated,aug-script
+augment,EX_SHIELD_RECHARGE,integrated,aug-engine fn:SHIELD_RECHARGE
+augment,EX_TELEPORT_HEAL,integrated,aug-engine fn:TELEPORT_HEAL
+augment,EX_ZOLTAN_BYPASS,integrated,aug-engine fn:ZOLTAN_BYPASS
+augment,FEDERATION_DATABASE,not applicable,aug-none
+augment,FIRE_EXTINGUISHERS,integrated,aug-engine
+augment,FLAGSHIP_SHIELD,integrated,aug-shield
+augment,FLAGSHIP_SHIELD_FULL,integrated,aug-shield
+augment,FLARE_DISTRACTION,not applicable,aug-none
+augment,FLEET_DISTRACTION,not applicable,aug-nofight
+augment,FLEET_LURE,not applicable,aug-none
+augment,FLEET_SKIP,not applicable,aug-none
+augment,FOR_MULTIVERSE,integrated,aug-engine fn:BOARDER_RECOVERY fn:MIND_ORDER
+augment,FTL_BOOSTER,not applicable,aug-nofight
+augment,FTL_JAMMER,not applicable,aug-nofight
+augment,FTL_JUMPER,not applicable,aug-nofight
+augment,FTL_JUMPER_GOOD,not applicable,aug-nofight
+augment,FTL_JUMPER_SCANNER,not applicable,aug-nofight fn:ADV_SCANNERS fn:FTL_JUMPER
+augment,FUEL_CONSERVER,not applicable,aug-none
+augment,GAMBLING_MACHINE,not applicable,aug-none
+augment,GATLING_MAKER,not applicable,aug-none
+augment,GHOST_DUPLICATOR,not applicable,aug-none
+augment,GHOST_SPAWNER,not applicable,aug-none
+augment,GOLD_ARMOR,integrated,aug-engine fn:ROCK_ARMOR
+augment,HACKING_STUN,integrated,aug-engine
+augment,HAT_FEDORA,integrated,aug-boost
+augment,HAT_MASK,integrated,aug-boost
+augment,HAT_RANGER,integrated,aug-boost
+augment,HEKTAR_GEL,integrated,aug-boost aug-engine fn:SLUG_GEL
+augment,HULL_UNBREAKING,integrated,aug-engine fn:ROCK_ARMOR
+augment,IMMUNE,integrated,aug-boost aug-engine fn:FIRE_EXTINGUISHERS fn:FUSION_NO_BREACH fn:FUSION_NO_FIRE fn:ION_ARMOR fn:ROCK_ARMOR fn:SLUG_GEL fn:SYSTEM_CASING
+augment,INFINITE_BEANS,not applicable,aug-none
+augment,ION_ARMOR,integrated,aug-engine
+augment,JUDGE_BOON_AETHER,integrated,aug-script
+augment,JUDGE_BOON_BATTERY,integrated,aug-boost
+augment,JUDGE_BOON_CLOAKING,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,JUDGE_BOON_CLONEBAY,integrated,aug-boost
+augment,JUDGE_BOON_CRYSTAL,integrated,aug-boost
+augment,JUDGE_BOON_CRYSTALELITE,integrated,aug-boost
+augment,JUDGE_BOON_CURA,not applicable,aug-none
+augment,JUDGE_BOON_DOORS,integrated,aug-boost
+augment,JUDGE_BOON_DRONES,integrated,aug-boost
+augment,JUDGE_BOON_ENGI,integrated,aug-boost
+augment,JUDGE_BOON_ENGINES,integrated,aug-boost
+augment,JUDGE_BOON_GATLING,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,JUDGE_BOON_GHOST,integrated,aug-boost
+augment,JUDGE_BOON_HACKING,integrated,aug-boost
+augment,JUDGE_BOON_HUMAN,integrated,aug-boost
+augment,JUDGE_BOON_HUMAN_2,integrated,aug-boost
+augment,JUDGE_BOON_KIDS,integrated,aug-boost
+augment,JUDGE_BOON_LANIUS,integrated,aug-boost
+augment,JUDGE_BOON_LEECH,integrated,aug-boost
+augment,JUDGE_BOON_LIZARD,integrated,aug-boost
+augment,JUDGE_BOON_MADNESS,integrated,aug-boost
+augment,JUDGE_BOON_MANTIS,integrated,aug-boost
+augment,JUDGE_BOON_MANTIS_2,integrated,aug-boost
+augment,JUDGE_BOON_MATH,integrated,aug-boost
+augment,JUDGE_BOON_MEDBAY,integrated,aug-boost
+augment,JUDGE_BOON_MIND,integrated,aug-boost
+augment,JUDGE_BOON_MORPH,integrated,aug-boost
+augment,JUDGE_BOON_NEWGEN,integrated,aug-boost
+augment,JUDGE_BOON_OBELISK,integrated,aug-boost
+augment,JUDGE_BOON_ORCHID,integrated,aug-boost
+augment,JUDGE_BOON_OSMIAN,integrated,aug-boost
+augment,JUDGE_BOON_OXYGEN,integrated,aug-boost
+augment,JUDGE_BOON_PILOT,integrated,aug-boost
+augment,JUDGE_BOON_RENEGADE,not applicable,aug-none
+augment,JUDGE_BOON_ROCK,integrated,aug-boost
+augment,JUDGE_BOON_ROCK_2,integrated,aug-boost
+augment,JUDGE_BOON_SENTRY,integrated,aug-boost
+augment,JUDGE_BOON_SHELL,integrated,aug-boost
+augment,JUDGE_BOON_SHIELDS,integrated,aug-boost
+augment,JUDGE_BOON_SIREN,not applicable,aug-none
+augment,JUDGE_BOON_SLUG,integrated,aug-boost
+augment,JUDGE_BOON_SLUG_2,integrated,aug-boost
+augment,JUDGE_BOON_SPECIAL,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,JUDGE_BOON_SPIDER,integrated,aug-boost
+augment,JUDGE_BOON_TELEPORTER,integrated,aug-boost
+augment,JUDGE_BOON_TEMPORAL,integrated,aug-boost
+augment,JUDGE_BOON_TRANSPORT,not applicable,aug-nofight fn:FTL_JAMMER
+augment,JUDGE_BOON_UNIQUE,integrated,aug-boost
+augment,JUDGE_BOON_UNIQUEMECH,integrated,aug-boost
+augment,JUDGE_BOON_WEAPONS,integrated,aug-boost
+augment,JUDGE_BOON_ZOLTAN,integrated,aug-boost
+augment,KERNEL_REPLICATOR,integrated,aug-engine fn:EXPLOSIVE_REPLICATOR
+augment,LAB_ANCIENT_INSTALLED,not applicable,aug-none
+augment,LAB_ANCIENT_MORTAL,integrated,aug-boost
+augment,LAB_ANCIENT_NEURAL,integrated,aug-boost
+augment,LAB_ANCIENT_ONEPUNCH,integrated,aug-boost
+augment,LAB_CARETAKER_HAZARD,integrated,aug-boost
+augment,LAB_COGNITIVE_FIRE,integrated,aug-boost
+augment,LAB_COGNITIVE_INSTALLED,not applicable,aug-none
+augment,LAB_COGNITIVE_POWER,integrated,aug-boost
+augment,LAB_COGNITIVE_RAGE,integrated,aug-boost
+augment,LAB_CRYSTAL_FIRE,integrated,aug-boost
+augment,LAB_CRYSTAL_INSTALLED,not applicable,aug-none
+augment,LAB_CRYSTAL_SABOTAGE,integrated,aug-boost
+augment,LAB_CRYSTAL_SUFFOCATION,integrated,aug-boost
+augment,LAB_CULTIST_MIND,integrated,aug-boost
+augment,LAB_DEFENDER_REPAIRS,integrated,aug-boost
+augment,LAB_ENGINEER_DRONES,integrated,aug-boost
+augment,LAB_ENGI_ADAPT,integrated,aug-boost
+augment,LAB_ENGI_COMBAT,integrated,aug-boost
+augment,LAB_ENGI_EFFICIENCY,integrated,aug-boost
+augment,LAB_ENGI_INSTALLED,not applicable,aug-none
+augment,LAB_GHOST_FIRE,integrated,aug-boost
+augment,LAB_GHOST_HEALTH,integrated,aug-boost
+augment,LAB_GHOST_INSTALLED,not applicable,aug-none
+augment,LAB_GHOST_SPEED,integrated,aug-boost
+augment,LAB_GUARDIAN_DEFEND,integrated,aug-boost
+augment,LAB_HIVE_SLASH,integrated,aug-boost
+augment,LAB_HUMAN_BASIC_SACRIFICE,integrated,aug-boost
+augment,LAB_HUMAN_DIVERSE,integrated,aug-boost
+augment,LAB_HUMAN_INSTALLED,not applicable,aug-none
+augment,LAB_HUMAN_INTUITION,integrated,aug-boost
+augment,LAB_HUMAN_TEAMWORK,integrated,aug-boost
+augment,LAB_INSTALLED,not applicable,aug-none
+augment,LAB_LANIUS_HEALTH,integrated,aug-boost
+augment,LAB_LANIUS_INSTALLED,not applicable,aug-none
+augment,LAB_LANIUS_METAL,integrated,aug-boost
+augment,LAB_LANIUS_RUST,integrated,aug-boost
+augment,LAB_LEECH_DOOR,integrated,aug-boost
+augment,LAB_LEECH_INSTALLED,not applicable,aug-none
+augment,LAB_LEECH_PARASITE,integrated,aug-boost
+augment,LAB_LEECH_POWER,integrated,aug-boost
+augment,LAB_LIZARD_FIRE,integrated,aug-boost
+augment,LAB_LIZARD_INSTALLED,not applicable,aug-none
+augment,LAB_LIZARD_STRENGTH,integrated,aug-boost
+augment,LAB_LIZARD_TECH,integrated,aug-boost
+augment,LAB_MANTIS_FIRE,integrated,aug-boost
+augment,LAB_MANTIS_INSTALLED,not applicable,aug-none
+augment,LAB_MANTIS_MELEE,integrated,aug-boost
+augment,LAB_MANTIS_SPEED,integrated,aug-boost
+augment,LAB_MECH_REPAIR,integrated,aug-boost
+augment,LAB_MEDIC_OATH,integrated,aug-boost
+augment,LAB_MONK_COMBAT,integrated,aug-boost
+augment,LAB_MORPH_DOOR,integrated,aug-boost
+augment,LAB_MORPH_FIRE,integrated,aug-boost
+augment,LAB_MORPH_HEALTH,integrated,aug-boost
+augment,LAB_MORPH_INSTALLED,not applicable,aug-none
+augment,LAB_ORCHID_DEPRESSURIZED,integrated,aug-boost
+augment,LAB_ORCHID_INSTALLED,not applicable,aug-none
+augment,LAB_ORCHID_PETRIFIED,integrated,aug-boost
+augment,LAB_ORCHID_THORNS,integrated,aug-boost
+augment,LAB_ORCHID_TOTIPOTENCY,integrated,aug-boost
+augment,LAB_PHANTOM_SABOTAGE,integrated,aug-boost
+augment,LAB_ROCK_DOORS,integrated,aug-boost
+augment,LAB_ROCK_INSTALLED,not applicable,aug-none
+augment,LAB_ROCK_SKIN,integrated,aug-boost
+augment,LAB_ROCK_SPEED,integrated,aug-boost
+augment,LAB_SCIENTIST_DOT,integrated,aug-boost
+augment,LAB_SEPARATIST_HEAL,integrated,aug-boost
+augment,LAB_SHELL_INSTALLED,not applicable,aug-none
+augment,LAB_SHELL_SPEED,integrated,aug-boost
+augment,LAB_SHELL_SUFFOCATION,integrated,aug-boost
+augment,LAB_SHELL_TELEPATHY,integrated,aug-boost
+augment,LAB_SLUG_BUFF,integrated,aug-boost
+augment,LAB_SLUG_INSTALLED,not applicable,aug-none
+augment,LAB_SLUG_MIND,integrated,aug-boost
+augment,LAB_SLUG_STUN,integrated,aug-boost
+augment,LAB_SPIDER_INSTALLED,not applicable,aug-none
+augment,LAB_SPIDER_PREDATOR,integrated,aug-boost
+augment,LAB_SPIDER_SILK,integrated,aug-boost
+augment,LAB_SPIDER_WEBS,integrated,aug-boost
+augment,LAB_SUZERAIN_SLAVES,integrated,aug-boost
+augment,LAB_TECHNO_BAY,integrated,aug-boost
+augment,LAB_UPGRADE,not applicable,aug-none
+augment,LAB_VAGABOND_STABLE,integrated,aug-boost
+augment,LAB_VAMPWEED_HEAL,integrated,aug-boost
+augment,LAB_ZOLTAN_EMITTER,integrated,aug-boost
+augment,LAB_ZOLTAN_INSTALLED,not applicable,aug-none
+augment,LAB_ZOLTAN_OVERCLOCK,integrated,aug-boost
+augment,LAB_ZOLTAN_SHIELD,integrated,aug-boost
+augment,LIFE_SCANNER,not applicable,aug-nofight
+augment,LOCKED_ANCIENT_SHIELD,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SHIELD_RECHARGE
+augment,LOCKED_COAL_AUG,integrated,aug-boost aug-engine fn:CREW_STIMS fn:ROCK_ARMOR fn:SLUG_GEL
+augment,LOCKED_CREW_STIMS,integrated,aug-boost aug-engine fn:CREW_STIMS
+augment,LOCKED_CRYSTAL_ARMOR,integrated,aug-boost aug-engine fn:CRYSTAL_SHARDS
+augment,LOCKED_ELITE_STIMS,integrated,aug-boost fn:SUPER_CREW_STIMS
+augment,LOCKED_ENERGY_SHIELD,integrated,aug-engine fn:ENERGY_SHIELD
+augment,LOCKED_GLOBAL_TELEPORT,integrated,aug-boost
+augment,LOCKED_KERNEL_REPLICATOR,integrated,aug-engine fn:EXPLOSIVE_REPLICATOR
+augment,LOCKED_NANITE_GAS,integrated,aug-boost aug-engine fn:FIRE_EXTINGUISHERS fn:NANITE_GAS fn:SLUG_GEL
+augment,LOCKED_NANOBOT_DEFENSE_SYSTEM,integrated,aug-boost aug-engine fn:NANOBOT_DEFENSE_SYSTEM
+augment,LOCKED_NEWORDER,integrated,aug-boost
+augment,LOCKED_PALADIN_ARMOR,integrated,aug-engine fn:ROCK_ARMOR
+augment,LOCKED_PROTON_PACK,not applicable,aug-none fn:PROTON_PACK
+augment,LOCKED_REGEN_ARMOR,integrated,aug-engine fn:ROCK_ARMOR fn:SLUG_GEL
+augment,LOCKED_REGEN_GAS,integrated,aug-boost fn:REGEN_GAS
+augment,LOCKED_ROCK_ARMOR,integrated,aug-engine fn:ROCK_ARMOR
+augment,LOCKED_ROYAL_SHIELD,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SHIELD_RECHARGE
+augment,LOCKED_SHIP_TELEPORT,integrated,aug-boost
+augment,LOCKED_SLUG_GEL,integrated,aug-boost aug-engine fn:SLUG_GEL
+augment,LOCKED_SUPER_CREW_STIMS,integrated,aug-boost fn:SUPER_CREW_STIMS
+augment,LOCKED_SUZERAIN_CREW_STIMS,integrated,aug-boost fn:SUZERAIN_CREW_STIMS
+augment,LOCKED_SYLVAN_SHIELD,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SYLVAN_SHIELD_REWARD
+augment,LOCKED_SYLVAN_SHIELD_CONTINUITY,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SYLVAN_SHIELD_REWARD
+augment,LOCKED_SYSTEM_CASING,integrated,aug-boost aug-engine fn:SYSTEM_CASING
+augment,LOCKED_TOXIC_GAS,integrated,aug-boost fn:TOXIC_GAS
+augment,LOCKED_UNION_JACKETS,integrated,aug-boost
+augment,LOCKED_WOOD_PLATING,integrated,aug-boost aug-engine fn:ROCK_ARMOR
+augment,LOCKED_XENOPHOBIA,integrated,aug-boost
+augment,LOOT_COMPASS,not applicable,aug-none
+augment,LOSTSUN_BLESSING,not applicable,aug-none
+augment,MAGNET_ARM,not applicable,aug-none
+augment,MARKER_MFK_SURGE,not applicable,aug-none
+augment,MARKER_STAGE3_SURGE1,not applicable,aug-none
+augment,MARKER_STAGE3_SURGE2,not applicable,aug-none
+augment,MARKER_STAGE3_SURGE3,not applicable,aug-none
+augment,MEDBAY_DEFENSE,integrated,aug-boost aug-engine fn:NANO_MEDBAY
+augment,MIND_ORDER,integrated,aug-engine
+augment,MODULAR_STORE,not applicable,aug-none
+augment,MORPH_DATABASE,not applicable,aug-none
+augment,MORPH_DATABASE_ADV,not applicable,aug-none
+augment,MULTIVERSE_DRIVE,not applicable,aug-nofight fn:FTL_JUMPER_GOOD
+augment,MULTIVERSE_DRIVE_GOOD,not applicable,aug-nofight fn:FTL_BOOSTER fn:FTL_JUMPER_GOOD
+augment,MVBOSS_SPAWNER,not applicable,aug-none
+augment,NANITE_GAS,integrated,aug-boost aug-engine fn:FIRE_EXTINGUISHERS fn:SLUG_GEL
+augment,NANOBOT_DEFENSE_SYSTEM,integrated,aug-boost aug-engine
+augment,NEBULA_GASSES,not applicable,aug-none
+augment,NO_GHOST,integrated,aug-boost fn:NO_GHOST_PLAYER
+augment,NO_GHOST_PLAYER,integrated,aug-boost
+augment,NO_SUFFOCATE,integrated,aug-boost
+augment,NO_WEAPON,not applicable,aug-none
+augment,O2_MASKS,integrated,aug-engine
+augment,OBSIDIAN_ARMOR_1,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_10,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_11,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_12,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_13,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_2,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_3,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_4,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_5,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_6,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_7,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_8,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_9,integrated,aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_ION,integrated,aug-engine fn:ION_ARMOR fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_SHARD,integrated,aug-boost aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,OBSIDIAN_ARMOR_SYSTEM,integrated,aug-boost aug-engine fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,ORCHID_KIDS,not applicable,aug-none
+augment,OSMIAN_BATTERIES,integrated,aug-boost aug-engine fn:ION_ARMOR
+augment,PALADIN_ARMOR,integrated,aug-engine fn:ROCK_ARMOR
+augment,PALADIN_ARMOR_PLAYER,integrated,aug-engine fn:ROCK_ARMOR
+augment,PANDORA_BOX,not applicable,aug-none
+augment,PANDORA_BOX_ANCIENT,not applicable,aug-none
+augment,PART_GATLING_AUGMENT,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,PAYLOAD_CREATOR,not applicable,aug-none
+augment,PDS_DISABLE,not applicable,aug-none
+augment,PECULIAR_GAS,integrated,aug-boost fn:REGEN_GAS
+augment,PLEASURE_GEL,integrated,aug-boost aug-engine fn:SLUG_GEL
+augment,PRAETOR_BUFF,integrated,aug-boost
+augment,PRE_SCANNER,not applicable,aug-none
+augment,PROTON_PACK,not applicable,aug-none
+augment,QUARP_JUICE,integrated,aug-boost
+augment,RADIANT_GAS,integrated,aug-boost
+augment,RECYCLER,not applicable,aug-none
+augment,RECYCLER_REVERSE,not applicable,aug-none
+augment,REGEN_ARMOR,integrated,aug-engine fn:ROCK_ARMOR fn:SLUG_GEL
+augment,REGEN_GAS,integrated,aug-boost
+augment,REPAIR_ARM,not applicable,aug-nofight
+augment,REPAIR_HULL,not applicable,aug-nofight fn:REPAIR_ARM
+augment,RHYME_SHIELDS,integrated,aug-engine aug-shield fn:ENERGY_SHIELD
+augment,RHYME_SHIELDS_B,integrated,aug-engine aug-shield fn:ENERGY_SHIELD
+augment,RHYME_SHIELDS_C,integrated,aug-engine aug-shield fn:ENERGY_SHIELD
+augment,ROCK_ARMOR,integrated,aug-engine
+augment,ROYAL_SHIELD,integrated,aug-engine aug-shield fn:SHIELD_RECHARGE
+augment,ROYAL_SHIELD_PLAYER,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SHIELD_RECHARGE
+augment,SALT_ARMOR,integrated,aug-engine fn:ION_ARMOR fn:SYSTEM_CASING
+augment,SCRAP_COLLECTOR,not applicable,aug-nofight
+augment,SCRAP_HULL,not applicable,aug-nofight fn:SCRAP_COLLECTOR
+augment,SECTOR_SCANNER,integrated,aug-engine
+augment,SHIELD_RECHARGE,integrated,aug-engine
+augment,SHIP_ALPHA,not applicable,aug-none
+augment,SHIP_ANCIENT,not applicable,aug-none
+augment,SHIP_ANGEL,not applicable,aug-none
+augment,SHIP_AUGMENTED,not applicable,aug-none
+augment,SHIP_AUTO,not applicable,aug-none
+augment,SHIP_AUTO_FED,integrated,aug-script
+augment,SHIP_COALITION,not applicable,aug-none
+augment,SHIP_CRYSTAL,integrated,aug-engine
+augment,SHIP_CULTIST,not applicable,aug-none
+augment,SHIP_DUSKBRINGER,not applicable,aug-none
+augment,SHIP_DYNASTY,not applicable,aug-none
+augment,SHIP_ENGI,not applicable,aug-none
+augment,SHIP_FEDERATION,not applicable,aug-none
+augment,SHIP_FLAGSHIP,not applicable,aug-none
+augment,SHIP_FREEMANTIS,not applicable,aug-none
+augment,SHIP_GAMBLING,not applicable,aug-none
+augment,SHIP_GHOST,not applicable,aug-none
+augment,SHIP_GHOSTHUNTER,not applicable,aug-none
+augment,SHIP_GYGES,not applicable,aug-none
+augment,SHIP_HIVE,not applicable,aug-none
+augment,SHIP_KESTREL,not applicable,aug-none
+augment,SHIP_LANIUS,not applicable,aug-none
+augment,SHIP_LEECH,not applicable,aug-none
+augment,SHIP_LIMIT,not applicable,aug-none
+augment,SHIP_LOSTSUN,not applicable,aug-none
+augment,SHIP_MONK,not applicable,aug-none
+augment,SHIP_MORPH,not applicable,aug-none
+augment,SHIP_MULTIVERSE,not applicable,aug-none
+augment,SHIP_ORCHID,not applicable,aug-none
+augment,SHIP_OUTCAST,not applicable,aug-none
+augment,SHIP_PIRATE,not applicable,aug-none
+augment,SHIP_PLEASURE,not applicable,aug-none
+augment,SHIP_PONY,not applicable,aug-none
+augment,SHIP_PROPHET,not applicable,aug-none
+augment,SHIP_PROTOTYPE,not applicable,aug-none
+augment,SHIP_REBEL,not applicable,aug-none
+augment,SHIP_ROCK,integrated,aug-engine
+augment,SHIP_SALT,not applicable,aug-none
+augment,SHIP_SHELL,not applicable,aug-none
+augment,SHIP_SIREN,not applicable,aug-none
+augment,SHIP_SLUG,not applicable,aug-none
+augment,SHIP_SPIDER,not applicable,aug-none
+augment,SHIP_SPLICE,not applicable,aug-none
+augment,SHIP_STEALTH,integrated,aug-engine
+augment,SHIP_SYLVAN,not applicable,aug-none
+augment,SHIP_TECH,not applicable,aug-none
+augment,SHIP_TUCO,not applicable,aug-none
+augment,SHIP_TUCO_GOLD,not applicable,aug-none
+augment,SHIP_TULLY,not applicable,aug-none
+augment,SHIP_UNION,not applicable,aug-none
+augment,SHIP_VAMPWEED,not applicable,aug-none
+augment,SHIP_ZOLTAN,not applicable,aug-none
+augment,SHIP_ZOLTAN_OLD,not applicable,aug-none
+augment,SIREN_ENEMY_MC,integrated,aug-boost
+augment,SKIP_START,not applicable,aug-none
+augment,SLUG_DUPLICATOR,not applicable,aug-none
+augment,SLUG_DUPLICATOR_GHOST,not applicable,aug-none
+augment,SLUG_GEL,integrated,aug-boost aug-engine
+augment,SLUG_NARCOTICS,not applicable,aug-none
+augment,SMUGGLER_RAID_CARGO,not applicable,aug-none
+augment,SOLAR_PANELS,not applicable,aug-none
+augment,SPEED_SUITS,integrated,aug-boost
+augment,SPORE_AIR_BUFF,integrated,aug-boost
+augment,SPORE_AIR_ELITE,integrated,aug-boost
+augment,SPORE_AIR_STRONG,integrated,aug-boost
+augment,SPORE_AIR_TOXIC,integrated,aug-boost
+augment,SPORE_SHIPMENT,integrated,aug-boost
+augment,STAGE_2,not applicable,aug-none
+augment,STAGE_3,not applicable,aug-none
+augment,STORE_BEACON,not applicable,aug-none
+augment,STORE_BEACON_SUPER,not applicable,aug-none
+augment,STORE_BEACON_SYLVAN,not applicable,aug-none
+augment,STORY_TELLER,integrated,aug-boost aug-engine fn:FIRE_EXTINGUISHERS fn:SLUG_GEL
+augment,SUICIDE_BUTTON,not applicable,aug-none
+augment,SUPER_ARMOR,integrated,aug-engine fn:ION_ARMOR fn:ROCK_ARMOR fn:SYSTEM_CASING
+augment,SUPER_CREW_STIMS,integrated,aug-boost
+augment,SUZERAIN_CREW_STIMS,integrated,aug-boost
+augment,SYLVAN_SHIELD,integrated,aug-engine aug-shield fn:ENERGY_SHIELD fn:SYLVAN_SHIELD_REWARD
+augment,SYLVAN_SHIELD_CONTINUITY,integrated,aug-shield fn:SYLVAN_SHIELD_REWARD
+augment,SYLVAN_SHIELD_CONTINUITY_PROBE,integrated,aug-shield
+augment,SYLVAN_SHIELD_PRIME,integrated,aug-shield
+augment,SYLVAN_SHIELD_REWARD,integrated,aug-shield
+augment,SYSTEM_CASING,integrated,aug-engine
+augment,SYSTEM_CASING_NEW,integrated,aug-boost aug-engine fn:SYSTEM_CASING
+augment,SYSTEM_UNBREAKING,integrated,aug-engine fn:ION_ARMOR fn:SYSTEM_CASING
+augment,TASK_CONTRACT,not applicable,aug-none
+augment,TASK_CRUSH,not applicable,aug-none
+augment,TASK_DRAWING,not applicable,aug-none
+augment,TASK_DUSK,not applicable,aug-none
+augment,TASK_OUTPOST,not applicable,aug-none
+augment,TASK_PETE,not applicable,aug-none
+augment,TASK_PLUSHIE,not applicable,aug-none
+augment,TASK_SCANDAL,not applicable,aug-none
+augment,TASK_SCHOOLID,not applicable,aug-none
+augment,TASK_SHIP,not applicable,aug-none
+augment,TASK_SURVIVOR,not applicable,aug-none
+augment,TASK_TOILET,not applicable,aug-none
+augment,TASK_TORTURE,not applicable,aug-none
+augment,TASK_USB,not applicable,aug-none
+augment,TASK_WEDDING,not applicable,aug-none
+augment,TASK_WILL,not applicable,aug-none
+augment,TELEPORT_HEAL,integrated,aug-engine
+augment,TELEPORT_RECALL,integrated,aug-engine
+augment,TOXIC_GAS,integrated,aug-boost
+augment,TRINKET_SHIELD,integrated,aug-boost aug-engine fn:SHIELD_RECHARGE
+augment,TRINKET_SPEED,integrated,aug-boost fn:FTL_BOOSTER
+augment,TRINKET_WAR,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,TULLY_PRESENT,not applicable,aug-none
+augment,UNION_JACKETS,integrated,aug-boost
+augment,UPG_AETHER_ENGINES,not applicable,aug-nofight fn:FTL_BOOSTER
+augment,UPG_AETHER_PREIGNITER,integrated,aug-engine aug-script fn:AUTO_COOLDOWN fn:WEAPON_PREIGNITE
+augment,UPG_AETHER_SCANNERS,not applicable,aug-nofight fn:ADV_SCANNERS
+augment,UPG_AETHER_SHIELDS,integrated,aug-shield
+augment,UPG_AETHER_TRANSLATOR,not applicable,aug-none
+augment,UPG_ARM_DRONES,not applicable,aug-nofight fn:DRONE_RECOVERY
+augment,UPG_ARM_MAGNETIC,not applicable,aug-none fn:MAGNET_ARM
+augment,UPG_ARM_REPAIR,not applicable,aug-nofight fn:REPAIR_ARM
+augment,UPG_ARM_SCRAP,not applicable,aug-nofight fn:SCRAP_COLLECTOR
+augment,UPG_ARTILLERY_TARGETING,integrated,aug-engine aug-script fn:ARTILLERY_ORDER
+augment,UPG_BATTERY_BOOSTER,integrated,aug-engine fn:BATTERY_BOOSTER
+augment,UPG_BATTERY_GENERATOR,not applicable,aug-none fn:DEBUG_GENERATOR
+augment,UPG_CLOAK_FIRE,integrated,aug-engine aug-script fn:CLOAK_FIRE
+augment,UPG_CLONEBAY_DNA,integrated,aug-engine fn:BACKUP_DNA
+augment,UPG_DOOR_NOPHASE,integrated,aug-boost
+augment,UPG_DRONE_SPEED,integrated,aug-boost
+augment,UPG_ENGINES_JUMPER,not applicable,aug-nofight fn:FTL_JUMPER
+augment,UPG_ENGINES_PERFORMANCE,not applicable,aug-nofight fn:FTL_BOOSTER
+augment,UPG_HACK_JAMMER,not applicable,aug-nofight fn:FTL_JAMMER
+augment,UPG_HACK_STUN,integrated,aug-engine fn:HACKING_STUN
+augment,UPG_MEDBAY_NANO,integrated,aug-boost aug-engine fn:NANO_MEDBAY
+augment,UPG_MEDBAY_RESISTANCE,integrated,aug-boost
+augment,UPG_MEDBAY_SPEED,integrated,aug-boost
+augment,UPG_MIND_BUFF,integrated,aug-boost
+augment,UPG_MIND_IMMUNITY,integrated,aug-boost
+augment,UPG_MIND_KILLSWITCH,integrated,aug-boost
+augment,UPG_PILOT_REPAIR,integrated,aug-boost
+augment,UPG_PILOT_REROUTE,integrated,aug-script
+augment,UPG_SHIELDS_PERFORMANCE,integrated,aug-engine fn:SHIELD_RECHARGE
+augment,UPG_SHIELDS_STUN,integrated,aug-boost
+augment,UPG_SHIELD_ION,integrated,aug-engine fn:ION_ARMOR
+augment,UPG_TECH_BYPASS,integrated,aug-engine fn:ZOLTAN_BYPASS
+augment,UPG_TECH_EXTINGUISHERS,integrated,aug-engine fn:FIRE_EXTINGUISHERS
+augment,UPG_TECH_LIFEFORM,not applicable,aug-nofight fn:LIFE_SCANNER
+augment,UPG_TECH_RESPIRATOR,integrated,aug-boost aug-engine fn:O2_MASKS
+augment,UPG_TECH_SCRAMBLER,integrated,aug-engine fn:DEFENSE_SCRAMBLER
+augment,UPG_TECH_SCRAMBLER_ENEMY,integrated,aug-engine fn:DEFENSE_SCRAMBLER
+augment,UPG_TECH_SEALANT,integrated,aug-engine fn:SLUG_GEL
+augment,UPG_TELEPORTER_HEAL,integrated,aug-engine fn:TELEPORT_HEAL
+augment,UPG_TELEPORTER_POWER,not applicable,aug-none
+augment,UPG_WEAPONS_PERFORMANCE,integrated,aug-engine aug-script fn:AUTO_COOLDOWN
+augment,UPG_WEAPONS_REPLICATOR,integrated,aug-engine fn:EXPLOSIVE_REPLICATOR
+augment,WEAPON_PREIGNITE,integrated,aug-engine
+augment,WOOD_PLATING,integrated,aug-boost aug-engine fn:ROCK_ARMOR
+augment,ZOLTAN_BLESSING,not applicable,aug-none
+augment,ZOLTAN_BYPASS,integrated,aug-engine
+augment,ZOLTAN_SPAWNER,not applicable,aug-none
+augment,ZOLTAN_STATUE,not applicable,aug-none
+race,hologram,integrated,art crew-event crew-power crew-stat text
+race,human,integrated,art crew-stat statboost
+race,human_humanoid,integrated,art crew-stat statboost
+race,human_rebel,integrated,art crew-stat
+race,human_rebel_medic,integrated,art crew-event crew-power crew-stat text
+race,human_medic,integrated,art crew-event crew-power crew-stat statboost text
+race,human_engineer,integrated,art crew-stat statboost text
+race,human_soldier,integrated,art crew-stat statboost text
+race,easter_coomer,integrated,art crew-stat statboost
+race,easter_tommy,integrated,art crew-event crew-power crew-stat statboost text
+race,easter_bubby,integrated,art crew-stat statboost
+race,human_technician,integrated,art crew-event crew-power crew-stat statboost text
+race,human_technician_drone,integrated,art crew-event crew-power crew-stat text
+race,human_mfk,integrated,art crew-stat
+race,human_legion,integrated,art crew-stat statboost
+race,human_legion_pyro,integrated,art crew-event crew-power crew-stat text
+race,unique_cyra,integrated,art crew-stat statboost
+race,unique_tully,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,unique_vance,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_haynes,integrated,art crew-stat statboost
+race,unique_jerry,integrated,art crew-stat statboost
+race,unique_jerry_gun,integrated,art crew-stat statboost
+race,unique_jerry_pony,integrated,art crew-power crew-stat statboost
+race,unique_jerry_pony_crystal,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_leah,integrated,art crew-power crew-stat
+race,unique_leah_mfk,integrated,art crew-power crew-stat
+race,human_angel,integrated,art crew-stat
+race,unique_ellie,integrated,art crew-stat statboost
+race,unique_ellie_stephan,integrated,art crew-stat statboost
+race,unique_ellie_lvl2,integrated,art crew-stat statboost
+race,unique_ellie_lvl3,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_ellie_lvl4,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_ellie_lvl5,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_ellie_lvl6,integrated,art crew-event crew-power crew-stat statboost text
+race,engi,integrated,art crew-stat
+race,engi_separatist,integrated,art crew-event crew-power crew-stat text
+race,engi_separatist_nano,integrated,art crew-ai crew-event crew-power crew-stat text
+race,engi_defender,integrated,art crew-event crew-power crew-stat text
+race,unique_turzil,integrated,art crew-event crew-power crew-stat statboost text
+race,zoltan,integrated,art crew-power crew-stat
+race,zoltan_monk,integrated,art crew-event crew-power crew-stat text
+race,zoltan_infernum,integrated,art crew-event crew-power crew-stat statboost text
+race,zoltan_infernum_defector,integrated,art crew-event crew-power crew-stat statboost text
+race,zoltan_peacekeeper,integrated,art crew-power crew-stat
+race,zoltan_devotee,integrated,art crew-event crew-power crew-stat statboost text
+race,zoltan_martyr,integrated,art crew-event crew-power crew-stat text
+race,unique_devorak,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_anurak,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_mafan,integrated,art crew-event crew-power crew-stat statboost text
+race,zoltan_osmian,integrated,art crew-event crew-power crew-stat text
+race,zoltan_osmian_hologram,integrated,art crew-event crew-power crew-stat text
+race,zoltan_osmian_enemy,integrated,art crew-event crew-power crew-stat text
+race,orchid,integrated,art crew-power crew-stat statboost
+race,orchid_caretaker,integrated,art crew-power crew-stat statboost
+race,orchid_praetor,integrated,art crew-event crew-power crew-stat statboost text
+race,orchid_vampweed,integrated,art crew-power crew-stat statboost
+race,orchid_cultivator,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_tyerel,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_mayeb,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_ivar,integrated,art crew-power crew-stat statboost
+race,mantis,integrated,art crew-stat
+race,mantis_suzerain,integrated,art crew-event crew-power crew-stat text
+race,mantis_free,integrated,art crew-event crew-power crew-stat text
+race,mantis_free_chaos,integrated,art crew-power crew-stat
+race,mantis_warlord,integrated,art crew-event crew-power crew-stat text
+race,mantis_bishop,integrated,art crew-event crew-power crew-stat text
+race,unique_kaz,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,unique_freddy,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_freddy_fedora,integrated,art crew-power crew-stat statboost
+race,unique_freddy_jester,integrated,art crew-power crew-stat statboost
+race,unique_freddy_sombrero,integrated,art crew-power crew-stat statboost
+race,unique_freddy_twohats,integrated,art crew-power crew-stat statboost
+race,rock,integrated,art crew-power crew-stat text
+race,easter_brick,integrated,art crew-power crew-stat
+race,rock_outcast,integrated,art crew-power crew-stat statboost
+race,rock_commando,integrated,art crew-event crew-power crew-stat statboost text
+race,rock_crusader,integrated,art crew-power crew-stat
+race,rock_paladin,integrated,art crew-event crew-power crew-stat text
+race,unique_symbiote,integrated,art crew-power crew-stat
+race,rock_cultist,integrated,art crew-event crew-power crew-stat text
+race,unique_vortigon,integrated,art crew-event crew-power crew-stat text
+race,unique_tuco,integrated,art crew-power crew-stat statboost
+race,unique_ariadne,integrated,art crew-event crew-power crew-stat statboost text
+race,rock_elder,integrated,art crew-power crew-stat statboost
+race,crystal,integrated,art crew-event crew-power crew-stat text
+race,crystal_liberator,integrated,art crew-event crew-power crew-stat statboost text
+race,crystal_sentinel,integrated,art crew-event crew-power crew-stat text
+race,unique_ruwen,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_dianesh,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_obyn,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_obyn_temp,integrated,art crew-event crew-power crew-stat statboost text
+race,nexus_obyn_cel,integrated,art crew-event crew-power crew-stat statboost text
+race,slug,integrated,art crew-stat
+race,slug_hektar,integrated,art crew-event crew-power crew-stat text
+race,slug_hektar_box,integrated,art crew-event crew-power crew-stat text
+race,unique_billy,integrated,art crew-event crew-power crew-stat text
+race,unique_billy_box,integrated,art crew-event crew-power crew-stat text
+race,slug_saboteur,integrated,art crew-event crew-power crew-stat statboost text
+race,slug_knight,integrated,art crew-event crew-power crew-stat text
+race,unique_nights,integrated,art crew-event crew-power crew-stat text
+race,unique_slocknog,integrated,art crew-event crew-power crew-stat text
+race,slug_clansman,integrated,art crew-event crew-power crew-stat text
+race,slug_ranger,integrated,art crew-event crew-power crew-stat text
+race,unique_irwin,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_irwin_demon,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_sylvan,integrated,art crew-event crew-power crew-stat text
+race,nexus_sylvan_cel,integrated,art crew-event crew-power crew-stat text
+race,nexus_sylvan_gman,integrated,art crew-event crew-power crew-stat statboost text
+race,bucket,integrated,crew-power crew-stat statboost
+race,sylvanrick,integrated,art crew-event crew-power crew-stat text
+race,sylvansans,integrated,art crew-event crew-power crew-stat text
+race,saltpapy,integrated,art crew-event crew-power crew-stat statboost text
+race,sylvanleah,integrated,art crew-event crew-power crew-stat text
+race,sylvanrebel,integrated,art crew-event crew-power crew-stat text
+race,dylan,integrated,art crew-event crew-power crew-stat text
+race,nexus_pants,integrated,art crew-event crew-power crew-stat statboost text
+race,prime,integrated,art crew-event crew-power crew-stat text
+race,sylvan1d,integrated,art crew-event crew-power crew-stat text
+race,sylvanclan,integrated,art crew-event crew-power crew-stat text
+race,beans,integrated,crew-power crew-stat
+race,leech,integrated,art crew-power crew-stat
+race,leech_ampere,integrated,art crew-event crew-power crew-stat text
+race,unique_tonysr,integrated,art crew-power crew-stat statboost
+race,unique_tyrdeo,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_tyrdeo_bird,integrated,art crew-power crew-stat statboost
+race,unique_alkram,integrated,art crew-power crew-stat statboost
+race,siren,integrated,art crew-power crew-stat statboost
+race,siren_harpy,integrated,art crew-power crew-stat statboost
+race,shell,integrated,art crew-event crew-power crew-stat text
+race,shell_scientist,integrated,art crew-event crew-power crew-stat text
+race,shell_mechanic,integrated,art crew-event crew-power crew-stat text
+race,shell_guardian,integrated,art crew-event crew-power crew-stat text
+race,shell_radiant,integrated,art crew-event crew-power crew-stat text
+race,unique_alkali,integrated,art crew-event crew-power crew-stat statboost text
+race,blob,integrated,art crew-stat
+race,unique_ooj,integrated,art crew-stat
+race,unique_ooj_love,integrated,art crew-stat
+race,blobhuman,integrated,art crew-stat statboost
+race,blobzoltan,integrated,art crew-event crew-power crew-stat text
+race,blobrock,integrated,art crew-stat
+race,blobcrystal,integrated,art crew-event crew-power crew-stat text
+race,blobmantis,integrated,art crew-stat
+race,blobfreemantis,integrated,art crew-power crew-stat
+race,blobslug,integrated,art crew-stat
+race,bloborchid,integrated,art crew-power crew-stat statboost
+race,blobvampweed,integrated,art crew-power crew-stat statboost
+race,blobswarm,integrated,art crew-stat
+race,blobshell,integrated,art crew-event crew-power crew-stat text
+race,blobleech,integrated,art crew-power crew-stat
+race,blobhatch,integrated,art crew-stat statboost
+race,blobspider,integrated,art crew-stat statboost
+race,blobweaver,integrated,art crew-stat statboost
+race,bloblizard,integrated,crew-stat statboost
+race,blobpony,integrated,art crew-stat statboost
+race,blobsalt,integrated,art crew-event crew-power crew-stat statboost text
+race,gold,integrated,art crew-stat
+race,goldsoldier,integrated,art crew-stat statboost
+race,golddefend,integrated,art crew-event crew-power crew-stat text
+race,goldcrusader,integrated,art crew-power crew-stat
+race,goldsentinel,integrated,art crew-event crew-power crew-stat text
+race,goldsuzerain,integrated,art crew-event crew-power crew-stat text
+race,goldwarlord,integrated,art crew-power crew-stat
+race,goldsabo,integrated,art crew-event crew-power crew-stat statboost text
+race,goldwelder,integrated,art crew-event crew-power crew-stat statboost text
+race,goldpraetor,integrated,art crew-event crew-power crew-stat statboost text
+race,goldcultivator,integrated,art crew-event crew-power crew-stat statboost text
+race,goldtoxic,integrated,art crew-event crew-power crew-stat text
+race,goldampere,integrated,art crew-event crew-power crew-stat text
+race,goldroyal,integrated,art crew-power crew-stat
+race,goldqueen,integrated,art crew-event crew-power crew-stat statboost text
+race,techno,integrated,art crew-stat
+race,technoengi,integrated,art crew-stat
+race,technolanius,integrated,art crew-stat
+race,technoancient,integrated,art crew-power crew-stat
+race,technoavatar,integrated,art crew-stat statboost
+race,technobattle,integrated,art crew-stat
+race,technobattle2,integrated,art crew-stat
+race,technoboarderion,integrated,art crew-event crew-power crew-stat text
+race,technorepair,integrated,art crew-stat
+race,technodoctor,integrated,art crew-power crew-stat
+race,technomanning,integrated,art crew-ai crew-stat
+race,technorecon,integrated,art crew-power crew-stat
+race,technoconstructor,integrated,art crew-stat statboost
+race,technoproducer,integrated,art crew-stat statboost
+race,technograzier,integrated,art crew-stat statboost
+race,technoatom,integrated,art crew-stat
+race,technodirector,integrated,art crew-ai crew-stat
+race,technomender,integrated,art crew-power crew-stat
+race,technoa55,integrated,art crew-power crew-stat
+race,technogana,integrated,art crew-stat
+race,technoroomba,integrated,art crew-ai crew-event crew-power crew-stat text
+race,lanius,integrated,art crew-stat
+race,lanius_augmented,integrated,art crew-event crew-power crew-stat text
+race,unique_anointed,integrated,art crew-event crew-power crew-stat text
+race,lanius_welder,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_eater,integrated,art crew-power crew-stat
+race,phantom,integrated,art crew-stat
+race,phantom_alpha,integrated,art crew-stat
+race,phantom_goul,integrated,art crew-event crew-power crew-stat text
+race,phantom_goul_alpha,integrated,art crew-event crew-power crew-stat text
+race,phantom_mare,integrated,art crew-event crew-power crew-stat text
+race,phantom_mare_alpha,integrated,art crew-event crew-power crew-stat text
+race,phantom_wraith,integrated,art crew-event crew-power crew-stat text
+race,phantom_wraith_alpha,integrated,art crew-event crew-power crew-stat text
+race,unique_dessius,integrated,art crew-event crew-power crew-stat text
+race,gbeleanor,integrated,art crew-event crew-power crew-stat text
+race,gbscoleri,integrated,art crew-event crew-power crew-stat text
+race,gbslimer,integrated,art crew-event crew-power crew-stat text
+race,gbpsych,integrated,art crew-event crew-power crew-stat text
+race,gbvinz,integrated,art crew-event crew-power crew-stat text
+race,gbzuul,integrated,art crew-event crew-power crew-stat text
+race,spider,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,spider_weaver,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,spider_hatch,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,unique_queen,integrated,art crew-event crew-power crew-stat statboost text
+race,easter_angel,integrated,art crew-event crew-power crew-stat statboost text
+race,spider_venom,integrated,art crew-event crew-power crew-stat statboost text
+race,spider_venom_chaos,integrated,art crew-event crew-power crew-stat statboost text
+race,tinybug,integrated,art crew-stat
+race,unique_guntput,integrated,art crew-event crew-power crew-stat statboost text
+race,lizard,integrated,art crew-stat statboost
+race,unique_metyunt,integrated,art crew-event crew-power crew-stat statboost text
+race,pony,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,pony_tamed,integrated,art crew-stat statboost text
+race,easter_sunkist,integrated,art crew-stat statboost
+race,ponyc,integrated,art crew-event crew-power crew-stat text
+race,pony_engi,integrated,art crew-event crew-power crew-stat statboost text
+race,pony_engi_chaos,integrated,art crew-event crew-power crew-stat statboost text
+race,pony_engi_nano,integrated,art crew-event crew-power crew-stat statboost text
+race,pony_engi_nano_chaos,integrated,art crew-event crew-power crew-stat statboost text
+race,cognitive,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,cognitive_automated,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,cognitive_advanced,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,cognitive_advanced_automated,integrated,art crew-ai crew-event crew-power crew-stat statboost text
+race,obelisk,integrated,art crew-power crew-stat
+race,unique_wither,integrated,art crew-power crew-stat
+race,obelisk_royal,integrated,art crew-power crew-stat
+race,eldritch_cat,integrated,art crew-event crew-power crew-stat statboost text
+race,eldritch_thing,integrated,art crew-power crew-stat statboost
+race,eldritch_thing_noclone,integrated,art crew-power crew-stat statboost
+race,eldritch_thing_weak,integrated,art crew-power crew-stat statboost
+race,gnome,integrated,art crew-power crew-stat statboost
+race,unique_judge_thest,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_judge_corby,integrated,art crew-event crew-power crew-stat statboost text
+race,unique_judge_wakeson,integrated,art crew-event crew-power crew-stat statboost text
+race,a55,integrated,crew-power crew-stat
+race,gana,integrated,art crew-event crew-power crew-stat text
+race,battle,integrated,crew-ai crew-stat
+race,drone_battle,integrated,crew-ai crew-stat
+race,drone_yinyang,integrated,art crew-ai crew-stat
+race,drone_yinyang_board,integrated,art crew-ai crew-stat
+race,drone_yinyang_chaos,integrated,art crew-ai crew-power crew-stat
+race,loot_separatist_1,integrated,crew-ai crew-stat
+race,drone_battle2,integrated,crew-ai crew-stat
+race,repairboarder,integrated,crew-ai crew-stat
+race,repair,integrated,crew-ai crew-stat
+race,divrepair,integrated,crew-ai crew-stat
+race,butler,integrated,art crew-ai crew-event crew-power crew-stat text
+race,drone_recon,integrated,art crew-ai crew-power crew-stat
+race,drone_recon_defense,integrated,art crew-ai crew-power crew-stat
+race,drone_recon_boarder,integrated,art crew-ai crew-power crew-stat
+race,doctor,integrated,crew-ai crew-power crew-stat
+race,surgeon,integrated,art crew-ai crew-power crew-stat
+race,surgeon_chaos,integrated,art crew-ai crew-power crew-stat
+race,manning,integrated,art crew-ai crew-stat
+race,manningenemy,integrated,art crew-ai crew-stat
+race,drone_holodrone,integrated,art crew-ai crew-event crew-power crew-stat text
+race,drone_holodrone_chaos,integrated,art crew-ai crew-event crew-power crew-stat text
+race,drone_vamp_constructor,integrated,art crew-ai crew-stat statboost
+race,drone_vamp_producer,integrated,art crew-ai crew-power crew-stat statboost
+race,drone_vamp_grazier,integrated,art crew-ai crew-stat statboost
+race,drone_vamp_foreman,integrated,art crew-ai crew-event crew-power crew-stat text
+race,drone_vamp_foreman_chaos,integrated,art crew-ai crew-event crew-power crew-stat text
+race,mender,integrated,art crew-ai crew-power crew-stat
+race,menderr,integrated,art crew-ai crew-power crew-stat
+race,director,integrated,art crew-ai crew-stat
+race,atom,integrated,art crew-ai crew-stat
+race,atomr,integrated,art crew-ai crew-stat
+race,roomba,integrated,art crew-ai crew-event crew-power crew-stat text
+race,eldritch_spawn,integrated,art crew-power crew-stat
+race,snowman,integrated,art crew-ai crew-power crew-stat
+race,snowman_chaos,integrated,art crew-ai crew-power crew-stat

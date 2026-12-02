@@ -365,6 +365,7 @@ namespace
         float stun = 0.f;
         struct Power { float cd = 0.f, cdMax = 0.f, dur = 0.f, durMax = 0.f; int charges = 0; };
         std::vector<Power> powers;
+        std::vector<uint32_t> boostAnims; // stat boosts whose animation is drawn over this crew member (Hyperspace's number of the boost definition)
         std::string species;
         int room = 0;
         int slot = 0;
@@ -1118,6 +1119,13 @@ namespace
                  .U16(U16x(pw ? pw->temporaryPowerDuration.first : 0.f, 10.f)).U16(U16x(pw ? pw->temporaryPowerDuration.second : 0.f, 10.f))
                  .U8(Clamp8(pw ? pw->powerCharges.first : 0));
             }
+            // Stat boosts drawn over the crew member (poisoned, slowed, shielded ...).
+            std::vector<uint32_t> ba;
+            if (CrewAnimation_Extend *aex = c->crewAnim ? CMA_EX(c->crewAnim) : nullptr)
+                for (const auto &kv : aex->boostAnim) if (ba.size() < 6 && kv.first < 65535) ba.push_back((uint32_t)kv.first);
+            std::sort(ba.begin(), ba.end());
+            w.U8((uint8_t)ba.size());
+            for (uint32_t id : ba) w.U16((uint16_t)id);
         }
 
         w.U8(me->cloakSystem && me->cloakSystem->bTurnedOn ? 1 : 0).U8(me->ship.bCloaked ? 1 : 0)
@@ -1329,6 +1337,8 @@ namespace
                 pw.dur = r.U16() / 10.f; pw.durMax = r.U16() / 10.f;
                 pw.charges = r.U8();
             }
+            rc.boostAnims.resize(std::min<int>(r.U8(), 6));
+            for (uint32_t &id : rc.boostAnims) id = r.U16();
         }
         s.cloakOn = r.U8() != 0;
         s.cloaked = r.U8() != 0;
@@ -1754,6 +1764,40 @@ namespace
                 pw->temporaryPowerDuration.first = rc.powers[k].dur;
                 pw->powerCharges.first = rc.powers[k].charges;
             }
+        }
+
+        // Stat boost animations (0.10). Boosts from what a ship is (augments,
+        // crew auras, rooms) our copy works out itself. Timed ones a weapon
+        // hit or a host-side script gave never happen here (our copies of
+        // weapons carry no crew effects), so their animation is given to our
+        // copy as a timed boost of the same definition, and ended when the
+        // host's has ended. What the boost does to the crew member's stats
+        // only matters on the host.
+        CrewAnimation_Extend *aex = c->crewAnim ? CMA_EX(c->crewAnim) : nullptr;
+        CrewMember_Extend *bex = CM_EX(c);
+        if (aex && bex)
+        {
+            const std::vector<uint32_t> &want = rc.boostAnims;
+            for (uint32_t id : want)
+            {
+                if (aex->boostAnim.count(id) || id >= StatBoostDefinition::statBoostDefs.size()) continue;
+                StatBoostDefinition *def = StatBoostDefinition::statBoostDefs[id];
+                if (!def || def->boostAnim.empty()) continue;
+                bool have = false;
+                for (const StatBoost &sb : bex->timedStatBoosts[def->stat]) if (sb.def == def) { have = true; break; }
+                if (have) continue;
+                StatBoost sb(def);
+                sb.crewSourceId = -1;
+                sb.sourceShipId = c->iShipId;
+                sb.timerHelper = TimerHelper(false);
+                sb.timerHelper.Start(def->duration > 0.f ? def->duration : 5.f);
+                bex->timedStatBoosts[def->stat].push_back(sb);
+            }
+            for (auto &kv : bex->timedStatBoosts)
+                kv.second.erase(std::remove_if(kv.second.begin(), kv.second.end(), [&want](const StatBoost &sb)
+                                {
+                                    return sb.def && !sb.def->boostAnim.empty() && std::find(want.begin(), want.end(), (uint32_t)sb.def->realBoostId) == want.end();
+                                }), kv.second.end());
         }
     }
 
@@ -5014,7 +5058,7 @@ void PvpCombatTick()
         if (g_framesSent % 32 == 0)
         {
             // Scripts set these from the beacon's event; the arena's own rule stands.
-            if (g_envApplied <= HZ_NONE || g_envApplied == HZ_ASTEROIDS || g_envApplied == HZ_PULSAR) ZeroEnvVars();
+            ZeroEnvVars();
         }
         if (now - g_lastFrameSent >= FRAME_MIN_MS)
         {
@@ -5694,7 +5738,10 @@ HOOK_METHOD_PRIORITY(Fire, UpdateStartTimer, -1000, (int doorLevel) -> void)
 // Guest: before FTL's update (see PvpHooks.cpp).
 void PvpCombatPreUpdate()
 {
-    if (g_link != LINK_OK) return; // paused for the line, or over: nothing is sent, held or performed
+    if (g_link == LINK_OVER) return;
+    // (While the fight is paused for the line FTL still takes orders, as it
+    // does in any pause. The guest's are numbered and queued: they reach the
+    // host when the line is back. The host's own are not held meanwhile.)
     if (IsGuestFight()) GuestPreUpdate();
     else if (IsHostFight())
     {
