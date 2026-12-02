@@ -614,17 +614,18 @@ namespace
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
 
+        // Fires by square of the ship's fire grid (the same grid on both copies).
         std::vector<FireSq> fires;
-        int rooms = (int)me->ship.vRoomList.size();
-        for (int room = 0; room < rooms && fires.size() < 255; ++room)
+        if (me->GetFireCount() > 0)
         {
-            if (me->GetFireCount(room) <= 0) continue;
-            for (Repairable *f : me->fireSpreader.GetSquares(room))
-                if (f && f->fDamage > 0.f && fires.size() < 255)
-                    fires.push_back(FireSq{f->pLoc.x, f->pLoc.y, std::max(1, std::min(255, (int)std::ceil(f->fDamage)))});
+            std::vector<std::vector<Fire>> &grid = me->fireSpreader.grid;
+            for (size_t gx = 0; gx < grid.size() && gx < 255; ++gx)
+                for (size_t gy = 0; gy < grid[gx].size() && gy < 255; ++gy)
+                    if (grid[gx][gy].fDamage > 0.f && fires.size() < 255)
+                        fires.push_back(FireSq{(int)gx, (int)gy, std::max(1, std::min(255, (int)std::ceil(grid[gx][gy].fDamage)))});
         }
         w.U8((uint8_t)fires.size());
-        for (const FireSq &f : fires) w.U16((uint16_t)(int16_t)f.x).U16((uint16_t)(int16_t)f.y).U8((uint8_t)f.strength);
+        for (const FireSq &f : fires) w.U8((uint8_t)f.x).U8((uint8_t)f.y).U8((uint8_t)f.strength);
 
         std::vector<Repairable*> breaches = me->ship.GetHullBreaches(true);
         w.U8(Clamp8((int)breaches.size()));
@@ -758,7 +759,7 @@ namespace
         s.doors.resize(r.U8());
         for (int &d : s.doors) d = r.U8();
         s.fires.resize(r.U8());
-        for (FireSq &f : s.fires) { f.x = (int16_t)r.U16(); f.y = (int16_t)r.U16(); f.strength = r.U8(); }
+        for (FireSq &f : s.fires) { f.x = r.U8(); f.y = r.U8(); f.strength = r.U8(); }
         s.breaches.resize(r.U8());
         for (Point &b : s.breaches) { b.x = r.I32(); b.y = r.I32(); }
         s.weapons.resize(r.U8());
@@ -799,48 +800,37 @@ namespace
 
     bool g_fireFallbackLogged = false;
 
-    // Guest: the same squares burn as on the host.
+    // Guest: the same squares burn as on the host (by square of the fire grid;
+    // until 0.8.7 squares were matched by pixel position, which failed for a
+    // square that had never burnt on this copy, and the fire was then lit on
+    // some other square of the room).
     void ApplyFires(ShipManager *ship, const std::vector<FireSq> &fires)
     {
-        int rooms = (int)ship->ship.vRoomList.size();
+        if (fires.empty() && ship->GetFireCount() <= 0) return;
+        std::vector<std::vector<Fire>> &grid = ship->fireSpreader.grid;
         std::vector<bool> found(fires.size(), false);
-        bool anyLocal = ship->GetFireCount() > 0;
-        if (fires.empty() && !anyLocal) return;
-        for (int room = 0; room < rooms; ++room)
-        {
-            for (Repairable *sq : ship->fireSpreader.GetSquares(room))
+        for (size_t gx = 0; gx < grid.size(); ++gx)
+            for (size_t gy = 0; gy < grid[gx].size(); ++gy)
             {
-                if (!sq) continue;
+                Fire &sq = grid[gx][gy];
                 int want = 0;
                 for (size_t i = 0; i < fires.size(); ++i)
-                    if (fires[i].x == sq->pLoc.x && fires[i].y == sq->pLoc.y) { want = fires[i].strength; found[i] = true; break; }
+                    if (fires[i].x == (int)gx && fires[i].y == (int)gy) { want = fires[i].strength; found[i] = true; break; }
                 if (want > 0)
                 {
-                    if (sq->fDamage <= 0.f) static_cast<Fire*>(sq)->Spread(); // lights it
-                    sq->fDamage = (float)want;
+                    if (sq.fDamage <= 0.f) sq.Spread(); // lights it
+                    sq.fDamage = (float)want;
                 }
-                else if (sq->fDamage > 0.f) sq->fDamage = 0.f;
+                else if (sq.fDamage > 0.f) sq.fDamage = 0.f;
             }
-        }
-        // A burning square we couldn't find by position: at least have the
-        // right number of fires in that room.
         for (size_t i = 0; i < fires.size(); ++i)
-        {
-            if (found[i]) continue;
-            int room = ship->GetSelectedRoom(fires[i].x + 17, fires[i].y + 17, true);
-            if (room < 0) continue;
-            int want = 0;
-            for (const FireSq &f : fires) if (ship->GetSelectedRoom(f.x + 17, f.y + 17, true) == room) ++want;
-            int have = ship->GetFireCount(room);
-            if (have < want) ship->fireSpreader.StartInRoom(room, want - have);
-            if (!g_fireFallbackLogged)
+            if (!found[i] && !g_fireFallbackLogged)
             {
                 g_fireFallbackLogged = true;
                 char b[160];
-                snprintf(b, sizeof(b), "guest: fire square %d,%d not found by position (room %d) - matching the room's fire count instead", fires[i].x, fires[i].y, room);
+                snprintf(b, sizeof(b), "guest: the host has a fire on grid square %d,%d and our copy of the ship has no such square", fires[i].x, fires[i].y);
                 Net().Note(b);
             }
-        }
     }
 
     void ApplyBreaches(ShipManager *ship, const std::vector<Point> &want)
@@ -868,7 +858,7 @@ namespace
 
     // ------------------------------------------------------------ guest: crew
 
-    uint32_t LastAck(); // guest: newest Intent the host had applied in the frame being shown
+    bool RosterAcked(); // guest: the host has our roster (in the frame being shown)
     struct FrameCrewInfo { std::set<uint16_t> wanted[2], waiting[2]; bool hasClone[2] = { false, false }; uint16_t cloningId[2] = { 0, 0 }; }; // by local owner: listed alive by the host / waiting for the host's clone bay
     bool IsArmed(ProjectileFactory *pf);
 
@@ -936,6 +926,29 @@ namespace
         c->SetCurrentShip(toShip);
         to->AddCrewMember(c, room);
         c->StartTeleportArrive();
+    }
+
+    // Guest: the host has a crew-shaped drone aboard `toShip` and our copy of
+    // that drone hasn't put its own there. Do what FTL does when one comes
+    // aboard (SetCurrentShip + ShipManager::AddCrewMember, as for any arrival).
+    std::map<uint16_t, uint64_t> g_droneCrewLate[2];
+    bool GuestBoardDroneCrew(CrewMember *c, int owner, int slot, int toShip, int room)
+    {
+        ShipManager *own = G_->GetShipManager(owner), *to = G_->GetShipManager(toShip);
+        DroneSystem *ds = own ? own->droneSystem : nullptr;
+        Drone *d = ds && slot >= 0 && slot < (int)ds->drones.size() ? ds->drones[slot] : nullptr;
+        if (!d || !to || DroneCrewOf(d) != c) return false;
+        if (room < 0 || room >= (int)to->ship.vRoomList.size()) room = 0;
+        if (d->type == DT_BOARDER) static_cast<BoarderPodDrone*>(d)->bDeliveredDrone = true; // the pod has landed
+        c->bDead = false;
+        c->bOutOfGame = false;
+        c->SetCurrentShip(toShip);
+        to->AddCrewMember(c, room);
+        char b[200];
+        snprintf(b, sizeof(b), "crew: guest put crew drone #%u (ship %d slot %d) aboard ship %d room %d - the host's is there and our copy of the drone hadn't delivered it",
+                 (unsigned)(DRONE_CREW_ID + slot), owner, slot, toShip, room);
+        Net().Note(b);
+        return CrewOnShip(toShip, c);
     }
 
     // Guest: the host no longer lists this crew member anywhere.
@@ -1074,7 +1087,7 @@ namespace
         }
         // Our own crew follow the host only once it has our roster (it starts
         // from a generated crew; taking that would replace our real crew).
-        bool rosterOk[2] = { LastAck() >= 1, true };
+        bool rosterOk[2] = { RosterAcked(), true };
         uint64_t now = pvp::NowMs();
         std::set<CrewMember*> claimed;
 
@@ -1094,6 +1107,20 @@ namespace
                     // The host's is still dying (it is listed with no health
                     // until its animation ends); ours already has.
                     if (rc.health <= 0.f) continue;
+                    if (IsDroneCrewId(rc.id))
+                    {
+                        // A crew-shaped drone (repair / battle drone, the boarder
+                        // a pod delivers). Our own copy of the drone normally puts
+                        // it aboard by itself (FTL's deployment, the pod landing);
+                        // if it hasn't after a moment, the host's word is enough.
+                        uint64_t &since = g_droneCrewLate[owner][rc.id];
+                        if (!since) since = now;
+                        int hostOwner = rc.owner & 1, slot = rc.id - DRONE_CREW_ID;
+                        bool hostOut = slot < (int)a[hostOwner].drones.size() && !(a[hostOwner].drones[slot].flags & DF_DEAD);
+                        if (now - since < 500 || !hostOut || CrewOnShip(0, c) || CrewOnShip(1, c) || !GuestBoardDroneCrew(c, owner, slot, localShip, rc.room)) continue;
+                        live.insert(c);
+                        goto have_crew;
+                    }
                     // Ours is dead and in our clone bay's queue: it will be
                     // back in a moment through FTL's own cloning.
                     bool pending = InFactory(c) && c->bDead && !c->bOutOfGame && c->clone_ready;
@@ -1111,6 +1138,8 @@ namespace
                     ids.idOf.erase(c);
                     c = nullptr;
                 }
+            have_crew:
+                if (c && IsDroneCrewId(rc.id)) g_droneCrewLate[owner].erase(rc.id);
                 if (c && (IsZombie(c) || claimed.count(c))) c = nullptr;
                 if (c) g_cloneLate[owner].erase(rc.id);
                 if (!c)
@@ -1259,6 +1288,8 @@ namespace
             Net().Note("drone: guest ship " + std::to_string(shipId) + " slot " + std::to_string(slot) + " is not out on the host - taken back in here");
         }
         d->iHackLevel = st.hack;
+        if (wantDead && d->bDead) d->destroyedTimer = st.destroyed; // rebuilt when the host's is
+        if (!wantDead && d->bDead && wantDeployed) DroneNote(shipId, slot, 4, "ours is destroyed, the host's isn't (FTL rebuilds ours when its timer ends)");
         if (!(st.flags & DF_SPACE) || IsCrewDroneType(d->type) || !d->deployed) return;
 
         SpaceDrone *sd = static_cast<SpaceDrone*>(d);
@@ -1825,12 +1856,10 @@ namespace
     struct WantPower { int type, power; };
     std::vector<WantPower> g_wantPower; // guest's latest wishes for its systems
     std::vector<int> g_hostDoorWish;     // guest's door buttons as last applied
-    uint8_t g_hostCloakSeen = 0, g_hostBatterySeen = 0;
 
-    // Something in FTL re-powers an AI ship's systems on its own (seen: the
-    // guest turns engines down to 1 and the host's copy is back at 2 within a
-    // frame). So the guest's wishes are re-applied every frame, after FTL's
-    // update and before the World snapshot goes out.
+    // The guest's starting power levels, applied once when its roster arrives
+    // (0.6 - 0.8 re-applied the guest's levels every frame; since 0.9 the
+    // host gets the player's clicks instead, see SC_POWER).
     void HostEnforcePower()
     {
         ShipManager *ship = G_->GetShipManager(1);
@@ -1875,39 +1904,34 @@ namespace
         g_hostDoorWish = wish;
     }
 
-    // Cloak / battery: the guest counts its presses; each new one is a press here.
-    void HostApplyPresses(ShipManager *ship, uint8_t cloak, uint8_t battery)
+    // Cloak / battery: one press of the guest's button.
+    void HostPressCloak(ShipManager *ship)
     {
-        if (cloak != g_hostCloakSeen)
+        CloakingSystem *cs = ship->cloakSystem;
+        if (!cs) Net().Note("host: guest pressed cloak but has none");
+        else if (cs->bTurnedOn) Net().Note("host: guest pressed cloak (already on)");
+        else if (!cs->Ready()) Net().Note("host: guest pressed cloak (not ready - refused)");
+        else
         {
-            g_hostCloakSeen = cloak;
-            CloakingSystem *cs = ship->cloakSystem;
-            if (!cs) Net().Note("host: guest pressed cloak but has none");
-            else if (cs->bTurnedOn) Net().Note("host: guest pressed cloak (already on)");
-            else if (!cs->Ready()) Net().Note("host: guest pressed cloak (not ready - refused)");
-            else
-            {
-                cs->SetTurnedOn(true);
-                Net().Note(std::string("host: guest cloak ") + (cs->bTurnedOn ? "on" : "refused"));
-            }
+            cs->SetTurnedOn(true);
+            Net().Note(std::string("host: guest cloak ") + (cs->bTurnedOn ? "on" : "refused"));
         }
-        if (battery != g_hostBatterySeen)
+    }
+    void HostPressBattery(ShipManager *ship)
+    {
+        BatterySystem *bs = ship->batterySystem;
+        if (!bs) Net().Note("host: guest pressed battery but has none");
+        else if (bs->bTurnedOn) Net().Note("host: guest pressed battery (already on)");
+        else if (bs->GetLocked() || !bs->Functioning()) Net().Note("host: guest pressed battery (not ready - refused)");
+        else
         {
-            g_hostBatterySeen = battery;
-            BatterySystem *bs = ship->batterySystem;
-            if (!bs) Net().Note("host: guest pressed battery but has none");
-            else if (bs->bTurnedOn) Net().Note("host: guest pressed battery (already on)");
-            else if (bs->GetLocked() || !bs->Functioning()) Net().Note("host: guest pressed battery (not ready - refused)");
-            else
-            {
-                // What BatteryBox::MouseClick -> BatterySystem's switch does
-                // (not exported): on, locked while running, 30 s, +2 power per bar.
-                bs->bTurnedOn = true;
-                bs->LockSystem(-1);
-                bs->timer.Start(30);
-                if (PowerManager *pm = PowerManager::GetPowerManager(1)) pm->SetBatteryPower(bs->GetEffectivePower() * 2);
-                Net().Note("host: guest battery on");
-            }
+            // What BatteryBox::MouseClick -> BatterySystem's switch does
+            // (not exported): on, locked while running, 30 s, +2 power per bar.
+            bs->bTurnedOn = true;
+            bs->LockSystem(-1);
+            bs->timer.Start(30);
+            if (PowerManager *pm = PowerManager::GetPowerManager(1)) pm->SetBatteryPower(bs->GetEffectivePower() * 2);
+            Net().Note("host: guest battery on");
         }
     }
 
@@ -1939,12 +1963,23 @@ namespace
     }
 
     // ---- SysCmd: a guest action that isn't a level (power) but a press.
-    enum : uint8_t { SC_TELEPORT = 1, SC_MIND = 2, SC_HACK_TARGET = 3, SC_HACK_PULSE = 4, SC_CREW_POWER = 5, SC_TEMPORAL = 6 };
+    // 7..13 are the player's clicks on things that have a level (0.9): they are
+    // applied on the guest's own copy at once (so the UI answers), carry a
+    // sequence number, and the guest takes the host's version of its controls
+    // back only once the host has acknowledged the newest one.
+    //   SC_POWER    a = which system (position in the ship's list), b = its type, c = bars added (+) / removed (-)
+    //   SC_WEAPON   a = slot, b = powered      SC_AUTOFIRE a = slot, b = on
+    //   SC_DRONE    a = slot, b = powered      SC_DOOR     a = door, b = open
+    //   SC_CLOAK / SC_BATTERY                  the button
+    enum : uint8_t { SC_TELEPORT = 1, SC_MIND = 2, SC_HACK_TARGET = 3, SC_HACK_PULSE = 4, SC_CREW_POWER = 5, SC_TEMPORAL = 6,
+                     SC_POWER = 7, SC_WEAPON = 8, SC_AUTOFIRE = 9, SC_DRONE = 10, SC_DOOR = 11, SC_CLOAK = 12, SC_BATTERY = 13 };
 
     void HostApplySysCmd(pvp::Reader &r)
     {
+        uint32_t seq = r.U32();
         int kind = r.U8(), a = r.I32(), b = r.I32(), c = r.I32();
         if (!r.Ok()) { Net().Note("host: malformed SysCmd"); return; }
+        if (seq > g_ackSeq) g_ackSeq = seq; // acknowledged whatever comes of it: the guest then takes our state of its controls
         ShipManager *ship = G_->GetShipManager(1);
         ShipManager *mine = G_->GetShipManager(0);
         WorldManager *world = G_->GetWorld();
@@ -2016,6 +2051,57 @@ namespace
             if (ok) { ts->queuedShipId = targetId; ts->queuedRoomId = b; ts->queuedSpeedUp = c != 0; }
             snprintf(buf, sizeof(buf), "host: guest time dilation: ship %d room %d %s -> %s", targetId, b, c ? "fast" : "slow", ok ? "queued" : "refused");
         }
+        else if (kind == SC_POWER)
+        {
+            // What a click on the system's box does (SystemBox::MouseClick ->
+            // ShipSystem::IncreasePower(1, true), right click -> DecreasePower(true);
+            // FTLGame.exe 0x4cbf06 / 0x4cbd7d), from the level our real copy has now.
+            ShipSystem *sys = (a >= 0 && b != 3 && b != 4) ? SysNth(ship, (size_t)a, b) : nullptr;
+            int was = sys ? sys->powerState.first : -1;
+            if (sys)
+            {
+                int want = std::max(0, std::min(sys->powerState.second, was + c));
+                for (int guard = 0; guard < 16 && sys->powerState.first < want; ++guard) if (!sys->IncreasePower(1, true)) break;
+                for (int guard = 0; guard < 16 && sys->powerState.first > want; ++guard) if (!sys->DecreasePower(true)) break;
+            }
+            snprintf(buf, sizeof(buf), "host: guest click: system %d power %+d -> %d to %d%s", b, c, was, sys ? sys->powerState.first : -1,
+                     !sys ? " (no such system)" : (sys->powerState.first == was ? " (refused)" : ""));
+        }
+        else if (kind == SC_WEAPON || kind == SC_AUTOFIRE)
+        {
+            ProjectileFactory *pf = a < ARTILLERY_BASE ? WeaponAt(ship, a) : nullptr;
+            bool on = b != 0;
+            if (pf && kind == SC_WEAPON)
+            {
+                // What WeaponControl::SelectArmament / DeselectArmament call (FTLGame.exe 0x55155e / 0x55119a).
+                if (on && !pf->powered) ship->PowerWeapon(pf, true, false);
+                else if (!on && pf->powered) ship->DePowerWeapon(pf, true);
+            }
+            else if (pf && pf->autoFiring != on) pf->SetAutoFire(on);
+            snprintf(buf, sizeof(buf), "host: guest click: weapon %d %s %s -> powered=%d autofire=%d%s", a, kind == SC_WEAPON ? "power" : "autofire", on ? "on" : "off",
+                     pf && pf->powered ? 1 : 0, pf && pf->autoFiring ? 1 : 0, !pf ? " (no such weapon)" : ((kind == SC_WEAPON ? pf->powered : pf->autoFiring) == on ? "" : " (refused)"));
+        }
+        else if (kind == SC_DRONE)
+        {
+            DroneSystem *ds = ship->droneSystem;
+            Drone *d = ds && a >= 0 && a < (int)ds->drones.size() ? ds->drones[a] : nullptr;
+            bool on = b != 0;
+            // What DroneControl::SelectArmament / DeselectArmament call for a local player.
+            if (d && on && !d->powered) ship->PowerDrone(d, -1, true, false);
+            else if (d && !on && d->powered) ship->DePowerDrone(d, true);
+            snprintf(buf, sizeof(buf), "host: guest drone %d (%s) switched %s%s, deployed=%d, parts left %d", a, d && d->blueprint ? d->blueprint->name.c_str() : "?",
+                     on ? "on" : "off", !d ? " (no such drone)" : (d->powered == on ? "" : " (refused)"), d && d->deployed ? 1 : 0, ship->GetDroneCount());
+        }
+        else if (kind == SC_DOOR)
+        {
+            std::vector<Door*> &doors = ship->ship.vDoorList;
+            Door *d = a >= 0 && a < (int)doors.size() ? doors[a] : nullptr;
+            bool open = b != 0;
+            if (d && d->bOpen != open) { if (open) d->Open(); else d->Close(); }
+            snprintf(buf, sizeof(buf), "host: guest door %d %s%s", a, open ? "opened" : "closed", !d ? " (no such door)" : (d->bOpen == open ? "" : " (refused)"));
+        }
+        else if (kind == SC_CLOAK) { HostPressCloak(ship); return; }
+        else if (kind == SC_BATTERY) { HostPressBattery(ship); return; }
         else snprintf(buf, sizeof(buf), "host: unknown SysCmd %d", kind);
         Net().Note(buf);
     }
@@ -2093,6 +2179,12 @@ namespace
 
         ShipManager *ship = G_->GetShipManager(1);
         if (!ship || ship->bDestroyed) return;
+        // The guest's starting state (roster, power as it left the hangar,
+        // doors, drones) is taken once. Everything after that arrives as
+        // clicks (SysCmd): what the player pressed, never what the guest's
+        // own copy happens to show.
+        if (g_hostRosterDone || !hasRoster) return;
+        (void)seq; (void)cloakPresses; (void)batteryPresses;
 
         g_wantPower = systems;
         HostEnforcePower();
@@ -2110,17 +2202,11 @@ namespace
             }
         }
 
-        if (!g_hostRosterDone)
-        {
-            if (!hasRoster) return; // not acknowledged: the guest sends it again
-            HostRoster(ship, crew);
-            g_hostRosterDone = true;
-        }
-
+        HostRoster(ship, crew);
+        g_hostRosterDone = true;
         HostApplyDoors(ship, doorWish);
-        HostApplyPresses(ship, cloakPresses, batteryPresses);
         HostApplyDrones(ship, droneWish);
-        g_ackSeq = seq;
+        Net().Note("host: took the guest's starting controls (power, weapons, doors, drones) - from here on only its clicks");
     }
 
     void HostApplyWeaponCmd(pvp::Reader &r)
@@ -2320,7 +2406,7 @@ namespace
         ShipManager *s1 = G_->GetShipManager(1);
         if (!s0 || !s1) return;
         pvp::Writer w(MsgType::Frame);
-        w.U64(pvp::NowMs()).U32(g_ackSeq);
+        w.U64(pvp::NowMs()).U32(g_ackSeq).U8(g_hostRosterDone ? 1 : 0);
         RegisterDroneCrew(s0, g_ownIds);
         RegisterDroneCrew(s1, g_theirIds);
         WriteShipState(w, s0, 0, g_ownIds);
@@ -2401,7 +2487,8 @@ namespace
     struct FrameData
     {
         uint64_t hostMs = 0;
-        uint32_t ack = 0;
+        uint32_t ack = 0;      // newest click (SysCmd sequence number) the host had applied
+        bool rosterDone = false; // the host has our roster and starting controls
         std::vector<Ev> events;
         ShipStateData ship[2]; // host numbering
         std::vector<ProjState> projs;
@@ -2430,10 +2517,20 @@ namespace
     int64_t g_clockOffset = 0;      // local - host, smallest seen
     bool g_haveOffset = false;
     uint32_t g_intentSeq = 0;
-    uint8_t g_cloakPresses = 0, g_batteryPresses = 0; // guest: button presses so far (wrap at 256)
     std::vector<uint8_t> g_lastIntentBody;
+    // Guest: our own ship's controls as they stood at the end of our last tick (see GuestSendClicks).
+    struct InputSnap
+    {
+        bool valid = false;
+        std::vector<int> sysType, sysPower;
+        std::vector<uint8_t> wPow, wAuto, drones, doors;
+        bool cloak = false, battery = false;
+    };
+    InputSnap g_snap;
     uint32_t g_lastAck = 0;
-    uint32_t LastAck() { return g_lastAck; }
+    bool g_rosterAcked = false;
+    bool RosterAcked() { return g_rosterAcked; }
+    uint32_t g_clickSeq = 0;      // guest: clicks sent so far (each SysCmd that changes a control carries its number)
     int g_framesShown = 0, g_resultsLate = 0, g_replayMismatch = 0, g_shotsLost = 0;
     uint64_t g_lastFrameAt = 0;
 
@@ -2476,6 +2573,7 @@ namespace
         r.Type();
         f.hostMs = r.U64();
         f.ack = r.U32();
+        f.rosterDone = r.U8() != 0;
         ReadShipState(r, f.ship[0]);
         ReadShipState(r, f.ship[1]);
         f.projs.resize(r.U8());
@@ -2500,7 +2598,7 @@ namespace
         raw.insert(raw.end(), body.begin(), body.end());
         pvp::Reader r(raw);
         r.Type();
-        r.U64(); r.U32();
+        r.U64(); r.U32(); r.U8();
         ShipStateData a, b;
         ReadShipState(r, a);
         if (!r.Ok()) { why = "ship 0 state runs past the end"; return false; }
@@ -2550,8 +2648,7 @@ namespace
         int nw = ws ? (int)ws->size() : 0;
         w.U8(Clamp8(nw));
         for (int i = 0; i < nw; ++i) w.U8((*ws)[i] && (*ws)[i]->powered ? 1 : 0).U8((*ws)[i] && (*ws)[i]->autoFiring ? 1 : 0);
-        // The roster travels until the host has it.
-        if (g_lastAck == 0)
+        // The roster always travels: this message is only sent until the host has it.
         {
             std::vector<CrewMember*> crew = OwnCrew(me, 0);
             w.U8(1).U8(Clamp8((int)crew.size()));
@@ -2563,11 +2660,10 @@ namespace
                 for (int k = 0; k < 6; ++k) w.U16((uint16_t)std::max(0, std::min(65535, c->GetSkillProgress(k).first)));
             }
         }
-        else w.U8(0);
         const std::vector<Door*> &doors = me->ship.vDoorList;
         w.U8(Clamp8((int)doors.size()));
         for (size_t i = 0; i < doors.size() && i < 255; ++i) w.U8(doors[i] && doors[i]->bOpen ? 1 : 0);
-        w.U8(g_cloakPresses).U8(g_batteryPresses);
+        w.U8(0).U8(0); // (were the cloak / battery press counters; presses are SysCmds since 0.9)
         DroneSystem *ds = me->droneSystem;
         size_t nd = ds ? std::min<size_t>(ds->drones.size(), 32) : 0;
         w.U8((uint8_t)nd);
@@ -2578,7 +2674,7 @@ namespace
     void GuestSendIntent(bool force)
     {
         ShipManager *me = G_->GetShipManager(0);
-        if (!me) return;
+        if (!me || g_rosterAcked) return; // only the starting state; after that the host gets clicks (SysCmd)
         std::vector<uint8_t> body = BuildIntentBody(me);
         bool changed = body != g_lastIntentBody;
         uint64_t now = pvp::NowMs();
@@ -2629,6 +2725,7 @@ namespace
         for (int k = 0; !points.empty() && (int)points.size() < need && k < 16; ++k) points.push_back(points[k % points.size()]);
         g_applyingShot = true;
         pf->powered = true;
+        if (pf->blueprint && pf->iAmmo < pf->blueprint->missiles) pf->iAmmo = pf->blueprint->missiles; // see the FireNextShot hook
         pf->Fire(points, target);
         g_applyingShot = false;
         // FTL fires only with a stored charge (FireNextShot checks
@@ -2900,12 +2997,13 @@ namespace
     void GuestShowFrame(const FrameData &a, const FrameData *b, float alpha)
     {
         g_lastAck = a.ack;
+        g_rosterAcked = a.rosterDone;
         g_anim.clear();
         ShipManager *mine = G_->GetShipManager(0);
         ShipManager *theirs = G_->GetShipManager(1);
         // Our own ship: take controls only when the host has applied our
         // latest wishes, otherwise our click would flicker back for a moment.
-        bool ownControls = g_intentSeq > 0 && a.ack >= g_intentSeq;
+        bool ownControls = a.rosterDone && a.ack >= g_clickSeq;
         if (mine) ApplyShipState(mine, 0, a.ship[1], b ? &b->ship[1] : nullptr, alpha, ownControls, g_ownIds);
         if (theirs) ApplyShipState(theirs, 1, a.ship[0], b ? &b->ship[0] : nullptr, alpha, true, g_theirIds);
         GuestCrewAll(a.ship, b ? b->ship : nullptr, alpha);
@@ -2916,11 +3014,70 @@ namespace
     void SendSysCmd(uint8_t kind, int a, int b, int c, const char *what)
     {
         pvp::Writer w(MsgType::SysCmd);
-        w.U8(kind).I32(a).I32(b).I32(c);
+        w.U32(g_clickSeq).U8(kind).I32(a).I32(b).I32(c);
         Net().SendGame(w.Data());
         char buf[160];
         snprintf(buf, sizeof(buf), "guest: %s (%d, %d, %d) sent to the host", what, a, b, c);
         Net().Note(buf);
+    }
+
+    // ---- Guest: what the player clicked (0.9).
+    // Player input reaches FTL between the end of our tick and the start of
+    // FTL's next update (CApp::OnExecute: events, then OnLoop). So whatever
+    // differs on our own ship between a snapshot taken at the end of the tick
+    // and the moment just before the update is the player's doing - a click, a
+    // hotkey, any UI path, with no need to know which FTL function it went
+    // through - and nothing our own simulation or the host's state changed can
+    // be mistaken for it. Each difference goes to the host as one click.
+    InputSnap TakeSnap(ShipManager *me)
+    {
+        InputSnap s;
+        s.valid = true;
+        for (ShipSystem *sys : me->vSystemList) if (sys) { s.sysType.push_back(sys->iSystemType); s.sysPower.push_back(sys->powerState.first); }
+        if (std::vector<ProjectileFactory*> *ws = Weapons(me))
+            for (ProjectileFactory *pf : *ws) { s.wPow.push_back(pf && pf->powered ? 1 : 0); s.wAuto.push_back(pf && pf->autoFiring ? 1 : 0); }
+        if (DroneSystem *ds = me->droneSystem)
+            for (Drone *d : ds->drones) s.drones.push_back(d && d->powered ? 1 : 0);
+        for (Door *d : me->ship.vDoorList) s.doors.push_back(d && d->bOpen ? 1 : 0);
+        s.cloak = me->cloakSystem && me->cloakSystem->bTurnedOn;
+        s.battery = me->batterySystem && me->batterySystem->bTurnedOn;
+        return s;
+    }
+
+    void SendClick(uint8_t kind, int a, int b, int c, const char *what)
+    {
+        ++g_clickSeq;
+        SendSysCmd(kind, a, b, c, what);
+    }
+
+    void GuestSendClicks()
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        if (!me || me->bDestroyed || !g_snap.valid) return;
+        InputSnap now = TakeSnap(me);
+        const InputSnap &was = g_snap;
+        // The ship itself changed (a system / weapon / drone added): nothing to compare.
+        bool same = now.sysType == was.sysType && now.wPow.size() == was.wPow.size() && now.drones.size() == was.drones.size() && now.doors.size() == was.doors.size();
+        // Before the host has our starting state, that state (still being
+        // sent) carries the change.
+        if (same && g_rosterAcked)
+        {
+            for (size_t i = 0; i < now.sysPower.size(); ++i)
+                if (now.sysPower[i] != was.sysPower[i] && now.sysType[i] != 3 && now.sysType[i] != 4) // weapons / drones: per item, below
+                    SendClick(SC_POWER, (int)i, now.sysType[i], now.sysPower[i] - was.sysPower[i], "click: system power");
+            for (size_t i = 0; i < now.wPow.size(); ++i)
+            {
+                if (now.wPow[i] != was.wPow[i]) SendClick(SC_WEAPON, (int)i, now.wPow[i], 0, "click: weapon power");
+                if (now.wAuto[i] != was.wAuto[i]) SendClick(SC_AUTOFIRE, (int)i, now.wAuto[i], 0, "click: weapon autofire");
+            }
+            for (size_t i = 0; i < now.drones.size(); ++i)
+                if (now.drones[i] != was.drones[i]) SendClick(SC_DRONE, (int)i, now.drones[i], 0, "click: drone");
+            for (size_t i = 0; i < now.doors.size(); ++i)
+                if (now.doors[i] != was.doors[i]) SendClick(SC_DOOR, (int)i, now.doors[i], 0, "click: door");
+            if (now.cloak && !was.cloak) SendClick(SC_CLOAK, 0, 0, 0, "click: cloak");
+            if (now.battery && !was.battery) SendClick(SC_BATTERY, 0, 0, 0, "click: battery");
+        }
+        g_snap = now;
     }
 
     // The host's crew member started an ability: start it on our copy, so
@@ -2980,6 +3137,7 @@ namespace
 
     void GuestPreUpdate()
     {
+        GuestSendClicks();
         TemporalSystem_Wrapper *ts = TemporalOf(G_->GetShipManager(0));
         if (ts && ts->queuedRoomId != -1 && ts->queuedShipId != -1)
         {
@@ -3027,6 +3185,10 @@ namespace
                 GuestShowFrame(g_shown, next, alpha);
             }
         }
+        GuestDropStrays(); // whatever a replay just made on its own is never drawn
+        // Last thing in the tick: from here until FTL's next update only the player changes our controls.
+        ShipManager *me = G_->GetShipManager(0);
+        g_snap = (me && !me->bDestroyed) ? TakeSnap(me) : InputSnap();
     }
 
     bool IsArmed(ProjectileFactory *pf)
@@ -3289,8 +3451,6 @@ void PvpCombatReset()
     g_hostRosterDone = false;
     g_wantPower.clear();
     g_hostDoorWish.clear();
-    g_hostCloakSeen = g_hostBatterySeen = 0;
-    g_cloakPresses = g_batteryPresses = 0;
     g_frames.clear();
     g_shown = FrameData();
     g_haveShown = false;
@@ -3304,6 +3464,9 @@ void PvpCombatReset()
     g_intentSeq = 0;
     g_lastIntentBody.clear();
     g_lastAck = 0;
+    g_rosterAcked = false;
+    g_clickSeq = 0;
+    g_snap = InputSnap();
     g_framesShown = g_resultsLate = g_replayMismatch = g_shotsLost = 0;
     g_spawnProblems = g_strays = 0;
     g_selfCheckFails = 0;
@@ -3313,6 +3476,8 @@ void PvpCombatReset()
     g_cloneNoted.clear();
     g_cloneLate[0].clear();
     g_cloneLate[1].clear();
+    g_droneCrewLate[0].clear();
+    g_droneCrewLate[1].clear();
     g_droneNoted.clear();
     g_hostDroneWish.clear();
     g_applyingState = false;
@@ -3394,7 +3559,6 @@ void PvpCombatTick()
     {
         HostTrackShots();
         HostScanProjectiles();
-        HostEnforcePower();
         Audit();
         if (now - g_lastFrameSent >= FRAME_MIN_MS)
         {
@@ -3420,6 +3584,11 @@ HOOK_METHOD(ProjectileFactory, Update, () -> void)
     size_t before = queuedProjectiles.size();
     std::vector<Pointf> aim = targets;
     int charge = chargeLevel;
+    // Guest, last missile: WeaponSystem::OnLoop has just copied the ship's
+    // missile count into iAmmo (FTLGame.exe 0x611256), and that count is the
+    // host's from after its shot. With iAmmo below the shot's cost this
+    // update takes FTL's "no ammunition" branch (0x40cd15) and never fires.
+    if (!IsHost() && blueprint && iAmmo < blueprint->missiles && IsArmed(this)) iAmmo = blueprint->missiles;
     super();
     if (queuedProjectiles.size() <= before) return;
     if (IsHost())
@@ -3440,6 +3609,11 @@ HOOK_METHOD(ProjectileFactory, FireNextShot, () -> bool)
     // Not disarmed here: FireNextShot is also asked by other code (it's a
     // query); the weapon is disarmed once it has queued its projectiles.
     if (!IsArmed(this)) return false;
+    // FTL refuses when the weapon's ammunition count is below what a shot
+    // costs (iAmmo < blueprint->missiles, FTLGame.exe 0x40c157), and our
+    // ship's missile count is already the host's from after it fired - zero
+    // if that was its last missile. The host fired, so ours fires.
+    if (blueprint && iAmmo < blueprint->missiles) iAmmo = blueprint->missiles;
     return super();
 }
 
@@ -3453,11 +3627,11 @@ HOOK_METHOD(ProjectileFactory, Fire, (std::vector<Pointf> &points, int target) -
     ShipManager *targetShip = G_->GetShipManager(target);
     int idx = WeaponIndex(me, this);
     if (idx < 0 || !targetShip) return;
+    if (!g_pvpInGameLoop) GuestSendClicks(); // the weapon was powered / set to autofire just before being aimed: that goes first
     pvp::Writer w(MsgType::WeaponCmd);
     w.U8((uint8_t)idx).U8((uint8_t)target);
     WritePoints(w, targetShip, points);
     Net().SendGame(w.Data());
-    GuestSendIntent(true); // power/autofire changes travel with it
 }
 
 HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
@@ -3478,12 +3652,59 @@ HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
 HOOK_METHOD_PRIORITY(Projectile, CollisionCheck, -1000, (Collideable *other) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> Projectile::CollisionCheck -> Begin (PvpCombat.cpp)\n")
-    if (IsGuestFight())
+    if (IsGuestFight() && GetType() != 0)
     {
+        // Only the impact being replayed right now runs. A copy outside its
+        // replay touches nothing, and neither does anything that isn't a copy
+        // of a host projectile at all (it is removed before it is drawn).
+        // (Beam and bomb copies have their own collision functions and run on
+        // FTL's clock; if those come through here, they are let through.)
         Ghost *g = FindGhost(this);
-        if (g && g->kind == PK_SHOT && g_replay.ghost != g) return;
+        if (!g || (g->kind == PK_SHOT && g_replay.ghost != g)) return;
     }
     super(other);
+}
+
+// Guest: nothing in space is hit by anything on this copy's say-so. Drones are
+// destroyed and projectiles shot down when the host's are (state); a beam or
+// bomb copy, which runs on FTL's own clock here, would otherwise decide that
+// for itself (seen 2026-12-02: a drone killed by a beam copy on the guest only).
+static CollisionResponse PvpNoCollision()
+{
+    CollisionResponse none;
+    none.collision_type = 0;
+    none.point = Pointf(0.f, 0.f);
+    none.damage = 0;
+    none.superDamage = 0;
+    return none;
+}
+
+HOOK_METHOD_PRIORITY(SpaceDrone, CollisionMoving, -1000, (Pointf start, Pointf finish, Damage damage, bool raytrace) -> CollisionResponse)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> SpaceDrone::CollisionMoving -> Begin (PvpCombat.cpp)\n")
+    if (PvpArenaFighting() && !PvpGetSession().IsHost()) return PvpNoCollision();
+    return super(start, finish, damage, raytrace);
+}
+
+HOOK_METHOD_PRIORITY(BoarderPodDrone, CollisionMoving, -1000, (Pointf start, Pointf finish, Damage damage, bool raytrace) -> CollisionResponse)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> BoarderPodDrone::CollisionMoving -> Begin (PvpCombat.cpp)\n")
+    if (PvpArenaFighting() && !PvpGetSession().IsHost()) return PvpNoCollision();
+    return super(start, finish, damage, raytrace);
+}
+
+HOOK_METHOD_PRIORITY(HackingDrone, CollisionMoving, -1000, (Pointf start, Pointf finish, Damage damage, bool raytrace) -> CollisionResponse)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> HackingDrone::CollisionMoving -> Begin (PvpCombat.cpp)\n")
+    if (PvpArenaFighting() && !PvpGetSession().IsHost()) return PvpNoCollision();
+    return super(start, finish, damage, raytrace);
+}
+
+HOOK_METHOD_PRIORITY(Projectile, CollisionMoving, -1000, (Pointf start, Pointf finish, Damage damage, bool raytrace) -> CollisionResponse)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> Projectile::CollisionMoving -> Begin (PvpCombat.cpp)\n")
+    if (PvpArenaFighting() && !PvpGetSession().IsHost()) return PvpNoCollision();
+    return super(start, finish, damage, raytrace);
 }
 
 // Host: FTL says a projectile met a ship's shields -> event for the guest.
@@ -3664,43 +3885,6 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageHull, -1000, (int dmg, bool force) -> in
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageHull -> Begin (PvpCombat.cpp)\n")
     if (IsGuestFight() && dmg > 0 && ship.hullIntegrity.first - dmg <= 0) ship.hullIntegrity.first = dmg + 1;
     return super(dmg, force);
-}
-
-// ============================================================ hooks: cloak / battery buttons
-
-// Guest: cloak / battery buttons on our own ship. FTL switches them on
-// locally right away (so the bar and the extra power feel instant); the
-// press also goes to the host, which runs the real one.
-static void GuestCountPress(bool battery, bool wasOn)
-{
-    if (!IsGuestFight()) return;
-    ShipManager *me = G_->GetShipManager(0);
-    if (!me) return;
-    bool nowOn = battery ? (me->batterySystem && me->batterySystem->bTurnedOn) : (me->cloakSystem && me->cloakSystem->bTurnedOn);
-    if (wasOn || !nowOn) return;
-    if (battery) ++g_batteryPresses; else ++g_cloakPresses;
-    Net().Note(std::string("guest: pressed ") + (battery ? "battery" : "cloak"));
-    GuestSendIntent(true);
-}
-
-HOOK_METHOD(CloakingBox, MouseClick, (bool force) -> bool)
-{
-    LOG_HOOK("HOOK_METHOD -> CloakingBox::MouseClick -> Begin (PvpCombat.cpp)\n")
-    ShipManager *me = G_->GetShipManager(0);
-    bool wasOn = me && me->cloakSystem && me->cloakSystem->bTurnedOn;
-    bool ret = super(force);
-    GuestCountPress(false, wasOn);
-    return ret;
-}
-
-HOOK_METHOD(BatteryBox, MouseClick, (bool force) -> bool)
-{
-    LOG_HOOK("HOOK_METHOD -> BatteryBox::MouseClick -> Begin (PvpCombat.cpp)\n")
-    ShipManager *me = G_->GetShipManager(0);
-    bool wasOn = me && me->batterySystem && me->batterySystem->bTurnedOn;
-    bool ret = super(force);
-    GuestCountPress(true, wasOn);
-    return ret;
 }
 
 // ============================================================ hooks: crew
