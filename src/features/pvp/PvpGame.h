@@ -37,3 +37,8 @@ struct PvpScenery
 };
 const PvpScenery &PvpArenaScenery();
 void PvpArenaSetScenery(const PvpScenery &s);
+
+// Where a ship is drawn in the fight (PvpArena.cpp): a ship point p is at
+// origin + scale * p on screen (scale < 1 when two big ships are scaled to fit).
+// ship: 0 ours, 1 the opponent's (this copy's numbering). False outside a fight.
+bool PvpArenaView(int ship, float &originX, float &originY, float &scale);

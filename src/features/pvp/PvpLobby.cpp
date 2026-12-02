@@ -853,15 +853,17 @@ namespace
         if (!gui || !me || !them) return tags;
         // Our ship: over the top of its hull picture.
         const ImageDesc &img = me->ship.shipImage;
-        int mx = gui->shipPosition.x + img.x + img.w / 2;
-        int my = std::max(112, gui->shipPosition.y + img.y - 22);
+        float vx = 0.f, vy = 0.f, sc = 1.f; // (scale to fit: PvpArena.cpp)
+        PvpArenaView(0, vx, vy, sc);
+        int mx = gui->shipPosition.x + (int)(sc * (img.x + img.w / 2));
+        int my = std::max(112, gui->shipPosition.y + (int)(sc * img.y) - 22);
         mx = std::max(150, std::min(560, mx));
         // The opponent's: at the top of its window, under FTL's hull and shield bars.
         CombatControl &cc = gui->combatControl;
         Point box = cc.GetHostileBoxSize();
         int tx = cc.position.x + cc.boxPosition.x + box.x / 2;
         const ImageDesc &timg = them->ship.shipImage;
-        int ty = std::max(cc.position.y + cc.boxPosition.y + 84, cc.position.y + cc.targetPosition.y + timg.y - 22);
+        int ty = std::max(cc.position.y + cc.boxPosition.y + 84, cc.position.y + cc.targetPosition.y + (int)(sc * timg.y) - 22);
         std::string mine = PvpLobbyNameOf(0), theirs = PvpLobbyNameOf(1);
         if (!mine.empty()) { NameTag t = { 0, mine, mx, my }; tags.push_back(t); }
         if (!theirs.empty()) { NameTag t = { 1, theirs, tx, ty }; tags.push_back(t); }

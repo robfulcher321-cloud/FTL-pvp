@@ -273,6 +273,13 @@ namespace
         j.K("screen").S(Screen());
         j.K("fighting").B(t.fighting);
         j.K("fight").I(t.fightId);
+        {
+            // Where the ships are drawn: a room's x / y (ship points) is at
+            // origin + scale * point on this copy's screen.
+            float ox = 0.f, oy = 0.f, sc = 1.f;
+            if (PvpArenaView(0, ox, oy, sc)) j.K("view_own_x").F(ox).K("view_own_y").F(oy).K("view_scale").F(sc);
+            if (PvpArenaView(1, ox, oy, sc)) j.K("view_opp_x").F(ox).K("view_opp_y").F(oy);
+        }
         j.K("link").S(t.link == 0 ? "ok" : (t.link == 1 ? "paused" : "over"));
         j.K("link_why").S(t.linkWhy);
         j.K("reconnects").I(t.reconnects);

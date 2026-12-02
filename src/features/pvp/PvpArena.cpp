@@ -37,6 +37,18 @@ namespace
     GL_Texture *g_maskTex = nullptr;
     bool g_boxDrawLogged = false;
 
+    // Scale to fit: two big ships (seen 2026-12-03: PLAYER_SHIP_FLAGSHIP against
+    // PLAYER_SHIP_PLEASUREFLAG) don't fit side by side on FTL's 1280 px screen.
+    // One scale for the fight, worked out from both ships' sizes the same way
+    // on both copies, applied in one place when a ship is drawn (about the
+    // ship's own origin: screen = origin + scale * ship point) and undone in
+    // one place when the mouse comes in (CommandGui's mouse functions, below).
+    // 1 = FTL's own size: nothing below does anything then.
+    float g_scale = 1.f;
+    bool g_inRenderTarget = false;
+    int g_ownBaseY = 0, g_ownSetY = -100000;
+    int g_mouseHeld = -1; // which ship's mapping the held left button started with (-1 not held, 0 ours, 1 theirs, 2 neither)
+
     void LeaveArena(const char *why)
     {
         if (g_state == ArenaState::Inactive) return;
@@ -49,6 +61,8 @@ namespace
         g_problem.clear();
         g_skippedStartBox = false;
         g_boxSize = Point(0, 0);
+        g_scale = 1.f;
+        g_mouseHeld = -1;
         PvpCombatReset();
         PvpLobbyArenaLeft();
     }
@@ -347,21 +361,30 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     // (left end) go off-screen first - the front of both ships stays visible.
     const int screenWidth = 1280, rightMargin = 2, gap = 0, maxOffLeft = 80;
     const ImageDesc &pImg = shipComplete->shipManager->ship.shipImage;
-    int playerW = pImg.w;
+    const float sc = g_scale;
+    int playerW = (int)std::lround(pImg.w * sc);
     int frameW = g_boxSize.x > 0 ? g_boxSize.x : combatControl.GetHostileBoxSize().x;
     int frameLeft = screenWidth - rightMargin - frameW;
     int left = frameLeft - gap - playerW;
     if (left > 10) left = 10 + (left - 10) / 2; // spare room: split it
     if (left < -maxOffLeft) left = -maxOffLeft;
 
-    shipPosition.x = left - pImg.x + shipComplete->shipManager->ship.horizontal_shift;
+    // (drawn at shipPosition + scale * ship point: see RenderPlayerShip below)
+    shipPosition.x = left + (int)std::lround(sc * (shipComplete->shipManager->ship.horizontal_shift - pImg.x));
+    // The hull stays centred at the height FTL gave it. FTL's own y is kept
+    // to start from: a second fight with the same ship must not shift again.
+    if (shipPosition.y != g_ownSetY) g_ownBaseY = shipPosition.y;
+    shipPosition.y = g_ownBaseY + (int)std::lround((1.f - sc) * (pImg.y + pImg.h / 2));
+    g_ownSetY = shipPosition.y;
+    combatControl.playerShipPosition.y = shipPosition.y;
+    space->shipPosition.y = shipPosition.y;
     combatControl.playerShipPosition.x = shipPosition.x;
     space->shipPosition.x = shipPosition.x;
     combatControl.position.x = frameLeft - combatControl.boxPosition.x;
 
     char buf[220];
-    snprintf(buf, sizeof(buf), "arena: layout player_img_w=%d frame_w=%d player_left=%d frame_left=%d overlap=%d",
-             playerW, frameW, left, frameLeft, std::max(0, left + playerW - frameLeft));
+    snprintf(buf, sizeof(buf), "arena: layout scale=%.2f player_img_w=%d frame_w=%d player_left=%d frame_left=%d overlap=%d ship_at=%d,%d",
+             sc, playerW, frameW, left, frameLeft, std::max(0, left + playerW - frameLeft), shipPosition.x, shipPosition.y);
     PvpGetSession().Note(buf);
 
     ftlButton.bBossFight = true;
@@ -400,14 +423,42 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     // Wide enough for whichever sticks out further, hull art or room grid.
     int contentLeft = std::min(img.x, 0);
     int contentRight = std::max(img.x + img.w, rooms.w);
-    int frameW = (contentRight - contentLeft) + 2 * padX;
-    int frameH = std::max(base.y, img.h + 2 * padY);
+
+    // Scale to fit. Both copies get the same number: the sum of the two
+    // ships' widths and the taller ship's height are the same whichever of
+    // them is "ours". Up to 1278 px of ships fits FTL's way (our engines up
+    // to 80 px off the left edge, as before); past that both are scaled so
+    // that everything is on screen.
+    g_scale = 1.f;
+    ShipManager *own = G_->GetShipManager(0);
+    if (own)
+    {
+        const ImageDesc &oimg = own->ship.shipImage;
+        const Globals::Rect &orooms = ShipGraph::GetShipInfo(0)->shipBox;
+        int ownW = std::max(oimg.x + oimg.w, orooms.w) - std::min(oimg.x, 0);
+        int sumW = ownW + (contentRight - contentLeft);
+        int maxH = std::max(oimg.h, img.h);
+        float sc = 1.f;
+        if (sumW > 1278) sc = 1198.f / (float)sumW;
+        if (maxH > 560) sc = std::min(sc, 560.f / (float)maxH);
+        sc = std::floor(sc * 100.f) / 100.f;
+        g_scale = std::max(0.5f, std::min(1.f, sc));
+        char sb[200];
+        snprintf(sb, sizeof(sb), "arena: scale to fit = %.2f (ships' widths %d + %d = %d, tallest %d)",
+                 g_scale, ownW, contentRight - contentLeft, sumW, maxH);
+        PvpGetSession().Note(sb);
+    }
+    const float sc = g_scale;
+
+    int frameW = (int)std::lround((contentRight - contentLeft) * sc) + 2 * padX;
+    int frameH = std::max(base.y, (int)std::lround(img.h * sc) + 2 * padY);
     g_boxSize = Point(frameW, frameH);
     g_boxLogCount = 0;
     g_boxDrawLogged = false;
 
-    targetPosition.x = boxPosition.x + padX - rooms.x - contentLeft;
-    targetPosition.y = boxPosition.y + (frameH - img.h) / 2 - img.y;
+    // (drawn at position + targetPosition + scale * ship point: see OnRenderShip below)
+    targetPosition.x = boxPosition.x + padX - (int)std::lround(sc * (rooms.x + contentLeft));
+    targetPosition.y = boxPosition.y + (frameH - (int)std::lround(img.h * sc)) / 2 - (int)std::lround(sc * img.y);
 
     // Shield bubble: FTL positions it for enemy-style ships, so on a player
     // ship it sits off to one side. Centre it on the room grid instead.
@@ -511,7 +562,166 @@ HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
     LOG_HOOK("HOOK_METHOD -> CombatControl::IsPointInTargetBox -> Begin (PvpArena.cpp)\n")
     if (!ArenaBoxActive(this)) return super(x, y);
     int bx = position.x + boxPosition.x, by = position.y + boxPosition.y;
-    return x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y;
+    if (x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y) return true;
+    if (g_scale >= 1.f) return false;
+    // A point on the scaled ship comes in as the ship point FTL would have
+    // had there at full size (see the mouse functions below), which can lie
+    // outside the window: it counts where it is on screen.
+    int ox = position.x + targetPosition.x, oy = position.y + targetPosition.y;
+    int sx = ox + (int)std::lround((x - ox) * g_scale), sy = oy + (int)std::lround((y - oy) * g_scale);
+    return sx >= bx && sx < bx + g_boxSize.x && sy >= by && sy < by + g_boxSize.y;
+}
+
+// ---- Scale to fit: drawing. FTL draws our ship in CommandGui::RenderPlayerShip
+// (0x51eea0: translate to a centre, scale by the jump animation's factor,
+// translate back, translate to shipPosition, CompleteShip::OnRenderShip with
+// its shots and drones, the self-aiming marks) and the opponent's in
+// CombatControl::RenderTarget (0x55ff00: the window and its clipping, then
+// translate to position + targetPosition, OnRenderShip, charge bars, the
+// aiming marks, pop; then the window's texts). Ours: FTL's own factor with
+// shipPosition as the centre. Theirs: a scale put in after FTL's translate,
+// at the first thing drawn there (the same place Hyperspace's unused
+// ShipZoom.cpp chose), which FTL's own pop takes away again.
+HOOK_METHOD_PRIORITY(CommandGui, RenderPlayerShip, -1000, (Point &shipCenter, float jumpScale) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RenderPlayerShip -> Begin (PvpArena.cpp)\n")
+    if (g_scale >= 1.f || g_state != ArenaState::Fighting) { super(shipCenter, jumpScale); return; }
+    Point centre = shipPosition;
+    super(centre, jumpScale * g_scale);
+}
+
+HOOK_METHOD_PRIORITY(CombatControl, RenderTarget, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CombatControl::RenderTarget -> Begin (PvpArena.cpp)\n")
+    g_inRenderTarget = g_scale < 1.f && ArenaBoxActive(this);
+    super();
+    g_inRenderTarget = false;
+}
+
+HOOK_METHOD_PRIORITY(CompleteShip, OnRenderShip, -1000, (bool unk1, bool unk2) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CompleteShip::OnRenderShip -> Begin (PvpArena.cpp)\n")
+    if (g_inRenderTarget)
+    {
+        g_inRenderTarget = false;
+        CSurface::GL_Scale(g_scale, g_scale, 1.f);
+    }
+    super(unk1, unk2);
+}
+
+// ---- Scale to fit: the mouse. Everything FTL does with the mouse on a ship
+// (crew, doors, aiming, hacking, mind control, teleporter, tooltips) starts in
+// CommandGui's five mouse functions, which take the ship's origin off the
+// mouse position. So a mouse position on a scaled ship is handed to FTL as
+// the position that ship point has at full size: origin + (mouse - origin) / scale.
+// Only on the ships' room grids (plus a margin for airlocks): the rest of the
+// screen is FTL's own interface, drawn at full size. A drag keeps the mapping
+// it started with (a crew selection box that leaves the ship).
+namespace
+{
+    bool ArenaShipOrigin(CommandGui *gui, int ship, Point &origin)
+    {
+        if (!gui) return false;
+        if (ship == 0) { origin = gui->shipPosition; return true; }
+        CombatControl &cc = gui->combatControl;
+        if (!ArenaBoxActive(&cc)) return false;
+        origin = Point(cc.position.x + cc.targetPosition.x, cc.position.y + cc.targetPosition.y);
+        return true;
+    }
+
+    bool OnScaledShip(CommandGui *gui, int ship, int x, int y)
+    {
+        Point o;
+        if (!ArenaShipOrigin(gui, ship, o) || !G_->GetShipManager(ship)) return false;
+        CombatControl &cc = gui->combatControl;
+        int bx = cc.position.x + cc.boxPosition.x, by = cc.position.y + cc.boxPosition.y;
+        bool inBox = ArenaBoxActive(&cc) && x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y;
+        if (inBox != (ship == 1)) return false;
+        const Globals::Rect &r = ShipGraph::GetShipInfo(ship)->shipBox;
+        const float m = 14.f;
+        float lx = (x - o.x) / g_scale, ly = (y - o.y) / g_scale;
+        return lx >= r.x - m && lx <= r.x + r.w + m && ly >= r.y - m && ly <= r.y + r.h + m;
+    }
+
+    // which: -1 = by where the mouse is. Returns the ship whose mapping was used (2 = none).
+    int MapMouse(CommandGui *gui, int &x, int &y, int which)
+    {
+        if (g_scale >= 1.f || g_state != ArenaState::Fighting) return 2;
+        if (which < 0) which = OnScaledShip(gui, 1, x, y) ? 1 : OnScaledShip(gui, 0, x, y) ? 0 : 2;
+        Point o;
+        if (which > 1 || !ArenaShipOrigin(gui, which, o)) return 2;
+        x = o.x + (int)std::lround((x - o.x) / g_scale);
+        y = o.y + (int)std::lround((y - o.y) / g_scale);
+        return which;
+    }
+}
+
+// (Innermost: Hyperspace's own hooks on these are for its buttons, which are
+// drawn at full size and get the real position.)
+HOOK_METHOD_PRIORITY(CommandGui, MouseMove, 9999, (int mX, int mY) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::MouseMove -> Begin (PvpArena.cpp)\n")
+    MapMouse(this, mX, mY, crewControl.selectingCrew ? g_mouseHeld : -1);
+    super(mX, mY);
+}
+
+HOOK_METHOD_PRIORITY(CommandGui, LButtonDown, 9999, (int mX, int mY, bool shiftHeld) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::LButtonDown -> Begin (PvpArena.cpp)\n")
+    g_mouseHeld = MapMouse(this, mX, mY, -1);
+    if (g_scale >= 1.f) g_mouseHeld = -1;
+    super(mX, mY, shiftHeld);
+}
+
+HOOK_METHOD_PRIORITY(CommandGui, LButtonUp, 9999, (int mX, int mY, bool shiftHeld) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::LButtonUp -> Begin (PvpArena.cpp)\n")
+    MapMouse(this, mX, mY, crewControl.selectingCrew ? g_mouseHeld : -1);
+    g_mouseHeld = -1;
+    super(mX, mY, shiftHeld);
+}
+
+HOOK_METHOD_PRIORITY(CommandGui, RButtonDown, 9999, (int mX, int mY, bool shiftHeld) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RButtonDown -> Begin (PvpArena.cpp)\n")
+    MapMouse(this, mX, mY, -1);
+    super(mX, mY, shiftHeld);
+}
+
+HOOK_METHOD_PRIORITY(CommandGui, RButtonUp, 9999, (int mX, int mY, bool shiftHeld) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RButtonUp -> Begin (PvpArena.cpp)\n")
+    MapMouse(this, mX, mY, -1);
+    super(mX, mY, shiftHeld);
+}
+
+// The crew selection box is drawn from the two mouse positions CrewControl
+// keeps (FTL's interface, at full size): for the time it is drawn they are
+// where the mouse really was.
+HOOK_METHOD_PRIORITY(CrewControl, OnRender, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewControl::OnRender -> Begin (PvpArena.cpp)\n")
+    Point o;
+    CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
+    if (g_scale >= 1.f || g_state != ArenaState::Fighting || !selectingCrew || g_mouseHeld < 0 || g_mouseHeld > 1 ||
+        !ArenaShipOrigin(gui, g_mouseHeld, o)) { super(); return; }
+    Point first = firstMouse, current = currentMouse;
+    firstMouse = Point(o.x + (int)std::lround((first.x - o.x) * g_scale), o.y + (int)std::lround((first.y - o.y) * g_scale));
+    currentMouse = Point(o.x + (int)std::lround((current.x - o.x) * g_scale), o.y + (int)std::lround((current.y - o.y) * g_scale));
+    super();
+    firstMouse = first;
+    currentMouse = current;
+}
+
+// For the name tags (PvpLobby.cpp) and the test interface: where a ship's
+// point is on screen.
+bool PvpArenaView(int ship, float &originX, float &originY, float &scale)
+{
+    Point o;
+    CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
+    if (g_state != ArenaState::Fighting || !ArenaShipOrigin(gui, ship, o)) return false;
+    originX = (float)o.x; originY = (float)o.y; scale = g_scale;
+    return true;
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
