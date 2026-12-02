@@ -190,7 +190,7 @@ def compare_ship(d, key, h, g):
         else:
             d.fields("%s.%s" % (p, name), a, b, spec)
     if "drone" in (h.get("hacking") or {}) or "drone" in (g.get("hacking") or {}):
-        d.fields(p + ".hacking.drone", (h.get("hacking") or {}).get("drone"), (g.get("hacking") or {}).get("drone"), {"powered": None, "deployed": None, "dead": None})
+        d.fields(p + ".hacking.drone", (h.get("hacking") or {}).get("drone"), (g.get("hacking") or {}).get("drone"), {"powered": None, "deployed": None, "dead": None, "arrived": None, "x": 6.0, "y": 6.0})
     if (h.get("augments") or {}) != (g.get("augments") or {}):
         d.add(HARD, p + ".augments", h.get("augments"), g.get("augments"))
 

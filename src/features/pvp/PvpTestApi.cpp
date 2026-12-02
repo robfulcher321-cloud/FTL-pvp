@@ -447,6 +447,14 @@ namespace
             SpaceDrone *sd = static_cast<SpaceDrone*>(d);
             j.K("space").I(Num(sd->currentSpace));
             j.K("x").F(sd->currentLocation.x).K("y").F(sd->currentLocation.y);
+            // What its picture is turned by: the speed vector while it flies, last_aim once it has stopped.
+            j.K("speed_x").F(sd->speedVector.x).K("speed_y").F(sd->speedVector.y).K("aim").F(sd->aimingAngle).K("last_aim").F(sd->lastAimingAngle);
+            if (d->type == 6)
+            {
+                HackingDrone *h = static_cast<HackingDrone*>(d);
+                j.K("arrived").B(h->arrived).K("setup_done").B(h->finishedSetup).K("final_x").F(h->finalDestination.x).K("final_y").F(h->finalDestination.y)
+                 .K("unfolding_frame").I(h->extending.tracker.running ? h->extending.currentFrame : -1).K("unfolded").B(h->extending.Done());
+            }
         }
         j.EndObj();
     }

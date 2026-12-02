@@ -280,6 +280,63 @@ class Ctx:
         if not self.wait(lambda: self.system(self.ship(c, key), name).get("power", 0) >= bars, 3.0):
             raise Blocked("%s could not power its %s to %d" % (self.name(c), name, bars))
 
+    def check_no_crew_on_machine_squares(self, what="no crew member stands on a medbay / clone bay machine square"):
+        """FTL never gives the square of a medbay's or clone bay's machine to crew (it fills that slot for crew and for
+        intruders when the system is built). On either copy, nobody may be standing on it."""
+        bad = []
+        for cl in (self.h, self.g):
+            st = cl.state()
+            for key in ("0", "1"):
+                ship = st["ships"].get(key) or {}
+                for s in ship.get("systems", []):
+                    sq = s.get("blocked_square")
+                    if sq is None:
+                        continue
+                    for m in ship.get("crew", []):
+                        if not m.get("dead") and m.get("room") == s.get("room") and not m.get("moving") and m.get("at_square") == sq:
+                            bad.append("%s's copy: ship %s %s #%s (owner %s) on room %s square %s, the %s's machine square" %
+                                       (self.name(cl), key, m.get("race"), m.get("id"), m.get("owner"), s.get("room"), sq, s.get("name")))
+        self.step(what, not bad, bad)
+        return not bad
+
+    def see_inside(self):
+        """Both players get to see inside the other ship the way a player would: a crew member at the sensors
+        (manned sensors count one level higher; level 2 shows the other ship's rooms). Needed before anything
+        on the opponent's ship is judged on screen. Returns True when both see every room of the other ship."""
+        for cl in (self.h, self.g):
+            me = self.own(cl)
+            ship = self.ship(cl, me)
+            sens = self.system(ship, "sensors")
+            if not sens:
+                raise Blocked("%s's ship has no sensors" % self.name(cl))
+            if sens.get("manned"):
+                continue
+            crew = self.crew_of(ship, me)
+            pilot_room = (self.system(ship, "pilot") or {}).get("room")
+            pick = ([m for m in crew if m["room"] != pilot_room] or crew)[0]
+            self.act(cl, "crew_move", crew=pick["id"], room=sens["room"])
+        ok = True
+        for cl in (self.h, self.g):
+            me, them = self.own(cl), self.other(cl)
+            def sees():
+                t = self.ship(cl, them)
+                return t.get("rooms_seen") == len(t.get("rooms", [])) and t.get("rooms_seen")
+            got = self.wait(sees, 30.0, 0.4)
+            t = self.ship(cl, them)
+            ok = self.step("the %s's player sees inside the other ship (%s of %s rooms; own sensors effective power %s)" %
+                           (self.name(cl), t.get("rooms_seen"), len(t.get("rooms", [])), (self.system(self.ship(cl, me), "sensors") or {}).get("effective_power")), bool(got)) and ok
+        return ok
+
+    def shot(self, cl, label):
+        """A screenshot of one copy (the game's own 1280 x 720 frame); noted with its path on the test PC."""
+        try:
+            ans = cl.request("capture", timeout=8.0, scale=1)
+            self.note("screenshot %s (%s)" % (label, self.name(cl)), ans.get("path"))
+            return ans.get("path")
+        except GameError as e:
+            self.note("no screenshot %s (%s): %s" % (label, self.name(cl), e))
+            return None
+
     def fast_charge(self, owner_key, slot):
         """Setup only: the HOST's copy of a weapon is charged up (the host runs the fight), so a test needn't wait 10-20 s."""
         code = ("local s = Hyperspace.Global.GetInstance():GetShipManager(%d) "
@@ -518,6 +575,25 @@ def s_crew_moves(c):
             c.step("... on two different squares", there[0]["at_square"] != there[1]["at_square"], [there[0]["at_square"], there[1]["at_square"]])
         res = c.check_same("both copies show %s's crew in the same room on the same squares" % c.name(cl))
         c.check_sync_lines(["crew"], settle=0.5)
+    # Into the medbay / clone bay room, as many crew as it has free squares and one more: nobody may end on the machine's square.
+    for cl in (c.g, c.h):
+        me = c.own(cl)
+        ship = c.ship(cl, me)
+        bay = c.system(ship, "medbay") or c.system(ship, "clonebay")
+        if not bay or bay.get("blocked_square") is None:
+            c.note("%s: no medbay / clone bay with a machine square" % c.name(cl))
+            continue
+        crew = c.crew_of(ship, me)
+        pilot_room = (c.system(ship, "pilot") or {}).get("room")
+        movers = [m for m in crew if m["room"] != pilot_room] or crew
+        for m in movers:
+            c.act(cl, "crew_move", crew=m["id"], room=bay["room"])
+        c.wait(lambda: all(not x["moving"] for x in c.crew_of(c.ship(c.h, me), me)), 25.0, 0.3)
+        there = [x for x in c.crew_of(c.ship(c.h, me), me) if x["room"] == bay["room"]]
+        c.note("%s: %d crew sent to the %s (room %d, machine on square %d): standing on squares %s" %
+               (c.name(cl), len(movers), bay["name"], bay["room"], bay["blocked_square"], sorted(x["at_square"] for x in there)))
+        c.check_same("both copies show %s's crew in the %s on the same squares" % (c.name(cl), bay["name"]))
+    c.check_no_crew_on_machine_squares()
     c.check_no_problems()
 
 
@@ -723,6 +799,10 @@ def s_drones(c):
         c.forbid_log(c.g, r"drone: guest ship|ours refuses to power up|can't make a copy", "drone problems")
         c.check_sync_lines(["drone"], settle=0.5)
         c.act(cl, "drone", slot=slot, on=False)
+        # (the guest's own click shows on its copy at once and on the host a moment later: both before the next mark)
+        ok = c.wait(lambda: not c.ship(c.h, me)["drones"][slot].get("powered") and not c.ship(c.g, me)["drones"][slot].get("powered"), 5.0, 0.2)
+        c.step("%s switches the drone off again: off on both copies" % c.name(cl), ok)
+        c.sleep(0.4)
     c.check_no_problems()
     c.check_same()
 
@@ -748,6 +828,17 @@ def s_hacking(c):
             c.step("%s's hacking drone is out on the %s's copy" % (c.name(cl), c.name(viewer)), ok)
         arrived = c.wait(lambda: (c.ship(c.h, me).get("hacking") or {}).get("can_pulse"), 20.0, 0.4)
         if arrived:
+            # The drone's picture: landed on both copies at the same place, holding on to the same point, turned the same way.
+            c.sleep(1.2)
+            hd, gd = [(c.ship(v, me).get("hacking") or {}).get("drone", {}) for v in (c.h, c.g)]
+            if "arrived" in hd:
+                c.step("%s's hacking drone has landed on both copies" % c.name(cl), hd.get("arrived") and gd.get("arrived"), [hd.get("arrived"), gd.get("arrived")])
+                near = lambda k, tol: abs((hd.get(k) or 0) - (gd.get(k) or 0)) <= tol
+                c.step("... at the same place, holding on to the same point, turned the same way", near("x", 1.5) and near("y", 1.5) and near("final_x", 1.5) and near("final_y", 1.5) and near("last_aim", 1.5),
+                       {"host": {k: hd.get(k) for k in ("x", "y", "final_x", "final_y", "last_aim", "unfolded")}, "guest": {k: gd.get(k) for k in ("x", "y", "final_x", "final_y", "last_aim", "unfolded")}})
+                c.step("... with its arm unfolded on both", hd.get("unfolded") == gd.get("unfolded"), [hd.get("unfolded"), gd.get("unfolded")])
+            else:
+                c.note("this build's state has no hacking drone picture values (arrived / final / last_aim)")
             c.act(cl, "hack", pulse=True)
             if cl is c.g:
                 c.expect_log(c.h, r"host: guest hacking pulse -> started", "the host started the guest's pulse")
@@ -854,8 +945,11 @@ def s_clone(c):
             ok = c.wait(lambda: len(c.crew_of(c.ship(viewer, me), me)) == n, 40.0, 0.5)
             c.step("... and has it back from the clone bay on the %s's copy" % c.name(viewer), ok)
         c.forbid_log(c.g, r"clone bay didn't bring back", "'clone bay didn't bring back'")
+        added = [l for l in c.lines(c.g) if re.search(r"crew: guest added .* - the host has one", l)]
+        c.step("the guest's own clone bay brought it back (not added as a new crew member)", not added, added[:3])
         c.check_sync_lines(["clone", "aboard"], settle=0.8)
         c.check_same()
+        c.check_no_crew_on_machine_squares()
     c.check_no_problems()
 
 

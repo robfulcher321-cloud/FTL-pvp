@@ -949,6 +949,7 @@ namespace
         uint8_t flags = 0;
         int hack = 0, space = 0, dest = 0;
         float destroyed = 0.f, x = 0.f, y = 0.f, tx = 0.f, ty = 0.f, aim = 0.f, angle = 0.f, cd = 0.f, stun = 0.f, heading = 0.f;
+        float sx = 0.f, sy = 0.f, lastAim = 0.f, fx = 0.f, fy = 0.f;
     };
     struct WeaponState { bool powered, autofire; float cd, cdMax; };
     struct FireSq { int x, y, strength; };
@@ -1039,6 +1040,15 @@ namespace
         WF32(w, sd->aimingAngle); WF32(w, sd->current_angle);
         w.U16(U16x(sd->weaponCooldown, 100.f)).U16(U16x(sd->ionStun, 100.f));
         WF32(w, d->type == DT_COMBAT ? static_cast<CombatDrone*>(sd)->heading : 0.f);
+        // What FTL turns a drone's picture by (protocol 22): its speed vector while
+        // it flies and lastAimingAngle once it has stopped (HackingDrone::RenderDrone,
+        // FTLGame.exe 0x44bc87 / 0x44bd21); the hacking drone's landing point.
+        WF32(w, sd->speedVector.x); WF32(w, sd->speedVector.y); WF32(w, sd->lastAimingAngle);
+        if (hackDrone)
+        {
+            HackingDrone *h = static_cast<HackingDrone*>(d);
+            WFix(w, h->finalDestination.x); WFix(w, h->finalDestination.y);
+        }
     }
 
     void ReadDrone(pvp::Reader &r, DroneState &d)
@@ -1050,6 +1060,8 @@ namespace
         d.aim = RF32(r); d.angle = RF32(r);
         d.cd = r.U16() / 100.f; d.stun = r.U16() / 100.f;
         d.heading = RF32(r);
+        d.sx = RF32(r); d.sy = RF32(r); d.lastAim = RF32(r);
+        if (d.flags & DF_HACKDRONE) { d.fx = RFix(r); d.fy = RFix(r); }
     }
 
     // Host: which erosion effect's animation is this? The running effect
@@ -2134,8 +2146,25 @@ namespace
         if (hackDrone)
         {
             HackingDrone *h = static_cast<HackingDrone*>(sd);
-            if ((st.flags & DF_ARRIVED) && !h->arrived) h->arrived = true;
+            if (st.flags & DF_ARRIVED)
+            {
+                // The host's has landed: ours lands there, the way FTL lands it
+                // (HackingDrone::OnLoop 0x44e9ca-0x44ea52: the point it holds on to,
+                // it stops where it is, and its arm starts to unfold). Until 0.10.0
+                // only the flag was set: no landing point and no unfolding.
+                h->finalDestination = Pointf(st.fx, st.fy);
+                h->destinationLocation = h->currentLocation;
+                if (!h->arrived)
+                {
+                    h->arrived = true;
+                    h->extending.Start(true);
+                    Net().Note("drone: guest ship " + std::to_string(shipId) + "'s hacking drone lands where the host's has");
+                }
+            }
         }
+        // (after FTL's own update of our copy, which turns it by its own flight)
+        sd->speedVector = Pointf(st.sx, st.sy);
+        sd->lastAimingAngle = st.lastAim;
     }
 
     void ApplyDrones(ShipManager *ship, int shipId, const ShipStateData &s, const ShipStateData *next, float alpha, bool controls)
