@@ -327,6 +327,14 @@ int main()
         WriteFile("pvp_test_cfg5.txt", "mode=host\nhazard=blackhole\n");
         Config::Load("pvp_test_cfg5.txt", &problem);
         CHECK(!problem.empty(), "unknown hazard reported");
+        problem.clear();
+        CHECK(c4.mirrorOpponent, "mirror_opponent is on when the file does not say");
+        WriteFile("pvp_test_cfg6.txt", "mode=host\nmirror_opponent=0\n");
+        Config c6 = Config::Load("pvp_test_cfg6.txt", &problem);
+        CHECK(problem.empty() && !c6.mirrorOpponent, "mirror_opponent=0 read");
+        WriteFile("pvp_test_cfg7.txt", "mode=host\nmirror_opponent=1\n");
+        Config c7 = Config::Load("pvp_test_cfg7.txt", &problem);
+        CHECK(problem.empty() && c7.mirrorOpponent, "mirror_opponent=1 read");
     }
 
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED", failures, failures == 1 ? "" : "s");

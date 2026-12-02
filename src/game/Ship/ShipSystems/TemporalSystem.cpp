@@ -1,4 +1,5 @@
 #include "TemporalSystem.h"
+#include "features/pvp/PvpMirror.h"
 #include "Room_Extend.h"
 #include "boost/algorithm/string.hpp"
 #include "boost/lexical_cast.hpp"
@@ -529,6 +530,7 @@ HOOK_METHOD(ShipManager, RenderChargeBars, () -> void)
                 auto pos = combatControl.currentTarget->shipManager->GetRoomCenter(sys->queuedRoomId);
                 img->SetPosition(pos.x - 20, pos.y - 20);
 
+                PvpUnflip turnBack(pos.x); // PvP: readable on the mirrored opponent
                 img->OnRender(COLOR_WHITE);
             }
         }

@@ -2,6 +2,7 @@
 #include "Global.h"
 
 #include "TemporalSystem.h"
+#include "features/pvp/PvpMirror.h"
 const int ARTILLERY_ARMED = 2147483647;
 static GL_Primitive *moreTargetIcon[6];
 static GL_Primitive *moreTargetIconYellow[6];
@@ -36,7 +37,10 @@ void WeaponControl::RenderAimingWeapon(ProjectileFactory* weapon, bool player, i
                 {
                     Point grid = ShipGraph::TranslateToGrid(weapon->targets[0].x, weapon->targets[0].y);
                     CSurface::GL_Translate((grid.x * 35.f + 17.5f), (grid.y * 35.f + 17.5f), 0.f);
-                    CSurface::GL_RenderPrimitive(prim);
+                    {
+                        PvpUnflip turnBack(0.f); // PvP: the mark's weapon number stays readable on the mirrored opponent
+                        CSurface::GL_RenderPrimitive(prim);
+                    }
                     CSurface::GL_Translate(-(grid.x * 35.f + 17.5f), -(grid.y * 35.f + 17.5f), 0.f);
                 }
             }
@@ -52,7 +56,10 @@ void WeaponControl::RenderAimingWeapon(ProjectileFactory* weapon, bool player, i
             if (prim)
             {
                 CSurface::GL_Translate(weapon->targets[0].x, weapon->targets[0].y, 0.f);
-                CSurface::GL_RenderPrimitive(prim);
+                {
+                    PvpUnflip turnBack(0.f); // PvP: the mark's weapon number stays readable on the mirrored opponent
+                    CSurface::GL_RenderPrimitive(prim);
+                }
                 CSurface::GL_Translate(-weapon->targets[0].x, -weapon->targets[0].y, 0.f);
             }
         }

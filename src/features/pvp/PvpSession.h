@@ -39,6 +39,7 @@ struct Config
     int reconnectSeconds = 60;      // a fight waits this long, paused, for a lost connection to come back (reconnect_s=)
     int stallPauseMs = 1500;        // nothing heard for this long in a fight: both games pause until the line is back (stall_pause_ms=, 0 = never)
     std::string hazard = "none";    // host: the arena's environment (hazard=none|asteroids|sun|pulsar|nebula|storm)
+    bool mirrorOpponent = true;     // host: the opponent's ship is drawn mirrored, facing yours (mirror_opponent=0: both ships face right, as before 0.13)
     // Test interface for automated testing (PvpTestApi.cpp, pvp/mcp). OFF unless
     // BOTH test_api=1 and test_api_port=<port> are in pvp_config.txt. It lets a
     // local program drive this copy of the game, so it is for the developer's

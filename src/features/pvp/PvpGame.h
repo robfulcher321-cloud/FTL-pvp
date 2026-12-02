@@ -39,6 +39,12 @@ const PvpScenery &PvpArenaScenery();
 void PvpArenaSetScenery(const PvpScenery &s);
 
 // Where a ship is drawn in the fight (PvpArena.cpp): a ship point p is at
-// origin + scale * p on screen (scale < 1 when two big ships are scaled to fit).
+// origin + scale * p on screen (scale < 1 when two big ships are scaled to fit);
+// the opponent's, when mirrored, at origin.x + scale * (axis - p.x) across.
 // ship: 0 ours, 1 the opponent's (this copy's numbering). False outside a fight.
-bool PvpArenaView(int ship, float &originX, float &originY, float &scale);
+bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *mirror = nullptr, float *axis = nullptr);
+
+// The opponent's ship drawn mirrored, so that it faces ours (0.13). One
+// setting for the fight, the host's; a drawing matter only.
+bool PvpArenaMirror();
+void PvpArenaSetMirror(bool on, const char *who);

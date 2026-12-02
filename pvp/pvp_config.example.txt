@@ -59,6 +59,13 @@ stall_pause_ms=1500
 # half the reactor).
 hazard=none
 
+# The opponent's ship is drawn mirrored, so that it faces yours: your ship on
+# the left facing right, theirs on the right facing left, on both screens.
+# Only the picture is turned (hull, rooms, crew, shots, drones; numbers and
+# icons stay readable); the fight is the same. Only the HOST's setting
+# counts. 0 = both ships face right, as before 0.13.
+mirror_opponent=1
+
 # ---- The lobby before a fight (0.11) ----
 # Your name, shown over your ship on both screens (max 16 characters; it can
 # also be changed in the lobby panel).

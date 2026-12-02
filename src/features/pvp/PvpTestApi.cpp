@@ -275,10 +275,13 @@ namespace
         j.K("fight").I(t.fightId);
         {
             // Where the ships are drawn: a room's x / y (ship points) is at
-            // origin + scale * point on this copy's screen.
-            float ox = 0.f, oy = 0.f, sc = 1.f;
+            // origin + scale * point on this copy's screen; the opponent's,
+            // when view_opp_mirror, at view_opp_x + scale * (view_opp_axis - x) across.
+            float ox = 0.f, oy = 0.f, sc = 1.f, axis = 0.f;
+            bool mir = false;
             if (PvpArenaView(0, ox, oy, sc)) j.K("view_own_x").F(ox).K("view_own_y").F(oy).K("view_scale").F(sc);
-            if (PvpArenaView(1, ox, oy, sc)) j.K("view_opp_x").F(ox).K("view_opp_y").F(oy);
+            if (PvpArenaView(1, ox, oy, sc, &mir, &axis)) j.K("view_opp_x").F(ox).K("view_opp_y").F(oy).K("view_opp_mirror").B(mir).K("view_opp_axis").F(axis);
+            j.K("mirror_opponent").B(PvpArenaMirror());
         }
         j.K("link").S(t.link == 0 ? "ok" : (t.link == 1 ? "paused" : "over"));
         j.K("link_why").S(t.linkWhy);
@@ -1829,9 +1832,16 @@ namespace
         else if (what == "luabox") ActLuaBox(req, j, err);
         else if (what == "lobby") PvpLobbyTestAct(req, j, err);
         else if (what == "film") ActFilm(req, j, err);
+        else if (what == "mirror")
+        {
+            // The mirror_opponent setting, changed in the middle of a fight: the
+            // host's counts and reaches the guest with the next Frame.
+            if (!Net().IsHost()) err = "mirror: the host's setting counts (ask the host's copy)";
+            else { PvpArenaSetMirror(req.BoolOr("on", true), "host: test interface"); j.K("mirror_opponent").B(PvpArenaMirror()); }
+        }
         else if (what == "mouse") DoMouse(req, j, err);
         else if (what == "key") DoKey(req, j, err);
-        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, film, mouse, key)";
+        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, film, mirror, mouse, key)";
         if (err.empty()) j.K("action").S(what).K("at_ms").I((long long)pvp::NowMs()).K("role").S(Net().IsHost() ? "HOST" : "GUEST");
     }
 

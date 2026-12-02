@@ -352,6 +352,7 @@ namespace
         float flashT = 0.f, flashGoal = 0.f;
         std::vector<std::pair<std::string, int>> vars;
         PvpScenery scenery;          // backdrop and planet (protocol 22): the host's pick, shown by both
+        bool mirror = true;          // the opponent's ship is drawn mirrored, facing ours (protocol 25): the host's mirror_opponent=
     };
     int g_envApplied = -1;           // hazard our copy of the beacon has been given (-1 = not yet)
     bool IsEnvVar(const std::string &name) { return name.compare(0, 16, "loc_environment_") == 0 || name.compare(0, 11, "loc_hazard_") == 0; }
@@ -396,6 +397,7 @@ namespace
             if (kv.second != 0 && IsEnvVar(kv.first) && e.vars.size() < 32) e.vars.push_back(kv);
         std::sort(e.vars.begin(), e.vars.end());
         e.scenery = PvpArenaScenery();
+        e.mirror = PvpArenaMirror();
         return e;
     }
     void ZeroEnvVars()
@@ -2927,6 +2929,7 @@ namespace
         w.U8((uint8_t)e.vars.size());
         for (const auto &kv : e.vars) w.Str(kv.first).I32(kv.second);
         w.Str(e.scenery.back).Str(e.scenery.planet).I32(e.scenery.planetX).I32(e.scenery.planetY).I32(e.scenery.planetRot);
+        w.U8(e.mirror ? 1 : 0);
     }
     void ReadEnv(pvp::Reader &r, EnvState &e)
     {
@@ -2938,6 +2941,7 @@ namespace
         for (auto &kv : e.vars) { kv.first = r.Str(); kv.second = r.I32(); if (!r.Ok()) break; }
         e.scenery.back = r.Str(); e.scenery.planet = r.Str();
         e.scenery.planetX = r.I32(); e.scenery.planetY = r.I32(); e.scenery.planetRot = r.I32();
+        e.mirror = (r.U8() & 1) != 0;
     }
 
     uint16_t FrameSum(const std::vector<uint8_t> &b)
@@ -4557,6 +4561,7 @@ namespace
     {
         if ((int)e.hazard != g_envApplied) ApplyHazard(e.hazard, "guest: the host's");
         PvpArenaSetScenery(e.scenery);
+        PvpArenaSetMirror(e.mirror, "guest: the host's setting");
         if (WorldManager *world = G_->GetWorld())
         {
             // FTL's sun / pulsar flash runs on this timer: ours shows the host's.
@@ -5283,6 +5288,9 @@ void PvpCombatTick()
         // hazard; the guest follows the host's frames (GuestApplyEnv).
         ZeroEnvVars();
         ApplyHazard(IsHost() ? HazardFromName(session.GetConfig().hazard) : HZ_NONE, IsHost() ? "host:" : "guest (until the host says otherwise):");
+        // The same for the opponent drawn mirrored (mirror_opponent=): the host's
+        // setting counts. Until its first Frame is here the guest shows its own.
+        PvpArenaSetMirror(session.GetConfig().mirrorOpponent, IsHost() ? "host: pvp_config.txt mirror_opponent" : "guest: its own pvp_config.txt, until the host's setting is here");
         ShipManager *me = G_->GetShipManager(0);
         if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +

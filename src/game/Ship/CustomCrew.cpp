@@ -11,6 +11,7 @@
 #include "CustomLockdowns.h"
 #include "CustomSystems.h"
 #include "Tasks.h"
+#include "features/pvp/PvpMirror.h"
 
 #include <boost/lexical_cast.hpp>
 #include <boost/algorithm/string.hpp>
@@ -2543,6 +2544,9 @@ HOOK_METHOD_PRIORITY(CrewMember, OnRenderHealth, 9999, ()->void)
             healing.OnRender(1.f, GL_Color(1.f, 1.f, 1.f, 1.f), false);
             CSurface::GL_PopMatrix();
         }
+        // PvP: the bar and the icons over a crew member on the mirrored opponent
+        // are turned back about the crew member (the bar fills from the left).
+        PvpUnflip turnBack(x);
         mindControlled.position.x = stunIcon.position.x = x - 8.f;
         mindControlled.position.y = stunIcon.position.y = y - 17.f;
         GL_Color healthBarColor = iShipId == 0 ? GL_Color(0.f, 1.f, 0.f, 1.f) : (G_->GetSettings()->colorblind ? GL_Color(0.f, 147.f / 255, 224.f / 255, 1.f) : GL_Color(1.f, 0.f, 0.f, 1.f));
@@ -7172,6 +7176,7 @@ HOOK_METHOD(ShipManager, RenderChargeBars, () -> void)
 
                 std::string image = "misc/teleport_placed_send_small.png";
 
+                PvpUnflip turnBack((float)pos.x); // PvP: readable on the mirrored opponent (nothing outside its view)
                 G_->GetResources()->RenderImageString(image, pos.x-17, pos.y-17, 0, COLOR_WHITE, 1.f, false);
             }
         }
@@ -7204,6 +7209,7 @@ HOOK_METHOD(CombatControl, OnRenderSelfAiming, () -> void)
 
                 std::string image = "misc/teleport_placed_send_small.png";
 
+                PvpUnflip turnBack((float)pos.x); // PvP: readable on the mirrored opponent (nothing outside its view)
                 G_->GetResources()->RenderImageString(image, pos.x-17, pos.y-17, 0, COLOR_WHITE, 1.f, false);
             }
         }

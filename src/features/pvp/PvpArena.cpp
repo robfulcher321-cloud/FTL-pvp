@@ -15,6 +15,7 @@
 #include <cmath>
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpMirror.h"
 
 namespace
 {
@@ -49,6 +50,18 @@ namespace
     int g_ownBaseY = 0, g_ownSetY = -100000;
     int g_mouseHeld = -1; // which ship's mapping the held left button started with (-1 not held, 0 ours, 1 theirs, 2 neither)
 
+    // The opponent faces us (0.13). Both ships are player ships, drawn bow to
+    // the right, so a fight looked like a chase. With g_mirror the opponent's
+    // view is drawn mirrored left to right about the middle of what is shown
+    // of it: a ship point p is at origin + scale * (axis - p.x) across (down
+    // is unchanged). It is the same one transform as scale to fit, with the
+    // x scale negative; the fight itself (every position FTL and the wire
+    // work with) is untouched, so the two copies need not even agree - they
+    // do, because the host's setting travels in every Frame.
+    bool g_mirror = true;
+    int g_mirrorAxis = 0;
+    bool g_mirrorDraw = false; // FTL is drawing inside the mirrored view right now
+
     void LeaveArena(const char *why)
     {
         if (g_state == ArenaState::Inactive) return;
@@ -63,6 +76,7 @@ namespace
         g_boxSize = Point(0, 0);
         g_scale = 1.f;
         g_mouseHeld = -1;
+        g_mirrorDraw = false;
         PvpCombatReset();
         PvpLobbyArenaLeft();
     }
@@ -481,6 +495,9 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     g_boxDrawLogged = false;
 
     // (drawn at position + targetPosition + scale * ship point: see OnRenderShip below)
+    // Mirrored, it is drawn about the middle of the same span (see g_mirror):
+    // what was padX from the window's left edge is then padX from its right.
+    g_mirrorAxis = 2 * rooms.x + contentLeft + contentRight;
     targetPosition.x = boxPosition.x + padX - (int)std::lround(sc * (rooms.x + contentLeft));
     targetPosition.y = boxPosition.y + (frameH - (int)std::lround(img.h * sc)) / 2 - (int)std::lround(sc * img.y);
 
@@ -499,11 +516,11 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
         PvpGetSession().Note(sb);
     }
 
-    char buf[220];
+    char buf[260];
     snprintf(buf, sizeof(buf),
-             "arena: enemy box ftl=%dx%d new=%dx%d hull_img=%dx%d at %d,%d rooms=%d,%d %dx%d target=%d,%d",
+             "arena: enemy box ftl=%dx%d new=%dx%d hull_img=%dx%d at %d,%d rooms=%d,%d %dx%d target=%d,%d mirror=%d axis=%d",
              base.x, base.y, frameW, frameH, img.w, img.h, img.x, img.y,
-             rooms.x, rooms.y, rooms.w, rooms.h, targetPosition.x, targetPosition.y);
+             rooms.x, rooms.y, rooms.w, rooms.h, targetPosition.x, targetPosition.y, g_mirror ? 1 : 0, g_mirrorAxis);
     PvpGetSession().Note(buf);
 }
 
@@ -587,25 +604,34 @@ HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
     if (!ArenaBoxActive(this)) return super(x, y);
     int bx = position.x + boxPosition.x, by = position.y + boxPosition.y;
     if (x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y) return true;
-    if (g_scale >= 1.f) return false;
-    // A point on the scaled ship comes in as the ship point FTL would have
-    // had there at full size (see the mouse functions below), which can lie
-    // outside the window: it counts where it is on screen.
+    if (g_scale >= 1.f && !g_mirror) return false;
+    // A point on the scaled / mirrored ship comes in as the ship point FTL
+    // would have had there at full size, unmirrored (see the mouse functions
+    // below), which can lie outside the window: it counts where it is on screen.
     int ox = position.x + targetPosition.x, oy = position.y + targetPosition.y;
-    int sx = ox + (int)std::lround((x - ox) * g_scale), sy = oy + (int)std::lround((y - oy) * g_scale);
+    float lx = (float)(x - ox);
+    if (g_mirror) lx = (float)g_mirrorAxis - lx;
+    int sx = ox + (int)std::lround(lx * g_scale), sy = oy + (int)std::lround((y - oy) * g_scale);
     return sx >= bx && sx < bx + g_boxSize.x && sy >= by && sy < by + g_boxSize.y;
 }
 
-// ---- Scale to fit: drawing. FTL draws our ship in CommandGui::RenderPlayerShip
-// (0x51eea0: translate to a centre, scale by the jump animation's factor,
-// translate back, translate to shipPosition, CompleteShip::OnRenderShip with
-// its shots and drones, the self-aiming marks) and the opponent's in
-// CombatControl::RenderTarget (0x55ff00: the window and its clipping, then
-// translate to position + targetPosition, OnRenderShip, charge bars, the
-// aiming marks, pop; then the window's texts). Ours: FTL's own factor with
-// shipPosition as the centre. Theirs: a scale put in after FTL's translate,
-// at the first thing drawn there (the same place Hyperspace's unused
-// ShipZoom.cpp chose), which FTL's own pop takes away again.
+// ---- Scale to fit and the mirror: drawing. FTL draws our ship in
+// CommandGui::RenderPlayerShip (0x51eea0: translate to a centre, scale by the
+// jump animation's factor, translate back, translate to shipPosition,
+// CompleteShip::OnRenderShip with its shots and drones, the self-aiming
+// marks) and the opponent's in CombatControl::RenderTarget (0x55ff00: the
+// window and its clipping, GL_PushMatrix 0x5600d4, translate to position +
+// targetPosition, OnRenderShip, ShipManager::RenderChargeBars, the teleporter
+// / hacking / mind control marks, the beam aiming circle,
+// WeaponControl::RenderAiming 0x5603cd, GL_PopMatrix 0x5603d2; then the
+// window's texts and system icons). Ours: FTL's own factor with shipPosition
+// as the centre. Theirs: one transform put in after FTL's translate, at the
+// first thing drawn there (the same place Hyperspace's unused ShipZoom.cpp
+// chose), which FTL's own pop takes away again: the scale, and for the mirror
+// a negative x scale about the axis. Everything FTL draws between those two
+// calls follows: hull, floor, rooms, interiors, doors, walls, the shield
+// bubble, weapons on their mounts, crew, fire, breaches, shots and drones in
+// that ship's space, beams, the aiming marks.
 HOOK_METHOD_PRIORITY(CommandGui, RenderPlayerShip, -1000, (Point &shipCenter, float jumpScale) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RenderPlayerShip -> Begin (PvpArena.cpp)\n")
@@ -614,12 +640,30 @@ HOOK_METHOD_PRIORITY(CommandGui, RenderPlayerShip, -1000, (Point &shipCenter, fl
     super(centre, jumpScale * g_scale);
 }
 
+// What is mirrored with the picture and must not be: pictures that carry
+// digits, letters or a direction of their own. Each is drawn where the mirror
+// puts it and turned back about its own middle (PvpUnflip). The four marks
+// RenderTarget draws itself are FTL's CachedImages, which have a mirror
+// switch of their own: mirrored twice is the right way round.
+namespace
+{
+    void MirrorTargetMarks(CombatControl *cc, bool on)
+    {
+        CachedImage *marks[] = { &cc->teleportTarget_send, &cc->teleportTarget_return, &cc->hackTarget, &cc->mindTarget };
+        for (CachedImage *m : marks)
+            if (m->mirrored != on) m->SetMirrored(on);
+    }
+}
+
 HOOK_METHOD_PRIORITY(CombatControl, RenderTarget, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CombatControl::RenderTarget -> Begin (PvpArena.cpp)\n")
-    g_inRenderTarget = g_scale < 1.f && ArenaBoxActive(this);
+    bool arena = ArenaBoxActive(this);
+    g_inRenderTarget = arena && (g_scale < 1.f || g_mirror);
+    MirrorTargetMarks(this, arena && g_mirror);
     super();
     g_inRenderTarget = false;
+    g_mirrorDraw = false;
 }
 
 HOOK_METHOD_PRIORITY(CompleteShip, OnRenderShip, -1000, (bool unk1, bool unk2) -> void)
@@ -628,54 +672,140 @@ HOOK_METHOD_PRIORITY(CompleteShip, OnRenderShip, -1000, (bool unk1, bool unk2) -
     if (g_inRenderTarget)
     {
         g_inRenderTarget = false;
-        CSurface::GL_Scale(g_scale, g_scale, 1.f);
+        if (g_mirror)
+        {
+            CSurface::GL_Translate(g_scale * (float)g_mirrorAxis, 0.f, 0.f);
+            CSurface::GL_Scale(-g_scale, g_scale, 1.f);
+            g_mirrorDraw = true;
+        }
+        else CSurface::GL_Scale(g_scale, g_scale, 1.f);
     }
     super(unk1, unk2);
 }
 
-// ---- Scale to fit: the mouse. Everything FTL does with the mouse on a ship
-// (crew, doors, aiming, hacking, mind control, teleporter, tooltips) starts in
-// CommandGui's five mouse functions, which take the ship's origin off the
-// mouse position. So a mouse position on a scaled ship is handed to FTL as
-// the position that ship point has at full size: origin + (mouse - origin) / scale.
-// Only on the ships' room grids (plus a margin for airlocks): the rest of the
-// screen is FTL's own interface, drawn at full size. A drag keeps the mapping
-// it started with (a crew selection box that leaves the ship).
+// The last thing FTL draws in the opponent's view before it pops the matrix
+// (0x5603cd, reached on every path through RenderTarget's drawing): what is
+// drawn after it is the window's own, at full size and unmirrored.
+HOOK_METHOD_PRIORITY(WeaponControl, RenderAiming, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> WeaponControl::RenderAiming -> Begin (PvpArena.cpp)\n")
+    super();
+    g_mirrorDraw = false;
+}
+
+bool PvpArenaMirrorDrawing() { return g_mirrorDraw; }
+
+PvpUnflip::PvpUnflip(float centreX) : on(g_mirrorDraw)
+{
+    if (!on) return;
+    CSurface::GL_PushMatrix();
+    CSurface::GL_Translate(2.f * centreX, 0.f, 0.f);
+    CSurface::GL_Scale(-1.f, 1.f, 1.f);
+}
+
+PvpUnflip::~PvpUnflip()
+{
+    if (on) CSurface::GL_PopMatrix();
+}
+
+// A system's icon in its room (ShipSystem::OnRender 0x6141d0: two primitives
+// built at the room's place, drawn by ShipManager::OnRender 0x49b2d8 for
+// every system).
+HOOK_METHOD_PRIORITY(ShipSystem, OnRender, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::OnRender -> Begin (PvpArena.cpp)\n")
+    if (!g_mirrorDraw) return super();
+    ShipGraph *graph = ShipGraph::GetShipInfo(_shipObj.iShipId);
+    if (!graph || roomId < 0) return super();
+    PvpUnflip turnBack(graph->GetRoomCenter(roomId).x);
+    super();
+}
+
+// Damage numbers, MISS, RESIST (DamageMessage::OnRender 0x59cca0: number
+// pictures around `position`), on the ship, its shield and its drones.
+HOOK_METHOD_PRIORITY(DamageMessage, OnRender, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> DamageMessage::OnRender -> Begin (PvpArena.cpp)\n")
+    if (!g_mirrorDraw) return super();
+    PvpUnflip turnBack(position.x);
+    super();
+}
+
+// ---- Scale to fit and the mirror: the mouse. Everything FTL does with the
+// mouse on a ship (crew, doors, aiming, beams, hacking, mind control,
+// teleporter, temporal, tooltips) starts in CommandGui's five mouse functions,
+// which take the ship's origin off the mouse position. So a mouse position on
+// a scaled / mirrored ship is handed to FTL as the position that ship point
+// has at full size, unmirrored: the inverse of the drawing transform.
+//   Our ship (scaled only): on its room grid (plus a margin for airlocks);
+// the rest of that side of the screen is FTL's own interface.
+//   The opponent's, mirrored: the whole of its window, so that a beam's
+// second point or a selection box may leave the room grid - except the two
+// strips of the window that are FTL's interface and not the ship (the hull
+// and shield bars at the top, the row of system icons at the bottom, which
+// CombatControl::MouseMove 0x567840 tests with the same position), unless a
+// room is drawn there. Scaled only: its room grid, as for ours.
+// A drag keeps the mapping it started with (a crew selection box that leaves
+// the ship).
 namespace
 {
-    bool ArenaShipOrigin(CommandGui *gui, int ship, Point &origin)
+    struct ShipView { Point o; float s; bool mirror; float axis; };
+
+    bool ArenaShipView(CommandGui *gui, int ship, ShipView &v)
     {
         if (!gui) return false;
-        if (ship == 0) { origin = gui->shipPosition; return true; }
+        v.s = g_scale; v.mirror = false; v.axis = 0.f;
+        if (ship == 0) { v.o = gui->shipPosition; return true; }
         CombatControl &cc = gui->combatControl;
         if (!ArenaBoxActive(&cc)) return false;
-        origin = Point(cc.position.x + cc.targetPosition.x, cc.position.y + cc.targetPosition.y);
+        v.o = Point(cc.position.x + cc.targetPosition.x, cc.position.y + cc.targetPosition.y);
+        v.mirror = g_mirror; v.axis = (float)g_mirrorAxis;
         return true;
     }
 
-    bool OnScaledShip(CommandGui *gui, int ship, int x, int y)
+    // screen -> ship point, and back
+    void ToShip(const ShipView &v, int x, int y, float &lx, float &ly)
     {
-        Point o;
-        if (!ArenaShipOrigin(gui, ship, o) || !G_->GetShipManager(ship)) return false;
+        lx = (x - v.o.x) / v.s; ly = (y - v.o.y) / v.s;
+        if (v.mirror) lx = v.axis - lx;
+    }
+    Point ToScreen(const ShipView &v, float lx, float ly)
+    {
+        if (v.mirror) lx = v.axis - lx;
+        return Point(v.o.x + (int)std::lround(lx * v.s), v.o.y + (int)std::lround(ly * v.s));
+    }
+
+    const int kBoxTopStrip = 70, kBoxBottomStrip = 50; // the window's bars / its system icons (1280 x 720 points)
+
+    bool OnMappedShip(CommandGui *gui, int ship, int x, int y)
+    {
+        ShipView v;
+        if (!ArenaShipView(gui, ship, v) || !G_->GetShipManager(ship)) return false;
         CombatControl &cc = gui->combatControl;
         int bx = cc.position.x + cc.boxPosition.x, by = cc.position.y + cc.boxPosition.y;
         bool inBox = ArenaBoxActive(&cc) && x >= bx && x < bx + g_boxSize.x && y >= by && y < by + g_boxSize.y;
         if (inBox != (ship == 1)) return false;
         const Globals::Rect &r = ShipGraph::GetShipInfo(ship)->shipBox;
         const float m = 14.f;
-        float lx = (x - o.x) / g_scale, ly = (y - o.y) / g_scale;
-        return lx >= r.x - m && lx <= r.x + r.w + m && ly >= r.y - m && ly <= r.y + r.h + m;
+        float lx, ly;
+        ToShip(v, x, y, lx, ly);
+        if (lx >= r.x - m && lx <= r.x + r.w + m && ly >= r.y - m && ly <= r.y + r.h + m) return true;
+        if (!v.mirror) return false;
+        return y >= by + kBoxTopStrip && y < by + g_boxSize.y - kBoxBottomStrip;
     }
 
     // which: -1 = by where the mouse is. Returns the ship whose mapping was used (2 = none).
     int MapMouse(CommandGui *gui, int &x, int &y, int which)
     {
-        if (g_scale >= 1.f || g_state != ArenaState::Fighting) return 2;
-        if (which < 0) which = OnScaledShip(gui, 1, x, y) ? 1 : OnScaledShip(gui, 0, x, y) ? 0 : 2;
-        Point o;
-        if (which > 1 || !ArenaShipOrigin(gui, which, o)) return 2;
-        x = o.x + (int)std::lround((x - o.x) / g_scale);
-        y = o.y + (int)std::lround((y - o.y) / g_scale);
+        if ((g_scale >= 1.f && !g_mirror) || g_state != ArenaState::Fighting) return 2;
+        if (which < 0) which = OnMappedShip(gui, 1, x, y) ? 1 : (g_scale < 1.f && OnMappedShip(gui, 0, x, y)) ? 0 : 2;
+        ShipView v;
+        if (which > 1 || !ArenaShipView(gui, which, v)) return 2;
+        if (v.s >= 1.f && !v.mirror) return 2;
+        float lx, ly;
+        ToShip(v, x, y, lx, ly);
+        x = v.o.x + (int)std::lround(lx);
+        y = v.o.y + (int)std::lround(ly);
         return which;
     }
 }
@@ -693,7 +823,7 @@ HOOK_METHOD_PRIORITY(CommandGui, LButtonDown, 9999, (int mX, int mY, bool shiftH
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::LButtonDown -> Begin (PvpArena.cpp)\n")
     g_mouseHeld = MapMouse(this, mX, mY, -1);
-    if (g_scale >= 1.f) g_mouseHeld = -1;
+    if (g_scale >= 1.f && !g_mirror) g_mouseHeld = -1;
     super(mX, mY, shiftHeld);
 }
 
@@ -725,13 +855,14 @@ HOOK_METHOD_PRIORITY(CommandGui, RButtonUp, 9999, (int mX, int mY, bool shiftHel
 HOOK_METHOD_PRIORITY(CrewControl, OnRender, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewControl::OnRender -> Begin (PvpArena.cpp)\n")
-    Point o;
+    ShipView v;
     CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
-    if (g_scale >= 1.f || g_state != ArenaState::Fighting || !mouseDown || g_mouseHeld < 0 || g_mouseHeld > 1 ||
-        !ArenaShipOrigin(gui, g_mouseHeld, o)) { super(); return; }
+    if (g_state != ArenaState::Fighting || !mouseDown || g_mouseHeld < 0 || g_mouseHeld > 1 ||
+        !ArenaShipView(gui, g_mouseHeld, v) || (v.s >= 1.f && !v.mirror)) { super(); return; }
     Point first = firstMouse, current = currentMouse;
-    firstMouse = Point(o.x + (int)std::lround((first.x - o.x) * g_scale), o.y + (int)std::lround((first.y - o.y) * g_scale));
-    currentMouse = Point(o.x + (int)std::lround((current.x - o.x) * g_scale), o.y + (int)std::lround((current.y - o.y) * g_scale));
+    // (what FTL was handed is origin + the ship point, full size and unmirrored)
+    firstMouse = ToScreen(v, (float)(first.x - v.o.x), (float)(first.y - v.o.y));
+    currentMouse = ToScreen(v, (float)(current.x - v.o.x), (float)(current.y - v.o.y));
     super();
     firstMouse = first;
     currentMouse = current;
@@ -739,13 +870,26 @@ HOOK_METHOD_PRIORITY(CrewControl, OnRender, -1000, () -> void)
 
 // For the name tags (PvpLobby.cpp) and the test interface: where a ship's
 // point is on screen.
-bool PvpArenaView(int ship, float &originX, float &originY, float &scale)
+bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *mirror, float *axis)
 {
-    Point o;
+    ShipView v;
     CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
-    if (g_state != ArenaState::Fighting || !ArenaShipOrigin(gui, ship, o)) return false;
-    originX = (float)o.x; originY = (float)o.y; scale = g_scale;
+    if (g_state != ArenaState::Fighting || !ArenaShipView(gui, ship, v)) return false;
+    originX = (float)v.o.x; originY = (float)v.o.y; scale = v.s;
+    if (mirror) *mirror = v.mirror;
+    if (axis) *axis = v.axis;
     return true;
+}
+
+// The setting in force: the host's (pvp_config.txt mirror_opponent=, default
+// on); the guest is given it in every Frame (PvpCombat.cpp).
+bool PvpArenaMirror() { return g_mirror; }
+void PvpArenaSetMirror(bool on, const char *who)
+{
+    if (on == g_mirror) return;
+    g_mirror = on;
+    g_mouseHeld = -1;
+    PvpGetSession().Note(std::string("arena: the opponent's ship is drawn ") + (on ? "mirrored (it faces ours)" : "as it is (both ships face right)") + " - " + who);
 }
 
 // ---- No AI: the opponent's copy is not flown by FTL. Until the live mirror
