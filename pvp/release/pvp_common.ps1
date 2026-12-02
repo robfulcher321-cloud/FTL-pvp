@@ -13,7 +13,7 @@ $PvpRepo = 'robfulcher321-cloud/FTL-pvp'
 
 # Written by pvp_keygen.ps1 (the one line it changes). Empty = no stable
 # channel yet: the launcher then follows the unsigned "pvp-latest" builds.
-$PvpStablePublicKey = ''
+$PvpStablePublicKey = '<RSAKeyValue><Modulus>v5CnsxeFf4JLhIcHab6Tk4M8sMVEgucdV/+A4EB/khQMACmXZ792S1Nza11U7KrvL5wf0Llbu3D53XecGzWQOd22imUUfSoCd9vS9Pdh/Yi2TyyVZHNtxzespp413DfJ64V2UKRrQHdS/1mnK3H/UIzS6mudbj+QkFNv0pgw06JMWlHWHmLg9Adtv6q5+n5WQKLKawOFG5rCFujt68MnSWTLndtJf3mnTQ1dUVsa351EesAFFqTQUyO5kYHNFB95d6+HgIAb05ibv/blZJapKP2alGb4sNV8TxQH7/yxyC3Qpi/bKq6O9MJpce264ipi7eS+TbGSzXabImE5V2/gtMr3HTP8A2U1ejv+NtfZQKMJ5zt8IXbkRDztek9UOqGr955oS7lvxGcLsgalT86uNZ9ZuKXgRoL/VLepw1PcrBeTw8oQlJTFhVT63WBcpdAsHgzD+s1AK8GNPRWFZgL1op7SVt7V9wLpZoAKAoWMKmiwBZ1ZY30+RY6SoowySmuV</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 
 function Get-PvpSha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()
