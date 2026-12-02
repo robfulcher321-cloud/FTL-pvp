@@ -1361,22 +1361,35 @@ namespace
     // Called at the end of a frame's drawing (see the hook at the bottom).
     bool Capture(const JVal &req, JOut &j, std::string &err)
     {
-        GLint vp[4] = { 0, 0, 0, 0 };
-        glGetIntegerv(GL_VIEWPORT, vp);
-        int w = vp[2], h = vp[3];
-        if (w < 16 || h < 16 || w > 8192 || h > 8192)
+        // FTL draws through its own graphics layer (SIL), which on Windows runs on
+        // Direct3D 11 unless told otherwise ("Renderer: Direct3D 11.0" in FTL.log on
+        // the test PC), so OpenGL's glReadPixels has nothing to read: it answered
+        // "viewport 0 x 0" whatever the window did (2026-12-02). The layer has its
+        // own read-back, graphics_read_pixels(x, y, w, h, buffer) - RGBA, first row
+        // at the bottom - at FTLGame.exe 0x6251d0 (it hands over to the Direct3D or
+        // the OpenGL back end at 0x67c0c0). It is not in Hyperspace's definitions,
+        // so it is found by its first 24 bytes, which occur once in the 1.6.9 exe.
+        typedef int (__cdecl *ReadPixelsFn)(int, int, int, int, void*);
+        static ReadPixelsFn readPixels = nullptr;
+        static bool looked = false;
+        if (!looked)
         {
-            CApp *app = App();
-            err = "no drawing surface to read (viewport " + std::to_string(w) + " x " + std::to_string(h) + ")";
-            if (app) err += "; window " + std::to_string(app->screen_x) + " x " + std::to_string(app->screen_y) + ", minimized " + std::to_string(app->minimized ? 1 : 0) +
-                            ", frame buffer support flag " + std::to_string(app->fboSupport ? 1 : 0) + " / supported " + std::to_string(CSurface::IsFrameBufferSupported() ? 1 : 0) +
-                            ", in use " + std::to_string(app->useFrameBuffer ? 1 : 0) + ", buffer " + (app->framebuffer ? "there" : "none");
-            return false;
+            looked = true;
+            static const uint8_t sig[24] = { 0x55,0x89,0xe5,0x57,0x56,0x53,0x83,0xe4,0xf0,0x83,0xec,0x20,0x8b,0x45,0x18,0x8b,0x55,0x08,0x8b,0x4d,0x0c,0x8b,0x5d,0x10 };
+            uint8_t *at = (uint8_t*)GetModuleHandleA(nullptr) + 0x2251d0;
+            MEMORY_BASIC_INFORMATION mbi;
+            if (VirtualQuery(at, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && (uint8_t*)mbi.BaseAddress + mbi.RegionSize >= at + sizeof(sig) && !std::memcmp(at, sig, sizeof(sig)))
+                readPixels = (ReadPixelsFn)at;
         }
+        if (!readPixels) { err = "this FTLGame.exe is not the 1.6.9 one the screenshot code knows (graphics_read_pixels not found at 0x6251d0)"; return false; }
+        CApp *app = App();
+        int w = 1280, h = 720;
+        if (app && !app->useFrameBuffer) { w = app->screen_x; h = app->screen_y; }
+        if (w < 16 || h < 16 || w > 8192 || h > 8192) { err = "no drawing surface to read (" + std::to_string(w) + " x " + std::to_string(h) + ")"; return false; }
+        std::vector<uint8_t> rgba((size_t)w * h * 4);
+        if (!readPixels(0, 0, w, h, rgba.data())) { err = "FTL's graphics layer could not read the frame back"; return false; }
         std::vector<uint8_t> px((size_t)w * h * 3);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(vp[0], vp[1], w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
-        if (glGetError() != GL_NO_ERROR) { err = "glReadPixels failed"; return false; }
+        for (size_t i = 0, n = (size_t)w * h; i < n; ++i) { px[i * 3] = rgba[i * 4]; px[i * 3 + 1] = rgba[i * 4 + 1]; px[i * 3 + 2] = rgba[i * 4 + 2]; }
         // OpenGL's first row is the bottom one; shrink by whole pixels if asked.
         // (`flip`: should a setup hand the frame over the other way up, the caller can turn it.)
         bool flip = req.BoolOr("flip", false);
@@ -1727,14 +1740,12 @@ std::string PvpTestApiStatus()
 // 0x4031e3), still into the game's own 1280 x 720 surface when it uses one.
 // Lowest priority = outermost hook: after PvpHooks.cpp's status line and
 // every other hook have drawn.
-// A screenshot of a minimized window: FTL draws straight to the window unless
-// the window's size differs from 1280 x 720, and a minimized window is 0 x 0
-// (seen 2026-12-02: "no drawing surface to read (viewport 0 x 0)" for both
-// copies). For the frames a screenshot waits for, FTL is told to draw the way
-// it does for a scaled window: into its own 1280 x 720 frame buffer, which is
-// then copied to the window (CApp::OnRender, FTLGame.exe 0x4030ad: the
+// For the frames a screenshot waits for, FTL is told to draw the way it does
+// for a scaled window: into its own 1280 x 720 frame buffer, which is then
+// copied to the window (CApp::OnRender, FTLGame.exe 0x4030ad: the
 // useFrameBuffer branch; CApp::UpdateWindowSettings 0x402f10 decides it each
-// frame). The picture is read from that buffer. Nothing of the window changes.
+// frame). The picture is read from that buffer, so it is 1280 x 720 whatever
+// size the window has. Nothing of the window changes.
 HOOK_METHOD_PRIORITY(CApp, UpdateWindowSettings, -10000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CApp::UpdateWindowSettings -> Begin (PvpTestApi.cpp)\n")
