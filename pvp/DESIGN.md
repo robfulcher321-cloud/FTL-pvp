@@ -572,15 +572,15 @@ not in this table is as the older table below says.
 | T0 | `handshake` | pass | package-contents hash on the real 1 GB file: same on both |
 | T1 | `fight_start` | pass | |
 | basic, S4 | `laser_exchange` | pass | delays 60-80 ms (buffer 45, one PC) |
-| 3a, 15, T11 | `weapon_types` | pass for burst laser, missile, ion, bomb, flak (3 projectiles), charge laser from both sides; beam fires and pairs from both sides | **The first run's "pass" covered only laser / missile / ion**: the other weapons went into the cargo (slots full) and were skipped. Chain laser (`LASER_CHAINGUN`) still not fired. The beam's two failed steps were the scenario expecting the log to name the first of the beam's two rooms. `scenarios.py` fixed (needs copying to the PC) |
+| 3a, 15, T11 | `weapon_types` | pass for burst laser, missile, ion, bomb, flak (3 projectiles), charge laser from both sides; beam fires and pairs from both sides | **The first run's "pass" covered only laser / missile / ion**: the other weapons went into the cargo (slots full) and were skipped. Chain laser: one volley from each side passes (f599e46); its chain level over several volleys was not checked. The beam's two failed steps were the scenario expecting the log to name the first of the beam's two rooms. `scenarios.py` fixed (needs copying to the PC) |
 | crew orders | `crew_moves` | pass | not a sync bug: the test interface's `moving` used `x_destination`, which is not a destination |
 | S1 | `sensors_manned` | pass | both players see all 21 rooms; the `manning: guest's own copy ... the host's is used` line is there |
-| 1a-1c, S3 | `guest_clicks` | pass | |
+| 1a-1c, S3 | `guest_clicks` | pass, except once | in the last full run (f599e46) its `sync:` pairing step failed once; alone, right after, it passes. Not explained (possibly the same timing of the scenario's marks as in `drones`) |
 | T3 | `host_controls` | pass | single door click (`Door::Manipulate`) and weapons / drones system-box clicks were not held; cloak / battery not on the test ship |
 | T2 | `airlock` | pass | **airlocks were never synced** (FTL keeps them in `Ship::vOuterAirlocks`); now one door numbering, doors then airlocks |
 | 1e, 17 | `drones` | every drone step passes (guest's and host's combat drone out on both copies, shots copied, no drone problems) | **the guest never took the reactor's bars-in-use from the host**: its UI offered power the host didn't have (`switched on (refused)`) and its copy of the host's drone refused to power up. One step still fails with the scenario file on the PC (the guest's own click is logged a moment before the scenario's next mark); fixed in `scenarios.py` |
 | 0, 8 | `hacking` | pass | the drone's picture (place, landing point, angle, unfolded) is the same on both copies by state and on both screenshots |
-| 11, 7a | `teleport_boarding` | pass alone, both directions, send and return (04c6229, b1033a5). In the full run on b1033a5 the host's half failed once | was "blocked" by the `moving` bug. FTL performs no teleporter order while a window is open or its pause flag is set (`CommandGui::OnLoop` 0x522571): (a) a ship screen left open by an earlier run (a fight now starts with them closed), (b) `bPaused` on the copy whose window has no focus (cleared every tick since f599e46). Whether (b) was the cause of the one failure in the full run is likely but **not shown**; f599e46 is not re-run in a full run yet |
+| 11, 7a | `teleport_boarding` | pass alone, both directions, send and return (04c6229, b1033a5). In the full run on b1033a5 the host's half failed once; in the full run on f599e46 it passes | was "blocked" by the `moving` bug. FTL performs no teleporter order while a window is open or its pause flag is set (`CommandGui::OnLoop` 0x522571): (a) a ship screen left open by an earlier run (a fight now starts with them closed), (b) `bPaused` on the copy whose window has no focus (cleared every tick since f599e46). Whether (b) was the cause of that one failure is **not shown**: in the f599e46 session the flag was never set (no `pause flag was set` line), so the clearing code has not been seen to act |
 | 9 | `mind_control` | pass | a system's lock count -1 (locked by its own cooldown) arrived as 0 |
 | 10 | `clone_bay_death` | pass | **the guest's clone bay never ran**: the clone arrived as a new crew member 13 s later (no bay animation). And the opponent's ship had no blocked pod square, so clones stood on the pod |
 | T9 | `reaimed_weapons` | by hand: `BIG_ION` from the host at a room without a system fired there on both copies, AI re-aim script skipped | the scenario on the PC still fails: a weapon that needs no power only charges while the weapon system has a bar (FTL's rule), and the scenario switched every other weapon off. Fixed in `scenarios.py`; the guest's side not re-run by hand |
@@ -594,6 +594,14 @@ not in this table is as the older table below says.
 Seen on screen (screenshots through the test interface, both players with a
 crew member at the sensors): same backdrop and planet on both copies (protocol
 22); the hacking drones; the clone bay's pod left free.
+
+Last full run (`run_scenario all`, f599e46): 15 pass, 3 fail - `drones` and
+`reaimed_weapons` for the scenario reasons above (the corrected
+`pvp/mcp/scenarios.py` is in the repo but not on the test PC), `guest_clicks`
+as said.
+
+Not built in this session: the pre-fight lobby (names, scrap, ship choice,
+shop, Ready). Still each copy's own: a nebula's cloud positions.
 
 ### 0.10.0 as written
 
