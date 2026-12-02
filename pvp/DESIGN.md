@@ -181,7 +181,7 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 23; the lobby's four are under "Lobby and shop")
+### Messages (protocol 24; the lobby's four are under "Lobby and shop")
 
 | Message | Direction | Content |
 |---|---|---|
@@ -549,6 +549,41 @@ goes through them is covered without knowing about it.
 9. **Opt-in:** no `pvp_config.txt` → PvP is off and Hyperspace/Multiverse play
    exactly as normal.
 
+## PvP or Solo (0.12)
+
+A copy that has a `pvp_config.txt` used to be a PvP copy on every start. Since
+0.12 it asks first: a small Windows dialog, **PvP** / **Solo**, before FTL
+opens its window.
+
+* **Where.** The DLL's hook at the top of `CApp::OnInit` (`PvpHooks.cpp`,
+  priority -9000 = the outermost hook, so before every other hook's part and
+  before FTL's own `OnInit`, which is what creates the window:
+  `CApp::SetupWindow` is called at FTLGame.exe 0x40354b). That is the game's
+  main thread, outside the loader lock, and it is reached however the game
+  was started: `FTLGame.exe`, Steam, GOG, `FTL PvP.bat`.
+* **What.** `PvpModeDialog.cpp`: `DialogBoxIndirectParamW` with a template
+  built in memory (two buttons with their own words - a MessageBox only has
+  Yes / No - no resource file, no common-controls manifest needed in
+  FTLGame.exe), topmost and in the foreground.
+* **Solo** = the config that was read is thrown away for this run, so the
+  session, the lobby and the test interface get the same empty config a copy
+  without `pvp_config.txt` gets: plain Hyperspace + Multiverse. **The file is
+  never written to or renamed.**
+* **Closing the window** (X or Esc) quits the game (`ExitProcess`, nothing is
+  loaded yet).
+* **The last answer** is kept in `pvp_last_mode.txt` and is the default
+  button next time (Enter takes it).
+* **Not asked** when there is no `pvp_config.txt` or it says `mode=off`; with
+  `ask_mode=0` (always PvP, as before); with the environment variable
+  `FTL_PVP_MODE=pvp|solo` (shortcuts, scripts; the only way to choose off
+  Windows, where there is no dialog); and with `test_api=1` - a test harness
+  is driving the copy and nobody is there to click.
+* **Test hook** (`test_api=1` only): a file `pvp_mode_test.txt` that says
+  `pvp`, `solo` or `close` makes the dialog appear anyway, saves a picture of
+  it (`pvp_mode_dialog_<pid>.bmp`, `PrintWindow`) and presses that button
+  through the button's own click (`BM_CLICK`). Anything else in the file
+  (`off`) = no dialog.
+
 ## Lobby and shop (0.11, protocol 23)
 
 What a player does: connect; in the main menu and FTL's hangar a **PVP LOBBY**
@@ -705,7 +740,30 @@ connection is down or silent (see "When the connection drops"). FTL also pauses 
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.11.0, protocol 23; test PC sessions of 2026-12-02)
+## Status (code as of 0.12.0, protocol 24; test PC sessions of 2026-12-02)
+
+### After the first real game (0.11.0, Robert host, a friend guest, over ZeroTier): builds 3f4202e -> ca6f97f
+
+The lobby, the shop, READY and the fight worked and every outcome was the
+same on both screens. What was wrong was on the guest's screen (and one thing
+on both). Found with a new test tool, `act film`: a run of frames of both
+copies, each frame with every projectile's state. Evidence per item:
+`pvp-logs/fable_run9_progress.md`, pictures in `pvp-logs/shots`.
+
+| Reported | Cause | Fix | Seen on the test PC |
+|---|---|---|---|
+| Beams show only briefly on the guest, without their trace (own and enemy beams) | A beam sweeps from `target1` towards `target2`; the point it has reached is `Projectile::target` / `final_end`, moved by `BeamWeapon::OnUpdate` (FTLGame.exe 0x435ec1) until it is a beam length from `target1` (0x435f33). The guest fires its copy of the weapon with the aim points as the host's weapon had them stored, and FTL's `Fire` turns a beam's two points round, so the copy was built from the far end. `target1` / `target2` were corrected when the copy was bound to the host's beam, the reached point was not: a whole beam length from `target1` in its first frame, so it was over | The sweep of a bound beam starts at the host's first point (`GuestBindVolley`) | Before (3f4202e): host `final_end` 105 -> 275 over 18 frames (1.2 s), guest one frame at 275, gone in the next. After (3d288cb): 18 frames on both, the same point in each, for the host's beam and for the guest's own; the same picture on both copies |
+| Flak pieces don't show on the guest | **A flak drone's:** a drone's flak piece is a `LaserBlast` whose picture is one of the weapon's `<projectiles>` images (`CustomDrones.cpp`); the guest made its copy of a drone's shot from the weapon blueprint (`CreateLaserBlast`), which has no such picture. The guest's log says it for every shot: `projectile #25 looks like 'debris_med' on the host (frame 0), our copy was made as ''`. **A flak weapon's:** not reproduced - see below | Protocol 24: every projectile's picture travels with it (flight animation by name, the frame it stands on, the "fake piece" flag), for volleys and for projectiles announced outside a volley | The drone's pieces are drawn on the guest, same picture and place as on the host. Flak weapons (Flak I from each side, Chain Flak): all pieces (real and fake) had the same picture, frame and positions on both copies through the whole flight and are drawn on the guest - **and already had the right picture before the change** (no log line says otherwise). So "weapon flak invisible" was not seen on one PC; the pieces are small and dark grey on a dark hull |
+| A flak drone's shot went through the shield | **Real, on both copies, and FTL's own rule.** `ShipManager::CollisionShield` (0x498830) tests the shot's START point first (`Shields::CollisionTest`, 0x498943) and reports no collision when it is already inside the bubble (0x4989d6): a shot meets the shield only when it crosses its edge from outside. A combat drone flies over the ship, inside the bubble (350 x 220 around 251,175 on the Kestrel), and a shot fired from there starts inside. The same code runs for the player's ship in a normal game | None (no desync). Whether PvP should change FTL's rule is a design decision | Host log: `shot 10 hit = 1`, hull 28 -> 27, with one shield layer up and no `shield` line; `shot 11 shield = 2` (blocked). Film: shot 10 started at (485,183), where the drone was, inside the bubble; shot 11 started at (664,266) outside and stopped on the edge at (587,233). The guest's copies ended at the same points |
+| No laser when crew attack a system or a door on the guest (fine against crew) | A crew member's shots are made by `CrewAnimation::UpdateShooting` (0x47d030), aimed at `CrewAnimation::target`; FTL sets that in `SetDirection(position, goal)` (0x473c50) from `CrewMember::UpdateRepair` (sabotage) and `UpdateMovement` (a door in the way), both switched off on the guest, so the target stayed where it was and UpdateShooting found it "too far, in another room". Against crew it worked because `CheckFighting` still runs there | Protocol 24: the shooting target and `bExactShooting` travel with every crew member's animation state | Boarders at the shields system and at a level-2 door: the guest's copy has the host's target (the room's centre / the door), `anim_shots` 1, and the red shots are in the guest's frames where they are in the host's |
+| The opponent's rooms show no interior art (med unit, consoles ...) | FTL loads a system room's interior picture for every ship (`ShipManager::AddSystem` 0x49d0aa -> `ShipSystem::SetFloorImage`) but draws it for ship 0 only: `ShipSystem::OnRenderFloor` (0x6156d0) tests `iShipId` at 0x615713, `CloakingSystem::OnRenderFloor` (0x609680) returns at once. So it was missing on **both** copies (each copy's ship 1 is the opponent) | The test is passed for the opponent's systems for the length of FTL's own drawing call (`PvpArena.cpp`); the stand-in console FTL draws in an enemy's system room (`Room::OnRenderSystem` 0x46a9ce) is left out where an interior picture is drawn. `ShipManager::OnRender` (0x49adcf) already skips rooms the sensors don't show | Both copies, both seeing all 21 rooms: the opponent's ship has the same interiors as the own ship |
+| The guest's green destination square is on the wrong square when crew walk to another room | The wire had the room a crew member is IN and the number of the square it is going TO; the guest put that square into the room it was in. FTL draws the green square at `currentSlot.worldLocation` (`CrewMember::OnRenderPath` 0x470c70) | Protocol 24: the destination room travels too | Real clicks on the guest (select, right-click a room four rooms away): the green square is in the destination room while the crew member is still walking through the rooms between |
+| The shop's panel covers FTL's info box | The panel sat right of the store window (x 928, y 96), where FTL shows the info box of the item under the mouse (from x 930, y 150 down to y 610 with a weapon's tip) and the upgrade screen's level table | The panel is in the column left of the store (8, 296, 316 x 226), under the crew list. One coordinate system: FTL draws everything, the panel included, into its 1280 x 720 frame and scales that to the window as a whole, so the layout is the same at every resolution and in full screen | Store with a system, a weapon and a crew member under the mouse, the upgrade screen, the equipment screen: info box and panel both whole. READY clicked with the mouse at its new place on both copies -> GO |
+| PvP or Solo at the start | (feature) | see "PvP or Solo" | Test hook `pvp`: dialog shown before the window on both copies (picture), PvP pressed, both connect. `solo`: `PvP is off for this run`, Hyperspace + Multiverse load, no test interface although the config asks for one, no session, `pvp_netlog.txt` untouched. `close`: `quitting`, the log ends there. Last answer `solo` in `pvp_last_mode.txt`: Solo is the default button. **Not run:** `ask_mode=0`, `FTL_PVP_MODE`, a human's click (the harness never gets the dialog without the hook) |
+| GOG: the installer refuses an unmodded ftl.dat | The installer knew "unmodded" only as the Steam file's hash | An ftl.dat is unmodded when it is FTL's archive and holds no file a mod install leaves (`data/hyperspace.xml`, `mod-appendix/`); its 189 `data/` files are then compared with the Steam copy's (`pvp_steam_vanilla_data.txt`, names and checksums) and the differences written to `pvp_vanilla_data_diff.txt` | **Not executed** (no PowerShell in the build environment, no GOG copy). Whether a GOG copy can play a Steam copy is **not known**: of the 189 vanilla data files Multiverse replaces 15, appends to 22 and leaves 152, so 174 of them are part of the modded game's content hash; one differing file there and the handshake says the mods differ. The installer on a GOG PC says which |
+
+Still open from this list: a flak weapon's pieces invisible on the guest in
+a real game (not reproduced on one PC).
 
 ### The lobby and shop on the test PC (builds 1eeaa9c -> 40265f0)
 
@@ -1200,7 +1258,14 @@ test interface first.
 * **On the test PC** (`pvp/mcp`, Python standard library): an MCP server for
   the Claude desktop app: `launch_pair`, `close_all`, `update_build`,
   `state`, `act`, `console`, `lua`, `screenshot`, `log`, `compare`,
-  `start_fight`, `run_scenario` / `list_scenarios`. `pvp/mcp/README.md` has
+  `start_fight`, `run_scenario` / `list_scenarios`.
+* **Films** (0.12): `act film` writes a run of frames (every N ms, optionally
+  starting at the first projectile or beam, optionally a part of the screen)
+  into the folder `pvp_film`, with an index that lists, per frame, every
+  projectile (type, place, picture, a beam's sweep), both ships' shields and
+  the space drones. Taken on both copies at once it shows what a screenshot
+  a second late can't: how a shot looks in flight on each screen.
+  `act film purge=true` deletes them (a frame is 0.7 MB at half size). `pvp/mcp/README.md` has
   the setup and the list of scenarios with the checklist rows each covers
   (T0 - T5, T7 - T11, T15, S1, S3 - S5, 0, 1a - 1e, 3a, 7a, 8 - 11, 15, 17).
 

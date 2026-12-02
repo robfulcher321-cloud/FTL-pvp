@@ -81,7 +81,7 @@ tools don't go through the menu's mouse.
 
 | Tool | What it does |
 |---|---|
-| `launch_pair` | Starts two copies (`FTLGame.exe` twice, in the FTL folder) with distinct test ports, waits until both answer and are connected to each other, reports HOST / GUEST, build and game-data hashes. Options: `restart`, `relay` (through a local `relay.py`), `hazard`, `via_steam`. |
+| `launch_pair` | Starts two copies (`FTLGame.exe` twice, in the FTL folder) with distinct test ports, waits until both answer and are connected to each other, reports HOST / GUEST, build and game-data hashes. Options: `restart`, `relay` (through a local `relay.py`), `hazard`, `via_steam`, `ftl_dir` (another FTL folder from now on, e.g. a test install made by the player installer). |
 | `close_all` | Closes both copies and the relay, restores `pvp_config.txt`. |
 | `update_build` | Installs the newest `pvp-latest` build (sha256 checked), like the launcher. |
 | `status` | The running copies: port, part, screen, build, status lines. |
@@ -139,12 +139,37 @@ room[, room2 for a beam][, autofire_toggle]), `aim_clear`, `autofire`,
 `crew_move` (crew, room[, square]), `hack` (room or system, or pulse),
 `mind` (ship, room), `teleport` (mode send / return, room), `temporal`
 (ship, room, speed), `ability` (crew, index), `luabox` (system, x, y[, key]),
-`lobby` (see "The lobby" below), and raw `mouse` (x, y in the game's 1280 x 720;
+`lobby` (see "The lobby" below), `film` (see "Films" below), and raw `mouse` (x, y in the game's 1280 x 720;
 `do` = `click` (default) / `down` / `up` / `move`) / `key` (`do` = `press` /
 `down` / `up`) for anything else. FTL's own buttons light up from the mouse
 position of the frame before, so for them: `mouse do=move`, then `mouse`.
 (Until 2026-12-02 these two never clicked or pressed: the request's `action`
 field is the action's own name, and the game read the kind of click from it.)
+
+### Films
+
+`act(copy, "film", name=..., frames=12, every_ms=100, scale=2, wait="projectile" | "beam" | "none",
+wait_ms=15000 [, crop_x, crop_y, crop_w, crop_h])` answers at once and then writes, while the game
+runs, `pvp_film\film_<port>_<name>_<nn>.png` (the game's own frame, or the cropped part of it) and
+`pvp_film\film_<port>_<name>.json`: per frame the time, every projectile (`state`'s fields: type,
+space, position, the flight animation and its frame, `fake`, and for a beam its two points, the point
+its sweep has reached, `lifespan`, whether its weapon is powered), both ships' hull, shield layers
+and bubble, and the space drones with their place. With `wait` the first frame is the first one that
+has a projectile (a beam) in space, so: start the film on both copies, then fire. `stop=true` ends a
+film early; `purge=true` deletes every film and the PvP / Solo test pictures (`all=true`: the
+screenshots too). The files are in the FTL folder: read them with the desktop's file tools.
+
+`state` also has, since 0.12: per projectile the picture and beam details above; per room `interior`
+/ `interior_loaded` (the system's interior picture); per crew member `highlight_room` /
+`highlight_square` (where FTL draws its green destination square) and `anim_target_x/y`,
+`anim_shots` (what its animation shoots at, and the shots in the air); `shields.bubble_*`.
+
+**PvP or Solo.** `launch_pair` never meets the dialog (the test config has `test_api=1`). To see it:
+put a file `pvp_mode_test.txt` with the word `pvp`, `solo` or `close` into the FTL folder before
+`launch_pair`. Each copy then shows the dialog, saves `pvp_mode_dialog_<pid>.bmp` and presses that
+button; `FTL_HS.log` has the `PvP mode:` lines. With `solo` / `close` the copies never open their
+test ports (that is the test passing: `launch_pair` gives up after 150 s; `close_all` ends a Solo
+copy). Write `off` into the file afterwards.
 
 ### The lobby
 

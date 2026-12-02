@@ -4,7 +4,13 @@ Work-in-progress real-time multiplayer (1v1) for FTL: Faster Than Light, built
 on a fork of FTL: Hyperspace. See [DESIGN.md](DESIGN.md) for how it works and
 the milestone plan.
 
-**Current state (0.10.0):** two copies connect (same PC, LAN, through Steam's
+**Starting the game (0.12):** a copy with a `pvp_config.txt` asks **PvP or
+Solo?** before its window opens, however it is started. Solo is the normal
+single-player game (Hyperspace + Multiverse) with PvP completely off for that
+run; `pvp_config.txt` is not changed. `ask_mode=0` in `pvp_config.txt` stops
+the question (always PvP).
+
+**Current state (0.12.0; the paragraph below describes the core, from 0.10):** two copies connect (same PC, LAN, through Steam's
 networking or through a relay server), verify versions and mods (by what is
 in `ftl.dat`, not its bytes), and starting a new run in both drops you into
 a 1v1 fight. One copy (the host) runs the fight; the other (the guest) sends
