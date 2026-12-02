@@ -9,7 +9,7 @@
 #include <boost/algorithm/string.hpp>
 
 CustomShipUnlocks* CustomShipUnlocks::instance = new CustomShipUnlocks();
-bool (*CustomShipUnlocks::viewAllUnlocked)() = nullptr; // FTL PvP (PvpLobby.cpp)
+int (*CustomShipUnlocks::hangarView)() = nullptr; // FTL PvP (PvpLobby.cpp)
 
 void CustomShipUnlocks::ParseUnlockNode(rapidxml::xml_node<char> *node, const std::string& shipBlueprint)
 {

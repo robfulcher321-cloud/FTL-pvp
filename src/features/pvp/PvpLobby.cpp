@@ -778,6 +778,7 @@ namespace
             // Main menu / hangar: names, ships, the host's scrap. (In FTL's hangar the left and the
             // bottom are its own controls; the panel sits over the hangar floor on the right.)
             bool hangar = app->menu.shipBuilder.bOpen;
+            if (hangar && app->menu.shipBuilder.shipSelect.bOpen) return; // FTL's ship list fills the screen
             int x = hangar ? 838 : 12, y = hangar ? 296 : 60, w = 432, h = 152;
             Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
             CSurface::GL_SetColor(text);
@@ -902,19 +903,31 @@ namespace
 // pvp_config.txt switches it off.
 namespace
 {
-    bool ViewAllShips()
+    bool g_allShips = true;      // the all_ships setting (the test interface can switch it)
+    bool g_testFreshSave = false; // test interface only: the hangar is shown a save with nothing unlocked
+    bool HangarOpenInSession()
     {
-        if (!g_cfg.allShips || !Net().IsReady()) return false;
+        if (!Net().IsReady()) return false;
         CApp *app = App();
         return app && app->menu.bOpen && app->menu.shipBuilder.bOpen;
     }
+    // 1 every ship, -1 a fresh save (test), 0 the player's own unlocks.
+    int HangarView()
+    {
+        if (!HangarOpenInSession()) return 0;
+        if (g_allShips) return 1;
+        return g_testFreshSave ? -1 : 0;
+    }
+    bool ViewAllShips() { return HangarView() > 0; }
 }
 
 // Lowest priority = outermost: asked before Hyperspace's own hooks on it.
 HOOK_METHOD_PRIORITY(ScoreKeeper, GetShipUnlocked, -1000, (int shipId, int shipVariant) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ScoreKeeper::GetShipUnlocked -> Begin (PvpLobby.cpp)\n")
-    if (ViewAllShips()) return true;
+    int view = HangarView();
+    if (view > 0) return true;
+    if (view < 0 && shipId < 100) return shipId == 0 && shipVariant == 0; // (custom ships: Hyperspace's hook below asks CustomShipUnlocks)
     return super(shipId, shipVariant);
 }
 
@@ -927,7 +940,8 @@ void PvpLobbyStart(const pvp::Config &cfg)
     g_set.scrap = cfg.startScrap;
     g_set.stockMode = cfg.shopPerPlayer ? 1 : 0;
     g_myName = CleanName(cfg.playerName);
-    CustomShipUnlocks::viewAllUnlocked = &ViewAllShips;
+    g_allShips = cfg.allShips;
+    CustomShipUnlocks::hangarView = &HangarView;
 }
 
 std::string PvpLobbyNameOf(int localShip)
@@ -1274,7 +1288,7 @@ void PvpLobbyTestState(pvp::JOut &j)
     {
         // What this player's profile REALLY has unlocked (what gets saved), next to what the hangar shows.
         j.K("unlocks").Obj();
-        j.K("view_all").B(ViewAllShips()).K("all_ships_setting").B(g_cfg.allShips);
+        j.K("view_all").B(ViewAllShips()).K("all_ships_setting").B(g_allShips).K("test_fresh_save").B(g_testFreshSave);
         std::string vanilla;
         int vanillaOn = 0;
         if (ScoreKeeper *sk = G_->GetScoreKeeper())
@@ -1472,5 +1486,13 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (gui->shipScreens.bOpen) gui->shipScreens.Close();
         j.K("scrap_before").I(scrapBefore).K("scrap_after").I(me->currentScrap);
     }
-    else err = "lobby: unknown op '" + op + "' (name, scrap, ready, open_shop, close_shop, page, buy, upgrade, reactor)";
+    else if (op == "ships_view")
+    {
+        // all=true|false: the all_ships setting for this copy, until it closes. fresh=true: with all=false the
+        // hangar is shown a save with nothing unlocked (only what the hangar is TOLD; the profile is not touched).
+        if (req.Has("all")) g_allShips = req.BoolOr("all", true);
+        if (req.Has("fresh")) g_testFreshSave = req.BoolOr("fresh", false);
+        j.K("all").B(g_allShips).K("fresh").B(g_testFreshSave).K("view").I(HangarView());
+    }
+    else err = "lobby: unknown op '" + op + "' (name, scrap, ready, open_shop, close_shop, page, buy, upgrade, reactor, ships_view)";
 }
