@@ -170,6 +170,9 @@ class StoreComplete // replace only regular BUY page, not regular SELL page
 
 public:
     const std::vector<StorePage>& GetPages() const { return pages; }
+    // (FTL PvP, read-only: the test interface lists what the store offers)
+    const std::vector<ItemStoreBox*>& GetResourceBoxes() const { return resourceBoxes; }
+    int GetCurrentPage() const { return currentPage; }
 
     void OnRender();
     void OnInit(const StoreDefinition& def, ShipManager* ship, Equipment* equip, int worldLevel);

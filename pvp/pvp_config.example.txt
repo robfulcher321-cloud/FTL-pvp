@@ -53,6 +53,31 @@ stall_pause_ms=1500
 # half the reactor).
 hazard=none
 
+# ---- The lobby before a fight (0.11) ----
+# Your name, shown over your ship on both screens (max 16 characters; it can
+# also be changed in the lobby panel).
+#name=Robert
+# The rest are the HOST's settings; the guest gets them from the host.
+# lobby=1: lobby panel in the menu / hangar, then a shop with the starting
+# scrap below, then both press READY. lobby=0: the fight starts as soon as
+# both have started a run (no scrap, no shop).
+lobby=1
+# Starting scrap for both players (the host can change it in the lobby panel).
+scrap=150
+# shared = both players get the same random stock (weapons, drones, augments,
+# crew; every system the ship can take is always on sale).
+# per_player = each player gets a random stock of their own.
+shop_stock=shared
+# How much the shop stocks. Three items make one section, two sections a page.
+shop_weapons=12
+shop_drones=6
+shop_augments=6
+shop_crew=6
+shop_missiles=15
+shop_drone_parts=15
+# 0 = a new random stock every round; any other number = always that stock.
+shop_seed=0
+
 # Every PvP message is written here, for tracking down desyncs.
 log_file=pvp_netlog.txt
 # Set to 1 to include the once-per-second ping messages in the log.

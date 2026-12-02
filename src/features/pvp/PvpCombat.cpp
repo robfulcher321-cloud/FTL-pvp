@@ -46,6 +46,7 @@
 #include "CustomWeapons.h"
 #include "CustomEvents.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpPower.h"
 #include "features/pvp/PvpTestApi.h"
 
@@ -5132,7 +5133,7 @@ void PvpCombatReset()
     g_audit[0] = AuditShip();
     g_audit[1] = AuditShip();
     std::vector<uint8_t> drop;
-    while (PvpGetSession().PopGame(drop)) {}
+    while (PvpGetSession().PopGame(drop)) PvpLobbyHandle(drop); // (the lobby's messages are not the fight's to throw away)
 }
 
 // Every frame (even paused), from CApp::OnLoop, after FTL's own update and
@@ -5148,7 +5149,10 @@ void PvpCombatTick()
     if (!PvpArenaFighting())
     {
         while (session.PopGame(frame))
+        {
+            if (PvpLobbyHandle(frame)) continue;
             if (!frame.empty() && pvp::Reader(frame).Type() == MsgType::Loadout) pendingLoadout = frame;
+        }
         return;
     }
 
@@ -5213,12 +5217,13 @@ void PvpCombatTick()
     }
     if (g_link == LINK_OVER)
     {
-        while (session.PopGame(frame)) {}
+        while (session.PopGame(frame)) PvpLobbyHandle(frame);
         return;
     }
 
     while (session.PopGame(frame))
     {
+        if (PvpLobbyHandle(frame)) continue;
         pvp::Reader r(frame);
         MsgType type = r.Type();
         if (type == MsgType::Loadout) ApplyLoadout(r);

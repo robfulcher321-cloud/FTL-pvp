@@ -1,0 +1,1343 @@
+// FTL PvP - the lobby before a fight (protocol 23).
+//
+//   lobby   both connected, in the main menu or FTL's hangar: each player has
+//           a name, the host sets the starting scrap, everyone sees everyone's
+//           name / ship / stage live.
+//   ship    FTL's own hangar (ShipBuilder), Hyperspace's custom ships included.
+//           START begins the run as before.
+//   shop    at the start beacon, before the opponent's ship is put up: the scrap
+//           is set to the host's figure and a store opens. The store is
+//           Hyperspace's custom store (CustomStore.cpp) with a definition made
+//           here instead of read from hyperspace.xml: every system the ship can
+//           still take, and the host's random pick of weapons, drones, augments
+//           and crew from the blueprints FTL itself would stock (rarity > 0).
+//           System levels and the reactor are FTL's own upgrade screen.
+//   ready   both press READY; the host has checked what each player says its
+//           ship is against the scrap, the stock and the prices (Audit), and
+//           says GO. From there the fight starts exactly as it did before
+//           (ArenaShip -> the opponent's copy is built -> Loadout).
+//
+// WHAT IS WHOSE. A player's ship before the fight exists only on that
+// player's copy, so purchases are made there, through FTL's own store and
+// upgrade code (which checks scrap, slots and prerequisites the way it does
+// in a normal run). The host does not perform them; it CHECKS them: after
+// every change a player sends what its ship now is, and the host works out
+// what that must have cost from its own blueprints and the stock it made. A
+// ship that cannot be explained is refused, and a refused player cannot be
+// ready. The final ship reaches the other copy the way it always has
+// (Loadout, crew roster in Intent / frames).
+//
+// BUILT FOR MORE THAN TWO. Everything here is kept per player id and per
+// round: Player records in a table (id 0 = the host), settings and stock with
+// a round number, GO with a list of pairings. Today there are two players,
+// one pairing and the stock is made once per round; see DESIGN.md for what a
+// 4-8 player mode with repeated shop rounds would add.
+
+#include "Global.h"
+#include "Colors.h"
+#include "CustomStore.h"
+#include "CustomShipSelect.h"
+#include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpLobby.h"
+#include "features/pvp/net/PvpTestJson.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+
+using pvp::MsgType;
+
+namespace
+{
+    const int MAX_PLAYERS = 8;
+    const char *const STORE_ID = "PVP_SHOP";
+
+    enum Stage : uint8_t { ST_MENU = 0, ST_HANGAR = 1, ST_SHOP = 2, ST_FIGHT = 3 };
+    const char *StageName(int s) { static const char *n[] = { "menu", "hangar", "shop", "fight" }; return s >= 0 && s < 4 ? n[s] : "?"; }
+
+    // What a ship is made of, as far as the shop can change it.
+    struct Snapshot
+    {
+        int scrap = 0, reactor = 0, hull = 0, fuel = 0, missiles = 0, droneParts = 0;
+        std::vector<std::pair<int, int>> systems; // type, level
+        std::vector<std::string> weapons, drones; // equipped, by slot
+        std::vector<std::string> cargo;           // weapons and drones in the hold
+        std::map<std::string, int> augments;
+        std::vector<std::string> crew;            // species, sorted
+
+        void Write(pvp::Writer &w) const
+        {
+            w.I32(scrap).I32(reactor).I32(hull).I32(fuel).I32(missiles).I32(droneParts);
+            w.U8((uint8_t)std::min<size_t>(systems.size(), 60));
+            for (size_t i = 0; i < systems.size() && i < 60; ++i) w.U8((uint8_t)systems[i].first).U8((uint8_t)systems[i].second);
+            const std::vector<std::string> *lists[4] = { &weapons, &drones, &cargo, &crew };
+            for (const auto *l : lists)
+            {
+                w.U8((uint8_t)std::min<size_t>(l->size(), 60));
+                for (size_t i = 0; i < l->size() && i < 60; ++i) w.Str((*l)[i]);
+            }
+            w.U8((uint8_t)std::min<size_t>(augments.size(), 200));
+            size_t k = 0;
+            for (const auto &a : augments) { if (k++ >= 200) break; w.Str(a.first).U8((uint8_t)std::max(0, std::min(255, a.second))); }
+        }
+        void Read(pvp::Reader &r)
+        {
+            *this = Snapshot();
+            scrap = r.I32(); reactor = r.I32(); hull = r.I32(); fuel = r.I32(); missiles = r.I32(); droneParts = r.I32();
+            systems.resize(std::min<int>(r.U8(), 60));
+            for (auto &s : systems) { s.first = r.U8(); s.second = r.U8(); }
+            std::vector<std::string> *lists[4] = { &weapons, &drones, &cargo, &crew };
+            for (auto *l : lists) { l->resize(std::min<int>(r.U8(), 60)); for (auto &s : *l) s = r.Str(); }
+            for (int i = 0, n = r.U8(); i < n && r.Ok(); ++i) { std::string a = r.Str(); augments[a] = r.U8(); }
+        }
+        std::string Key() const
+        {
+            pvp::Writer w(MsgType::LobbyPlayer);
+            Write(w);
+            return std::string(w.Data().begin(), w.Data().end());
+        }
+        // For the log and the test interface: one line.
+        std::string Text() const
+        {
+            std::string t = "scrap " + std::to_string(scrap) + ", reactor " + std::to_string(reactor) + ", missiles " + std::to_string(missiles) + ", drone parts " + std::to_string(droneParts) + ", systems";
+            for (const auto &s : systems) t += " " + std::to_string(s.first) + ":" + std::to_string(s.second);
+            t += ", weapons";
+            for (const auto &s : weapons) t += " " + (s.empty() ? std::string("-") : s);
+            t += ", drones";
+            for (const auto &s : drones) t += " " + (s.empty() ? std::string("-") : s);
+            t += ", cargo";
+            for (const auto &s : cargo) t += " " + s;
+            t += ", augments";
+            for (const auto &a : augments) t += " " + a.first + "x" + std::to_string(a.second);
+            t += ", crew";
+            for (const auto &s : crew) t += " " + s;
+            return t;
+        }
+    };
+
+    struct Player
+    {
+        bool present = false;
+        std::string name, ship;
+        uint8_t stage = ST_MENU;
+        bool ready = false;
+        uint32_t round = 0;       // the round its shop / ready belong to
+        bool hasBase = false, hasNow = false;
+        Snapshot base, now;       // the ship as the run began / as it is
+        // The host's verdict on `now` (0 none yet, 1 ok, 2 refused), told to everyone.
+        uint8_t audit = 0;
+        std::string auditWhy;
+        int spent = 0, accounted = 0;
+    };
+
+    // One thing the shop sells besides systems. cat: 0 weapon, 1 drone, 2 augment, 3 crew.
+    struct StockItem { uint8_t cat = 0; std::string bp; int price = 0; };
+    struct Stock
+    {
+        uint32_t round = 0;
+        bool have = false;
+        std::vector<StockItem> items;
+        int missiles = 0, missilePrice = 0, droneParts = 0, dronePartPrice = 0;
+        void Write(pvp::Writer &w) const
+        {
+            w.U32(round).U16((uint16_t)items.size());
+            for (const StockItem &i : items) w.U8(i.cat).Str(i.bp).I32(i.price);
+            w.I32(missiles).I32(missilePrice).I32(droneParts).I32(dronePartPrice);
+        }
+        void Read(pvp::Reader &r)
+        {
+            *this = Stock();
+            round = r.U32();
+            items.resize(std::min<int>(r.U16(), 400));
+            for (StockItem &i : items) { i.cat = r.U8(); i.bp = r.Str(); i.price = r.I32(); }
+            missiles = r.I32(); missilePrice = r.I32(); droneParts = r.I32(); dronePartPrice = r.I32();
+            have = r.Ok();
+        }
+        std::string Text() const
+        {
+            static const char *cats[] = { "weapons", "drones", "augments", "crew" };
+            std::string t;
+            for (int c = 0; c < 4; ++c)
+            {
+                t += std::string(c ? "; " : "") + cats[c] + ":";
+                for (const StockItem &i : items) if (i.cat == c) t += " " + i.bp + "(" + std::to_string(i.price) + ")";
+            }
+            t += "; missiles " + std::to_string(missiles) + " at " + std::to_string(missilePrice) + "; drone parts " + std::to_string(droneParts) + " at " + std::to_string(dronePartPrice);
+            return t;
+        }
+    };
+
+    struct RoundSettings
+    {
+        bool lobbyOn = true;     // the host's lobby= setting
+        uint32_t round = 1;
+        int scrap = 150;
+        uint8_t stockMode = 0;   // 0 the same stock for every player, 1 a stock of its own per player
+        uint32_t seed = 0;
+    };
+
+    // ---- this copy
+    pvp::Config g_cfg;
+    RoundSettings g_set;
+    bool g_haveSettings = false;        // guest: the host's have arrived on this connection
+    Player g_players[MAX_PLAYERS];
+    Stock g_stock[MAX_PLAYERS];         // host: per player; guest: only its own slot is filled
+    std::string g_myName;
+    bool g_ready = false;
+    bool g_shopPending = false, g_shopOpen = false, g_released = true, g_skipShop = false, g_skipThisRun = false;
+    uint64_t g_runStartedAt = 0;
+    std::string g_runShip;
+    uint32_t g_shopRound = 0;
+    Snapshot g_base;
+    bool g_hasBase = false;
+    int g_appliedScrap = 0;
+    uint32_t g_conn = 0;
+    std::string g_lastSentRecord, g_lastSentSettings;
+    uint64_t g_lastSentAt = 0;
+    std::string g_note;                 // one line under the panel (why READY was refused, ...)
+    uint64_t g_noteAt = 0;
+    bool g_editingName = false;
+    uint32_t g_goRound = 0;             // the last round GO was given for
+    int g_testBuys = 0;
+
+    pvp::Session &Net() { return PvpGetSession(); }
+    bool IsHost() { return Net().IsHost(); }
+    int MyId() { return IsHost() ? 0 : 1; }
+    int OtherId() { return IsHost() ? 1 : 0; }
+    bool Active() { return Net().IsReady() && g_set.lobbyOn; }
+
+    CApp *App() { return G_ ? G_->GetCApp() : nullptr; }
+    CommandGui *Gui()
+    {
+        CApp *app = App();
+        WorldManager *world = G_ ? G_->GetWorld() : nullptr;
+        if (!app || !world || app->menu.bOpen || !world->bStartedGame || !world->playerShip || !app->gui) return nullptr;
+        return app->gui->shipComplete ? app->gui : nullptr;
+    }
+
+    void Note(const std::string &s) { Net().Note("lobby: " + s); }
+    void Say(const std::string &s) { g_note = s; g_noteAt = pvp::NowMs(); }
+
+    std::string CleanName(const std::string &in)
+    {
+        std::string out;
+        for (char c : in) if ((unsigned char)c >= 32 && (unsigned char)c < 127 && out.size() < 16) out += c;
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        size_t a = 0;
+        while (a < out.size() && out[a] == ' ') ++a;
+        return out.substr(a);
+    }
+    std::string ShownName(int id)
+    {
+        const Player &p = g_players[id];
+        if (!p.name.empty()) return p.name;
+        return id == 0 ? "Host" : "Player " + std::to_string(id + 1);
+    }
+
+    // ------------------------------------------------------------ the ship as it is
+
+    Snapshot TakeSnapshot(ShipManager *me, CommandGui *gui)
+    {
+        Snapshot s;
+        s.scrap = me->currentScrap;
+        PowerManager *pm = PowerManager::GetPowerManager(0);
+        s.reactor = pm ? pm->currentPower.second : 0;
+        s.hull = me->ship.hullIntegrity.first;
+        s.fuel = me->fuel_count;
+        s.missiles = me->GetMissileCount();
+        s.droneParts = me->GetDroneCount();
+        for (ShipSystem *sys : me->vSystemList) if (sys) s.systems.push_back(std::make_pair(sys->iSystemType, sys->healthState.second));
+        if (me->weaponSystem)
+            for (ProjectileFactory *w : me->weaponSystem->weapons) s.weapons.push_back(w && w->blueprint ? w->blueprint->name : std::string());
+        if (me->droneSystem)
+            for (Drone *d : me->droneSystem->drones) s.drones.push_back(d && d->blueprint ? d->blueprint->name : std::string());
+        if (gui) s.cargo = gui->equipScreen.GetCargoHold();
+        std::sort(s.cargo.begin(), s.cargo.end());
+        if (ShipInfo *info = G_->GetShipInfo(0)) s.augments = info->augList;
+        for (CrewMember *c : me->vCrewList)
+            if (c && c->iShipId == 0 && !c->IsDrone() && !c->bDead) s.crew.push_back(c->species);
+        std::sort(s.crew.begin(), s.crew.end());
+        return s;
+    }
+
+    // ------------------------------------------------------------ the stock (host)
+
+    struct Rng
+    {
+        uint32_t s;
+        explicit Rng(uint32_t seed) : s(seed ? seed : 0x9E3779B9u) {}
+        uint32_t Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    };
+
+    // `count` different blueprints out of FTL's own store pool (rarity > 0, the
+    // rule BlueprintManager::RandomItems uses), commoner ones more likely.
+    template <class T>
+    void PickFrom(std::map<std::string, T> &all, int count, uint8_t cat, Rng &rng, std::vector<StockItem> &out)
+    {
+        struct Cand { const std::string *name; int price, weight; };
+        std::vector<Cand> pool;
+        for (auto &kv : all) // (a std::map: the same order on every copy)
+        {
+            const Description &d = kv.second.desc;
+            if (d.rarity <= 0 || d.cost <= 0) continue;
+            Cand c;
+            c.name = &kv.first; c.price = d.cost; c.weight = std::max(1, 6 - d.rarity);
+            pool.push_back(c);
+        }
+        for (int n = 0; n < count && !pool.empty(); ++n)
+        {
+            int total = 0;
+            for (const Cand &c : pool) total += c.weight;
+            int roll = (int)(rng.Next() % (uint32_t)total), at = 0;
+            size_t pick = 0;
+            for (size_t i = 0; i < pool.size(); ++i) { at += pool[i].weight; if (roll < at) { pick = i; break; } }
+            StockItem it;
+            it.cat = cat; it.bp = *pool[pick].name; it.price = pool[pick].price;
+            out.push_back(it);
+            pool.erase(pool.begin() + (long)pick);
+        }
+    }
+
+    Stock MakeStock(uint32_t round, uint32_t seed)
+    {
+        Stock st;
+        st.round = round;
+        BlueprintManager *bm = G_->GetBlueprints();
+        Rng rng(seed);
+        for (int i = 0; i < 8; ++i) rng.Next();
+        PickFrom(bm->weaponBlueprints, g_cfg.shopWeapons, 0, rng, st.items);
+        PickFrom(bm->droneBlueprints, g_cfg.shopDrones, 1, rng, st.items);
+        PickFrom(bm->augmentBlueprints, g_cfg.shopAugments, 2, rng, st.items);
+        PickFrom(bm->crewBlueprints, g_cfg.shopCrew, 3, rng, st.items);
+        st.missiles = g_cfg.shopMissiles;
+        st.droneParts = g_cfg.shopDroneParts;
+        ItemBlueprint *mi = bm->GetItemBlueprint("missiles"), *dr = bm->GetItemBlueprint("drones");
+        st.missilePrice = mi && mi->desc.cost > 0 ? mi->desc.cost : 6;
+        st.dronePartPrice = dr && dr->desc.cost > 0 ? dr->desc.cost : 8;
+        st.have = true;
+        return st;
+    }
+
+    void HostNewRound(uint32_t round)
+    {
+        g_set.round = round;
+        uint32_t base = g_cfg.shopSeed ? (uint32_t)g_cfg.shopSeed : (uint32_t)(pvp::NowMs() * 2654435761u) ^ (uint32_t)std::rand();
+        g_set.seed = base + round * 7919u;
+        for (int id = 0; id < MAX_PLAYERS; ++id)
+            g_stock[id] = MakeStock(round, g_set.stockMode == 1 ? g_set.seed + (uint32_t)id * 104729u : g_set.seed);
+        Note("host: round " + std::to_string(round) + " - starting scrap " + std::to_string(g_set.scrap) + ", stock seed " + std::to_string(g_set.seed) +
+             (g_set.stockMode == 1 ? " (a stock of its own per player)" : " (the same stock for every player)"));
+        Note("host: stock: " + g_stock[0].Text());
+        if (g_set.stockMode == 1) Note("host: stock of player 1: " + g_stock[1].Text());
+    }
+
+    // ------------------------------------------------------------ the host's check
+
+    int ReactorStepCost(const std::string &ship, int level)
+    {
+        // CustomReactor.cpp, ReactorButton::OnClick: the price of the bar after `level`.
+        const CustomShipDefinition &def = CustomShipSelect::GetInstance()->GetDefinition(ship);
+        const std::vector<int> &prices = def.reactorPrices;
+        int col = level / 5 + 1;
+        if (col >= 0 && col < (int)prices.size() && prices[col] >= 0) return prices[col];
+        return (prices.empty() ? 15 : prices[0]) + (col - 1) * def.reactorPriceIncrement;
+    }
+
+    void Add(std::map<std::string, int> &m, const std::vector<std::string> &v) { for (const std::string &s : v) if (!s.empty()) ++m[s]; }
+
+    // What `now` must have cost, starting from `base`, with this stock: the
+    // host's own blueprints and prices. Fills p.audit / auditWhy / spent / accounted.
+    void Audit(int id)
+    {
+        Player &p = g_players[id];
+        p.audit = 0; p.auditWhy.clear(); p.spent = 0; p.accounted = 0;
+        if (!p.hasBase || !p.hasNow || p.round != g_set.round) return;
+        const Snapshot &b = p.base, &n = p.now;
+        const Stock &st = g_stock[id];
+        BlueprintManager *bm = G_->GetBlueprints();
+        std::string why;
+        long cost = 0;
+        auto refuse = [&why](const std::string &w) { if (why.empty()) why = w; };
+
+        ShipBlueprint *sb = bm->GetShipBlueprint(p.ship, -1);
+        bool knownShip = sb && sb->blueprintName == p.ship;
+        if (!knownShip) refuse("the host has no ship blueprint '" + p.ship + "'");
+
+        // Systems: a new one must be one this ship has a room for; levels cost what the system's blueprint says.
+        std::map<int, int> baseLevel;
+        for (const auto &s : b.systems) baseLevel[s.first] = s.second;
+        bool boughtDrones = false;
+        for (const auto &s : n.systems)
+        {
+            int type = s.first, level = s.second, from;
+            std::string name = ShipSystem::SystemIdToName(type);
+            SystemBlueprint *sys = bm->GetSystemBlueprint(name);
+            auto bi = baseLevel.find(type);
+            if (bi != baseLevel.end()) from = bi->second;
+            else
+            {
+                if (!sys) { refuse("system " + std::to_string(type) + " has no blueprint on the host"); continue; }
+                int start = 1;
+                if (knownShip)
+                {
+                    auto ti = sb->systemInfo.find(type);
+                    if (ti == sb->systemInfo.end() || ti->second.location.empty()) { refuse("the " + p.ship + " has no room for the " + name + " system"); continue; }
+                    start = std::max(1, ti->second.powerLevel);
+                }
+                from = std::min(start, level);
+                cost += sys->desc.cost;
+                if (type == 4) boughtDrones = true;
+            }
+            if (level < from) { refuse("the " + name + " system is at level " + std::to_string(level) + ", below the " + std::to_string(from) + " it started with"); continue; }
+            for (int l = from; l < level; ++l)
+            {
+                if (!sys || l - 1 < 0 || l - 1 >= (int)sys->upgradeCosts.size()) { refuse("the " + name + " system is at level " + std::to_string(level) + ", more than its blueprint has"); break; }
+                cost += sys->upgradeCosts[l - 1];
+            }
+        }
+        for (const auto &s : b.systems)
+        {
+            bool still = false;
+            for (const auto &t : n.systems) if (t.first == s.first) still = true;
+            if (!still) refuse("the " + ShipSystem::SystemIdToName(s.first) + " system the ship started with is gone");
+        }
+        // Reactor.
+        if (n.reactor < b.reactor) refuse("the reactor is smaller than it started");
+        if (knownShip)
+        {
+            for (int l = b.reactor; l < n.reactor; ++l) cost += ReactorStepCost(p.ship, l);
+            if (n.reactor > b.reactor && n.reactor > CustomShipSelect::GetInstance()->GetDefinition(p.ship).maxReactorLevel)
+                refuse("the reactor is at " + std::to_string(n.reactor) + ", above this ship's limit");
+        }
+        // Weapons and drones (in a slot or in the hold), augments, crew: more of something than the ship
+        // started with must come out of the stock, at the stock's price; less of something was sold (half price back).
+        std::map<std::string, int> have[4], had[4], stockLeft[4], price[4];
+        Add(have[0], n.weapons); Add(have[1], n.drones); Add(had[0], b.weapons); Add(had[1], b.drones);
+        for (const std::string &c : n.cargo) ++have[bm->droneBlueprints.count(c) && !bm->weaponBlueprints.count(c) ? 1 : 0][c];
+        for (const std::string &c : b.cargo) ++had[bm->droneBlueprints.count(c) && !bm->weaponBlueprints.count(c) ? 1 : 0][c];
+        have[2] = n.augments; had[2] = b.augments;
+        Add(have[3], n.crew); Add(had[3], b.crew);
+        for (const StockItem &i : st.items) if (i.cat < 4) { ++stockLeft[i.cat][i.bp]; price[i.cat][i.bp] = i.price; }
+        static const char *what[4] = { "weapon", "drone", "augment", "crew member" };
+        bool freeDroneUsed = false;
+        for (int c = 0; c < 4; ++c)
+        {
+            for (const auto &kv : have[c])
+            {
+                int extra = kv.second - (had[c].count(kv.first) ? had[c][kv.first] : 0);
+                for (int k = 0; k < extra; ++k)
+                {
+                    if (stockLeft[c][kv.first] > 0) { --stockLeft[c][kv.first]; cost += price[c][kv.first]; }
+                    else if (c == 1 && boughtDrones && !freeDroneUsed) freeDroneUsed = true; // the drone a new drone system comes with
+                    else refuse(std::string("the ") + what[c] + " " + kv.first + " is not in this round's stock" + (price[c].count(kv.first) ? " that often" : ""));
+                }
+            }
+            if (c == 3) continue; // a dismissed crew member pays nothing back
+            for (const auto &kv : had[c])
+            {
+                int fewer = kv.second - (have[c].count(kv.first) ? have[c][kv.first] : 0);
+                if (fewer <= 0) continue;
+                int worth = 0;
+                if (c == 0 && bm->weaponBlueprints.count(kv.first)) worth = bm->weaponBlueprints[kv.first].desc.cost;
+                if (c == 1 && bm->droneBlueprints.count(kv.first)) worth = bm->droneBlueprints[kv.first].desc.cost;
+                if (c == 2 && bm->augmentBlueprints.count(kv.first)) worth = bm->augmentBlueprints[kv.first].desc.cost;
+                cost -= (long)fewer * ((worth + 1) / 2);
+            }
+        }
+        if (knownShip)
+        {
+            int nw = 0, nd = 0;
+            for (const std::string &w : n.weapons) if (!w.empty()) ++nw;
+            for (const std::string &d : n.drones) if (!d.empty()) ++nd;
+            if (nw > sb->weaponSlots) refuse(std::to_string(nw) + " weapons in " + std::to_string(sb->weaponSlots) + " slots");
+            if (nd > sb->droneSlots) refuse(std::to_string(nd) + " drones in " + std::to_string(sb->droneSlots) + " slots");
+        }
+        // Missiles and drone parts.
+        if (n.missiles > b.missiles)
+        {
+            if (n.missiles - b.missiles > st.missiles) refuse("more missiles than the shop had");
+            cost += (long)(n.missiles - b.missiles) * st.missilePrice;
+        }
+        if (n.droneParts > b.droneParts)
+        {
+            if (n.droneParts - b.droneParts > st.droneParts) refuse("more drone parts than the shop had");
+            cost += (long)(n.droneParts - b.droneParts) * st.dronePartPrice;
+        }
+        // The scrap.
+        p.spent = g_set.scrap - n.scrap;
+        p.accounted = (int)cost;
+        if (n.scrap < 0) refuse("the scrap is below zero");
+        if (b.scrap != g_set.scrap) refuse("started the shop with " + std::to_string(b.scrap) + " scrap, the host's figure is " + std::to_string(g_set.scrap));
+        if (p.spent < p.accounted)
+            refuse("has " + std::to_string(n.scrap) + " scrap left, but what was added to the ship costs " + std::to_string(p.accounted) + " of the " + std::to_string(g_set.scrap));
+        p.audit = why.empty() ? 1 : 2;
+        p.auditWhy = why;
+    }
+
+    // ------------------------------------------------------------ messages
+
+    void WritePlayer(pvp::Writer &w, int id, const Player &p)
+    {
+        w.U8((uint8_t)id).Str(p.name).Str(p.ship).U8(p.stage).U8(p.ready ? 1 : 0).U32(p.round);
+        w.U8(p.hasBase ? 1 : 0);
+        if (p.hasBase) p.base.Write(w);
+        w.U8(p.hasNow ? 1 : 0);
+        if (p.hasNow) p.now.Write(w);
+        w.U8(p.audit).Str(p.auditWhy).I32(p.spent).I32(p.accounted);
+    }
+
+    std::vector<uint8_t> SettingsMsg(int forPlayer)
+    {
+        pvp::Writer w(MsgType::LobbySettings);
+        w.U8((uint8_t)forPlayer).U8(g_set.lobbyOn ? 1 : 0).U32(g_set.round).I32(g_set.scrap).U8(g_set.stockMode).U32(g_set.seed).U32(g_goRound);
+        return w.Data();
+    }
+
+    void SendMine(bool force)
+    {
+        if (!Net().IsReady()) return;
+        Player &me = g_players[MyId()];
+        pvp::Writer w(MsgType::LobbyPlayer);
+        WritePlayer(w, MyId(), me);
+        std::string key(w.Data().begin(), w.Data().end());
+        uint64_t now = pvp::NowMs();
+        if (!force && key == g_lastSentRecord && now - g_lastSentAt < 3000) return;
+        if (key != g_lastSentRecord)
+            Note(std::string(IsHost() ? "host" : "guest") + ": player " + std::to_string(MyId()) + " '" + ShownName(MyId()) + "' ship " + (me.ship.empty() ? "-" : me.ship) + " stage " + StageName(me.stage) +
+                 (me.ready ? " READY" : "") + " round " + std::to_string(me.round));
+        g_lastSentRecord = key;
+        g_lastSentAt = now;
+        Net().SendGame(w.Data());
+    }
+
+    // Host: its settings, the stock and what it knows of every player, to the guest.
+    void HostSendAll(bool force)
+    {
+        if (!IsHost() || !Net().IsReady()) return;
+        std::vector<uint8_t> s = SettingsMsg(OtherId());
+        std::string key(s.begin(), s.end());
+        for (int id = 0; id < MAX_PLAYERS; ++id)
+            if (g_players[id].present && id != MyId()) { pvp::Writer w(MsgType::LobbyPlayer); WritePlayer(w, id, g_players[id]); key.append(w.Data().begin(), w.Data().end()); }
+        key += "|" + std::to_string(g_stock[OtherId()].round);
+        if (!force && key == g_lastSentSettings) return;
+        g_lastSentSettings = key;
+        Net().SendGame(s);
+        pvp::Writer st(MsgType::ShopStock);
+        st.U8((uint8_t)OtherId());
+        g_stock[OtherId()].Write(st);
+        Net().SendGame(st.Data());
+        // What the host made of each other player's ship goes back to them (and, with more players, to everyone).
+        for (int id = 0; id < MAX_PLAYERS; ++id)
+            if (g_players[id].present && id != MyId())
+            {
+                pvp::Writer w(MsgType::LobbyPlayer);
+                WritePlayer(w, id, g_players[id]);
+                Net().SendGame(w.Data());
+            }
+    }
+
+    void CloseShopWindows(CommandGui *gui)
+    {
+        if (!gui) return;
+        if (gui->storeScreens.bOpen) gui->storeScreens.Close();
+        if (gui->shipScreens.bOpen) gui->shipScreens.Close();
+    }
+
+    // GO for a round: the fight starts the way it always did.
+    void Go(uint32_t round, const char *who)
+    {
+        if (g_released || round != g_shopRound) return;
+        CloseShopWindows(Gui());
+        g_released = true;
+        g_shopOpen = false;
+        g_shopPending = false;
+        g_ready = false;
+        g_players[MyId()].ready = false;
+        g_players[MyId()].stage = ST_FIGHT;
+        Note(std::string(who) + ": GO for round " + std::to_string(round) + " - final ship: " + g_players[MyId()].now.Text());
+        PvpArenaAnnounceShip();
+    }
+
+    void HostCheckGo()
+    {
+        if (!IsHost() || !Active() || g_released) return;
+        const Player &a = g_players[0], &b = g_players[1];
+        if (!a.present || !b.present) return;
+        for (const Player *p : { &a, &b })
+            if (p->stage != ST_SHOP || !p->ready || p->round != g_set.round || p->audit != 1) return;
+        uint32_t round = g_set.round;
+        g_goRound = round;
+        pvp::Writer w(MsgType::LobbyGo);
+        w.U32(round).U8(1).U8(0).U8(1); // one pairing: player 0 against player 1
+        Net().SendGame(w.Data());
+        Note("host: both ready and checked - GO for round " + std::to_string(round) + " (pairing 0 v 1). Player 0 spent " + std::to_string(a.spent) + " (accounted " + std::to_string(a.accounted) +
+             "), player 1 spent " + std::to_string(b.spent) + " (accounted " + std::to_string(b.accounted) + ")");
+        Note("host: player 1 final ship: " + b.now.Text());
+        Go(round, "host");
+        HostNewRound(round + 1);
+        for (Player &p : g_players) { p.ready = false; p.audit = 0; p.auditWhy.clear(); }
+        HostSendAll(true);
+    }
+
+    // ------------------------------------------------------------ the shop on this copy
+
+    // The store: Hyperspace's custom store with a definition made here.
+    bool OpenStore(CommandGui *gui, ShipManager *me, const Stock &st)
+    {
+        StoreDefinition def = StoreDefinition();
+        def.hullRepair = HullRepair();
+        def.hullRepair.visible = false;
+        auto addCategory = [&def](CategoryType type, const std::string &title, const std::vector<std::pair<std::string, int>> &items) {
+            for (size_t at = 0; at < items.size(); at += 3)
+            {
+                StoreCategory cat = StoreCategory();
+                cat.categoryType = type;
+                cat.categoryStock = -1;
+                cat.chance = 100;
+                cat.groupChance = 0;
+                cat.allowDuplicates = true;
+                size_t pages = (items.size() + 2) / 3;
+                cat.customTitle = pages > 1 ? title + " " + std::to_string(at / 3 + 1) + "/" + std::to_string(pages) : title;
+                for (size_t k = at; k < at + 3 && k < items.size(); ++k)
+                {
+                    StoreItem it = StoreItem();
+                    it.blueprint = items[k].first;
+                    it.price = ItemPrice();
+                    it.price.price = items[k].second;
+                    it.stock = 1;
+                    it.individualCurrency = Currency::SCRAP;
+                    it.bundleChance = 0.f;
+                    it.bundlePriceIncrease = 0.f;
+                    cat.items.push_back(it);
+                }
+                def.categories[-1].push_back(cat);
+            }
+        };
+        // Every system this ship has a room for and hasn't got.
+        std::vector<std::pair<std::string, int>> systems, items[4];
+        std::string sysLog;
+        for (const auto &kv : me->myBlueprint.systemInfo)
+        {
+            int type = kv.first;
+            if (type == 11 || kv.second.location.empty() || me->HasSystem(type)) continue; // (11 = artillery: part of a ship, never sold)
+            std::string name = ShipSystem::SystemIdToName(type);
+            if (name.empty() || !G_->GetBlueprints()->GetSystemBlueprint(name)) continue;
+            systems.push_back(std::make_pair(name, -1)); // -1: FTL's own price for it
+            sysLog += " " + name;
+        }
+        for (const StockItem &i : st.items) if (i.cat < 4) items[i.cat].push_back(std::make_pair(i.bp, i.price));
+        addCategory(CategoryType::SYSTEMS, "SYSTEMS", systems);
+        addCategory(CategoryType::WEAPONS, "WEAPONS", items[0]);
+        addCategory(CategoryType::DRONES, "DRONES", items[1]);
+        addCategory(CategoryType::AUGMENTS, "AUGMENTS", items[2]);
+        addCategory(CategoryType::CREW, "CREW", items[3]);
+        auto addResource = [&def](const char *type, int count, int price) {
+            if (count <= 0) return;
+            ResourceItem r = ResourceItem();
+            r.type = type;
+            r.minMaxCount = std::make_pair(count, count);
+            r.price = ItemPrice();
+            r.price.price = price;
+            def.resources.push_back(r);
+        };
+        addResource("missiles", st.missiles, st.missilePrice);
+        addResource("drones", st.droneParts, st.dronePartPrice);
+
+        CustomStore::instance->RegisterStoreDefinition(STORE_ID, def);
+        CustomStore::instance->forceCustomStore = STORE_ID;
+        Store *store = gui->CreateNewStore(0);
+        CustomStore::instance->forceCustomStore = "";
+        bool custom = store && STORE_EX(store)->isCustomStore;
+        Note(std::string("shop: store opened (") + (custom ? "Hyperspace custom store" : "NOT a custom store") + ") for round " + std::to_string(st.round) + "; systems on offer:" + (sysLog.empty() ? " none" : sysLog));
+        Note("shop: stock: " + st.Text());
+        return custom;
+    }
+
+    void ShopBegin(CommandGui *gui, ShipManager *me)
+    {
+        g_shopPending = false;
+        g_shopOpen = true;
+        g_shopRound = g_set.round;
+        g_ready = false;
+        // The host's scrap figure, for both.
+        int was = me->currentScrap;
+        me->ModifyScrapCount(g_set.scrap - was, false);
+        g_appliedScrap = g_set.scrap;
+        g_base = TakeSnapshot(me, gui);
+        g_hasBase = true;
+        Player &p = g_players[MyId()];
+        p.base = g_base; p.hasBase = true; p.now = g_base; p.hasNow = true; p.round = g_shopRound; p.ready = false;
+        Note("shop: round " + std::to_string(g_shopRound) + " begins with " + std::to_string(g_set.scrap) + " scrap (the run's own was " + std::to_string(was) + "); ship " + g_runShip + ": " + g_base.Text());
+        OpenStore(gui, me, g_stock[MyId()]);
+        Say("Buy systems, weapons, drones, augments and crew; upgrade in the SHIP screen. Then press READY.");
+    }
+
+    bool WindowsOpen(CommandGui *gui) { return gui && (gui->storeScreens.bOpen || gui->shipScreens.bOpen); }
+
+    void SetReady(bool on)
+    {
+        CommandGui *gui = Gui();
+        if (!g_shopOpen || !gui) { Say("READY is for the shop: pick a ship in the hangar and press START first."); return; }
+        if (on)
+        {
+            // Closing the windows first: FTL takes pending upgrades when the ship screen closes (Upgrades::Close, FTLGame.exe 0x531340).
+            CloseShopWindows(gui);
+            ShipManager *me = G_->GetShipManager(0);
+            if (me) { Player &p = g_players[MyId()]; p.now = TakeSnapshot(me, gui); p.hasNow = true; }
+        }
+        if (g_ready != on) Note(std::string("shop: ") + (on ? "READY pressed" : "ready taken back"));
+        g_ready = on;
+        g_players[MyId()].ready = on;
+        if (IsHost()) Audit(MyId());
+        SendMine(true);
+    }
+
+    // ------------------------------------------------------------ the panel
+
+    struct Btn { int x = 0, y = 0, w = 0, h = 0; bool shown = false; bool Hit(int px, int py) const { return shown && px >= x && px < x + w && py >= y && py < y + h; } };
+    Btn g_btnName, g_btnMinus, g_btnPlus, g_btnMinus10, g_btnPlus10, g_btnReady, g_btnShop;
+
+    void Box(int x, int y, int w, int h, GL_Color fill, GL_Color edge)
+    {
+        CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, fill);
+        CSurface::GL_DrawRectOutline(x, y, w, h, edge, 2.f);
+    }
+    void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit)
+    {
+        b.x = x; b.y = y; b.w = w; b.h = h; b.shown = true;
+        Box(x, y, w, h, lit ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f), GL_Color(0.75f, 0.9f, 1.f, 1.f));
+        CSurface::GL_SetColor(GL_Color(1.f, 1.f, 1.f, 1.f));
+        freetype::easy_printCenter(12, (float)(x + w / 2), (float)(y + (h - 14) / 2), label);
+    }
+
+    std::string PlayerLine(int id)
+    {
+        const Player &p = g_players[id];
+        if (!p.present) return "(not here yet)";
+        std::string t = ShownName(id) + "  -  ";
+        if (p.stage == ST_MENU) t += "in the menu";
+        else if (p.stage == ST_HANGAR) t += "choosing a ship: " + p.ship;
+        else if (p.stage == ST_SHOP) t += p.ship + (p.ready ? "  -  READY" : "  -  shopping") + (p.hasNow ? " (" + std::to_string(p.now.scrap) + " scrap left)" : "");
+        else t += p.ship + "  -  in the fight";
+        return t;
+    }
+
+    void DrawPanel()
+    {
+        for (Btn *b : { &g_btnName, &g_btnMinus, &g_btnPlus, &g_btnMinus10, &g_btnPlus10, &g_btnReady, &g_btnShop }) b->shown = false;
+        if (!Active()) return;
+        CApp *app = App();
+        if (!app) return;
+        const Player &me = g_players[MyId()];
+        GL_Color text(0.85f, 0.95f, 1.f, 1.f), dim(0.6f, 0.7f, 0.8f, 1.f), good(0.45f, 1.f, 0.45f, 1.f), bad(1.f, 0.5f, 0.4f, 1.f);
+        bool noteOn = !g_note.empty() && pvp::NowMs() - g_noteAt < 12000;
+
+        if (app->menu.bOpen)
+        {
+            // Main menu / hangar: names, ships, the host's scrap.
+            int x = 12, y = 60, w = 430, h = 150;
+            Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.88f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+            CSurface::GL_SetColor(text);
+            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP LOBBY  -  round " + std::to_string(g_set.round));
+            CSurface::GL_SetColor(dim);
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "YOUR NAME");
+            std::string shown = g_editingName ? g_myName + "_" : ShownName(MyId());
+            DrawButton(g_btnName, x + 90, y + 30, 190, 22, shown, g_editingName);
+            CSurface::GL_SetColor(dim);
+            freetype::easy_print(10, (float)(x + 288), (float)(y + 36), g_editingName ? "Enter = done" : "click to change");
+            CSurface::GL_SetColor(text);
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 62), "You:  " + PlayerLine(MyId()));
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 78), "Opponent:  " + PlayerLine(OtherId()));
+            CSurface::GL_SetColor(dim);
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 102), "STARTING SCRAP");
+            CSurface::GL_SetColor(text);
+            freetype::easy_printCenter(13, (float)(x + 200), (float)(y + 96), std::to_string(g_set.scrap));
+            if (IsHost())
+            {
+                DrawButton(g_btnMinus10, x + 120, y + 96, 26, 20, "-50", false);
+                DrawButton(g_btnMinus, x + 150, y + 96, 22, 20, "-10", false);
+                DrawButton(g_btnPlus, x + 228, y + 96, 22, 20, "+10", false);
+                DrawButton(g_btnPlus10, x + 254, y + 96, 26, 20, "+50", false);
+            }
+            else
+            {
+                CSurface::GL_SetColor(dim);
+                freetype::easy_print(10, (float)(x + 240), (float)(y + 102), "(the host sets it)");
+            }
+            CSurface::GL_SetColor(noteOn ? bad : dim);
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 128),
+                                 noteOn ? g_note : (me.stage == ST_HANGAR ? "Pick your ship and press START to go to the shop." : "NEW GAME opens the hangar: pick your ship there."));
+            CSurface::GL_SetColor(COLOR_WHITE);
+            return;
+        }
+        if (!g_shopOpen || !Gui()) return;
+
+        // The shop: READY, the opponent, the host's verdict.
+        int x = 880, y = 96, w = 390, h = 150;
+        Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.88f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+        CSurface::GL_SetColor(text);
+        freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP SHOP  -  round " + std::to_string(g_shopRound));
+        freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "You:  " + PlayerLine(MyId()));
+        freetype::easy_print(10, (float)(x + 10), (float)(y + 52), "Opponent:  " + PlayerLine(OtherId()));
+        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 70), w - 20, "Host refused this ship: " + me.auditWhy); }
+        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_print(10, (float)(x + 10), (float)(y + 70), "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
+        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 70), "Starting scrap: " + std::to_string(g_set.scrap)); }
+        DrawButton(g_btnShop, x + 10, y + 112, 120, 28, "OPEN SHOP", false);
+        DrawButton(g_btnReady, x + 140, y + 112, 150, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
+        if (noteOn)
+        {
+            CSurface::GL_SetColor(dim);
+            freetype::easy_printAutoNewlines(10, (float)x, (float)(y + h + 6), w, g_note);
+        }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
+    // The players' names over their ships, in the fight.
+    void DrawNameTags()
+    {
+        if (!PvpArenaFighting()) return;
+        CommandGui *gui = Gui();
+        ShipManager *me = G_->GetShipManager(0), *them = G_->GetShipManager(1);
+        if (!gui || !me || !them) return;
+        std::string mine = PvpLobbyNameOf(0), theirs = PvpLobbyNameOf(1);
+        // Our ship: over the top of its hull picture.
+        const ImageDesc &img = me->ship.shipImage;
+        int mx = gui->shipPosition.x + img.x + img.w / 2;
+        int my = std::max(112, gui->shipPosition.y + img.y - 22);
+        mx = std::max(150, std::min(560, mx));
+        CombatControl &cc = gui->combatControl;
+        Point box = cc.GetHostileBoxSize();
+        int tx = cc.position.x + cc.boxPosition.x + box.x / 2;
+        const ImageDesc &timg = them->ship.shipImage;
+        int ty = std::max(cc.position.y + cc.boxPosition.y + 84, cc.position.y + cc.targetPosition.y + timg.y - 22);
+        for (int k = 0; k < 2; ++k)
+        {
+            const std::string &name = k ? theirs : mine;
+            if (name.empty()) continue;
+            int cx = k ? tx : mx, cy = k ? ty : my;
+            int tw = freetype::easy_measureWidth(13, name);
+            CSurface::GL_DrawRect((float)(cx - tw / 2 - 8), (float)(cy - 3), (float)(tw + 16), 22.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
+            CSurface::GL_SetColor(k ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f));
+            freetype::easy_printCenter(13, (float)cx, (float)cy, name);
+        }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
+    void ChangeScrap(int delta)
+    {
+        if (!IsHost()) return;
+        for (const Player &p : g_players)
+            if (p.present && p.stage >= ST_SHOP && p.round == g_set.round) { Say("The scrap is fixed once somebody is in the shop."); return; }
+        int v = std::max(0, std::min(2000, g_set.scrap + delta));
+        if (v == g_set.scrap) return;
+        g_set.scrap = v;
+        Note("host: starting scrap set to " + std::to_string(v));
+        HostSendAll(true);
+    }
+
+    void SetName(const std::string &name)
+    {
+        std::string n = CleanName(name);
+        if (n == g_players[MyId()].name) return;
+        g_myName = n;
+        g_players[MyId()].name = n;
+        Note("name set to '" + n + "'");
+        SendMine(true);
+    }
+}
+
+// ============================================================ entry points
+
+void PvpLobbyStart(const pvp::Config &cfg)
+{
+    g_cfg = cfg;
+    g_set.lobbyOn = cfg.lobby;
+    g_set.scrap = cfg.startScrap;
+    g_set.stockMode = cfg.shopPerPlayer ? 1 : 0;
+    g_myName = CleanName(cfg.playerName);
+}
+
+std::string PvpLobbyNameOf(int localShip)
+{
+    if (!Net().IsReady() && !PvpArenaFighting()) return std::string();
+    int id = localShip == 0 ? MyId() : OtherId();
+    if (!g_players[id].present && id != MyId()) return std::string();
+    return ShownName(id);
+}
+
+bool PvpLobbyShopping() { return !g_released; }
+
+std::string PvpLobbyStatus()
+{
+    if (g_released) return std::string();
+    const Player &o = g_players[OtherId()];
+    if (g_shopPending) return "Shop: opening...";
+    if (g_ready) return o.ready ? "Shop: both ready - starting..." : "Shop: READY - waiting for " + ShownName(OtherId());
+    return "Shop: buy what you want, then press READY";
+}
+
+void PvpLobbyTestSkipShop(bool skip) { g_skipShop = skip; }
+
+bool PvpLobbyRunStarted(const std::string &ship)
+{
+    g_runShip = ship;
+    g_runStartedAt = pvp::NowMs();
+    g_shopOpen = false;
+    g_ready = false;
+    g_hasBase = false;
+    g_skipThisRun = g_skipShop;
+    Player &p = g_players[MyId()];
+    p.ship = ship; p.ready = false; p.hasBase = false; p.hasNow = false; p.audit = 0; p.auditWhy.clear();
+    if (!Active() || g_skipThisRun)
+    {
+        g_released = true;
+        g_shopPending = false;
+        if (Active()) Note("run started with " + ship + " - no shop for this run (test shortcut): straight to the fight");
+        return false;
+    }
+    g_released = false;
+    g_shopPending = true;
+    Note("run started with " + ship + " - the shop comes first");
+    return true;
+}
+
+void PvpLobbyArenaLeft()
+{
+    if (!g_released || g_shopOpen || g_shopPending) Note("left the run - shop closed");
+    g_released = true;
+    g_shopPending = false;
+    g_shopOpen = false;
+    g_ready = false;
+    g_hasBase = false;
+    Player &p = g_players[MyId()];
+    p.ready = false; p.hasBase = false; p.hasNow = false; p.audit = 0;
+}
+
+bool PvpLobbyHandle(const std::vector<uint8_t> &frame)
+{
+    if (frame.empty()) return false;
+    pvp::Reader r(frame);
+    MsgType type = r.Type();
+    if (type == MsgType::LobbyPlayer)
+    {
+        int id = r.U8();
+        Player p;
+        p.present = true;
+        p.name = CleanName(r.Str()); p.ship = r.Str(); p.stage = r.U8(); p.ready = r.U8() != 0; p.round = r.U32();
+        p.hasBase = r.U8() != 0;
+        if (p.hasBase) p.base.Read(r);
+        p.hasNow = r.U8() != 0;
+        if (p.hasNow) p.now.Read(r);
+        p.audit = r.U8(); p.auditWhy = r.Str(); p.spent = r.I32(); p.accounted = r.I32();
+        if (!r.Ok() || id < 0 || id >= MAX_PLAYERS) { Note("malformed LobbyPlayer"); return true; }
+        if (IsHost())
+        {
+            if (id != OtherId()) return true; // a player speaks for itself only
+            Player &was = g_players[id];
+            bool changed = !was.present || was.name != p.name || was.ship != p.ship || was.stage != p.stage || was.ready != p.ready || was.round != p.round ||
+                           was.hasNow != p.hasNow || (p.hasNow && was.now.Key() != p.now.Key());
+            g_players[id] = p;
+            Audit(id); // the verdict is the host's, whatever the message said
+            if (changed)
+            {
+                const Player &q = g_players[id];
+                Note("host: player " + std::to_string(id) + " '" + ShownName(id) + "' ship " + (q.ship.empty() ? "-" : q.ship) + " stage " + StageName(q.stage) + (q.ready ? " READY" : "") + " round " + std::to_string(q.round) +
+                     (q.hasNow ? " scrap " + std::to_string(q.now.scrap) : "") +
+                     (q.audit == 1 ? " - checked ok (spent " + std::to_string(q.spent) + ", accounted " + std::to_string(q.accounted) + ")" : (q.audit == 2 ? " - REFUSED: " + q.auditWhy : "")));
+            }
+        }
+        else
+        {
+            if (id == MyId())
+            {
+                // The host's verdict on our ship.
+                Player &me = g_players[id];
+                if (p.hasNow && me.hasNow && p.now.Key() == me.now.Key() && p.round == me.round)
+                {
+                    if (me.audit != p.audit || me.auditWhy != p.auditWhy)
+                        Note("guest: the host " + std::string(p.audit == 1 ? "checked our ship: ok (spent " + std::to_string(p.spent) + ", accounted " + std::to_string(p.accounted) + ")" : (p.audit == 2 ? "REFUSED our ship: " + p.auditWhy : "has no verdict yet")));
+                    me.audit = p.audit; me.auditWhy = p.auditWhy; me.spent = p.spent; me.accounted = p.accounted;
+                    if (p.audit == 2 && g_ready) { g_ready = false; me.ready = false; Say("The host refused this ship: " + p.auditWhy); }
+                }
+            }
+            else g_players[id] = p;
+        }
+        return true;
+    }
+    if (type == MsgType::LobbySettings)
+    {
+        r.U8(); // (our player id: with two players it follows from who hosts)
+        RoundSettings s;
+        s.lobbyOn = r.U8() != 0; s.round = r.U32(); s.scrap = r.I32(); s.stockMode = r.U8(); s.seed = r.U32();
+        uint32_t goRound = r.U32();
+        if (!r.Ok() || IsHost()) return true;
+        if (!g_haveSettings || s.round != g_set.round || s.scrap != g_set.scrap || s.lobbyOn != g_set.lobbyOn)
+            Note("guest: the host's settings: lobby " + std::string(s.lobbyOn ? "on" : "off") + ", round " + std::to_string(s.round) + ", starting scrap " + std::to_string(s.scrap) + ", stock seed " + std::to_string(s.seed));
+        g_set = s;
+        g_haveSettings = true;
+        (void)goRound;
+        return true;
+    }
+    if (type == MsgType::ShopStock)
+    {
+        int id = r.U8();
+        Stock st;
+        st.Read(r);
+        if (!r.Ok() || IsHost() || id != MyId()) return true;
+        if (!g_stock[id].have || g_stock[id].round != st.round) Note("guest: the host's stock for round " + std::to_string(st.round) + ": " + st.Text());
+        g_stock[id] = st;
+        return true;
+    }
+    if (type == MsgType::LobbyGo)
+    {
+        uint32_t round = r.U32();
+        if (!r.Ok() || IsHost()) return true;
+        Go(round, "guest");
+        return true;
+    }
+    return false;
+}
+
+void PvpLobbyTick()
+{
+    pvp::Session &net = Net();
+    if (!net.IsReady())
+    {
+        g_haveSettings = false;
+        g_conn = 0;
+        return;
+    }
+    CApp *app = App();
+    if (!app) return;
+    Player &me = g_players[MyId()];
+    if (net.ConnectionNo() != g_conn)
+    {
+        // A new connection: who is who may have changed, and the other side knows nothing yet.
+        g_conn = net.ConnectionNo();
+        bool resumed = net.Resumed();
+        if (!resumed)
+        {
+            for (int id = 0; id < MAX_PLAYERS; ++id) if (id != MyId()) g_players[id] = Player();
+            if (IsHost())
+            {
+                g_set.lobbyOn = g_cfg.lobby;
+                HostNewRound(g_set.round);
+            }
+        }
+        me.present = true;
+        me.name = g_myName;
+        g_lastSentRecord.clear();
+        g_lastSentSettings.clear();
+    }
+    if (!g_set.lobbyOn && !IsHost() && !g_haveSettings) g_set.lobbyOn = g_cfg.lobby;
+
+    // Where this player is.
+    CommandGui *gui = Gui();
+    ShipManager *ship = gui ? G_->GetShipManager(0) : nullptr;
+    if (app->menu.bOpen)
+    {
+        ShipBuilder &hangar = app->menu.shipBuilder;
+        me.stage = hangar.bOpen ? ST_HANGAR : ST_MENU;
+        me.ship = hangar.bOpen && hangar.currentShip ? hangar.currentShip->myBlueprint.blueprintName : std::string();
+        me.ready = false;
+    }
+    else if (PvpArenaFighting() || (g_released && gui)) me.stage = ST_FIGHT;
+    else if (gui) me.stage = ST_SHOP;
+    me.name = g_myName;
+    me.ready = g_ready;
+
+    if (!g_released && gui && ship)
+    {
+        if (g_shopPending)
+        {
+            // Once the start beacon's text is gone (PvpArenaTick closes it) and the stock for this round is here.
+            bool haveStock = g_stock[MyId()].have && g_stock[MyId()].round == g_set.round && (IsHost() || g_haveSettings);
+            if (pvp::NowMs() - g_runStartedAt > 700 && !gui->choiceBox.bOpen && haveStock) ShopBegin(gui, ship);
+        }
+        else if (g_shopOpen)
+        {
+            if (g_set.scrap != g_appliedScrap)
+            {
+                // The host changed the figure in the moment we entered: follow it.
+                ship->ModifyScrapCount(g_set.scrap - g_appliedScrap, false);
+                g_base.scrap += g_set.scrap - g_appliedScrap;
+                me.base = g_base;
+                g_appliedScrap = g_set.scrap;
+            }
+            Snapshot now = TakeSnapshot(ship, gui);
+            if (!me.hasNow || now.Key() != me.now.Key())
+            {
+                bool wasReady = g_ready;
+                me.now = now; me.hasNow = true;
+                me.audit = 0; me.auditWhy.clear();
+                if (wasReady) { g_ready = false; me.ready = false; Say("Your ship changed: press READY again."); }
+                Note("shop: ship now: " + now.Text());
+            }
+            if (g_ready && WindowsOpen(gui)) { g_ready = false; me.ready = false; Say("Ready taken back: a shop window was opened."); Note("shop: ready taken back (a window was opened)"); }
+        }
+    }
+    if (IsHost())
+    {
+        // (only when something changed: the check walks the blueprints)
+        static std::string lastKey;
+        std::string key = std::to_string(g_set.round) + "|" + std::to_string(g_set.scrap) + "|" + std::to_string(me.round) + (me.hasBase ? me.base.Key() : std::string()) + "|" + (me.hasNow ? me.now.Key() : std::string());
+        if (key != lastKey || me.audit == 0) { lastKey = key; Audit(MyId()); }
+    }
+    SendMine(false);
+    if (IsHost())
+    {
+        HostSendAll(false);
+        HostCheckGo();
+    }
+}
+
+void PvpLobbyRender()
+{
+    if (!G_ || !App()) return;
+    DrawPanel();
+    DrawNameTags();
+}
+
+bool PvpLobbyMouseDown(int x, int y)
+{
+    if (!Active()) return false;
+    if (g_editingName && !g_btnName.Hit(x, y)) { g_editingName = false; SetName(g_myName); }
+    if (g_btnName.Hit(x, y)) { g_editingName = !g_editingName; if (!g_editingName) SetName(g_myName); return true; }
+    if (g_btnMinus.Hit(x, y)) { ChangeScrap(-10); return true; }
+    if (g_btnPlus.Hit(x, y)) { ChangeScrap(10); return true; }
+    if (g_btnMinus10.Hit(x, y)) { ChangeScrap(-50); return true; }
+    if (g_btnPlus10.Hit(x, y)) { ChangeScrap(50); return true; }
+    if (g_btnReady.Hit(x, y)) { SetReady(!g_ready); return true; }
+    if (g_btnShop.Hit(x, y))
+    {
+        CommandGui *gui = Gui();
+        if (gui && g_shopOpen && !gui->storeScreens.bOpen) { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); gui->storeScreens.Open(); }
+        return true;
+    }
+    return false;
+}
+
+bool PvpLobbyKeyDown(int key, bool shift)
+{
+    if (!g_editingName) return false;
+    if (key == 13 || key == 271 || key == 27) { g_editingName = false; SetName(g_myName); return true; }
+    if (key == 8) { if (!g_myName.empty()) g_myName.pop_back(); return true; }
+    if (key >= 32 && key < 127 && g_myName.size() < 16)
+    {
+        char c = (char)key;
+        if (shift && c >= 'a' && c <= 'z') c = (char)(c - 32);
+        g_myName += c;
+    }
+    return true; // while the name is being typed no key reaches the game
+}
+
+// ============================================================ test interface
+
+namespace
+{
+    void WriteSnapshot(pvp::JOut &j, const Snapshot &s)
+    {
+        j.Obj();
+        j.K("scrap").I(s.scrap).K("reactor").I(s.reactor).K("hull").I(s.hull).K("fuel").I(s.fuel).K("missiles").I(s.missiles).K("drone_parts").I(s.droneParts);
+        j.K("systems").Obj();
+        for (const auto &x : s.systems) j.K(ShipSystem::SystemIdToName(x.first)).I(x.second);
+        j.EndObj();
+        const std::pair<const char*, const std::vector<std::string>*> lists[4] = { { "weapons", &s.weapons }, { "drones", &s.drones }, { "cargo", &s.cargo }, { "crew", &s.crew } };
+        for (const auto &l : lists) { j.K(l.first).Arr(); for (const std::string &v : *l.second) j.S(v); j.EndArr(); }
+        j.K("augments").Obj();
+        for (const auto &a : s.augments) j.K(a.first).I(a.second);
+        j.EndObj();
+        j.EndObj();
+    }
+
+    // The boxes of the store that is open on this copy, in the order of its pages.
+    struct ShopBox { StoreBox *box; int page; std::string kind, name; };
+    std::vector<ShopBox> ShopBoxes(CommandGui *gui, StoreComplete **out = nullptr)
+    {
+        std::vector<ShopBox> v;
+        if (out) *out = nullptr;
+        if (!gui || gui->storeScreens.windows.empty()) return v;
+        Store *store = (Store*)gui->storeScreens.windows[0];
+        if (!store || !STORE_EX(store)->isCustomStore || !STORE_EX(store)->customStore) return v;
+        StoreComplete *sc = STORE_EX(store)->customStore;
+        if (out) *out = sc;
+        static const char *kinds[] = { "weapon", "drone", "augment", "crew", "system" };
+        const std::vector<StorePage> &pages = sc->GetPages();
+        for (size_t pg = 0; pg < pages.size(); ++pg)
+            for (const StoreSection &sec : pages[pg].sections)
+                for (const auto &group : sec.storeBoxes)
+                    for (CustomStoreBox *cb : group)
+                    {
+                        if (!cb || !cb->orig) continue;
+                        ShopBox b;
+                        b.box = cb->orig; b.page = (int)pg; b.kind = kinds[(int)sec.category];
+                        if (sec.category == CategoryType::CREW) b.name = ((CrewStoreBox*)cb->orig)->blueprint.name;
+                        else if (cb->orig->pBlueprint) b.name = cb->orig->pBlueprint->name;
+                        v.push_back(b);
+                    }
+        const std::vector<ItemStoreBox*> &res = sc->GetResourceBoxes();
+        for (ItemStoreBox *ib : res)
+            if (ib) { ShopBox b; b.box = ib; b.page = -1; b.kind = "resource"; b.name = ib->blueprint ? ib->blueprint->name : std::string(); v.push_back(b); }
+        return v;
+    }
+}
+
+void PvpLobbyTestState(pvp::JOut &j)
+{
+    j.Obj();
+    j.K("on").B(g_set.lobbyOn).K("active").B(Active()).K("my_id").I(MyId()).K("round").I(g_set.round).K("scrap").I(g_set.scrap);
+    j.K("stock_mode").S(g_set.stockMode == 1 ? "per_player" : "shared").K("seed").I(g_set.seed);
+    j.K("shopping").B(!g_released).K("shop_open").B(g_shopOpen).K("shop_round").I(g_shopRound).K("ready").B(g_ready).K("go_round").I(g_goRound);
+    j.K("note").S(g_note).K("status").S(PvpLobbyStatus()).K("editing_name").B(g_editingName);
+    j.K("players").Obj();
+    for (int id = 0; id < MAX_PLAYERS; ++id)
+    {
+        const Player &p = g_players[id];
+        if (!p.present) continue;
+        j.K(std::to_string(id)).Obj();
+        j.K("name").S(ShownName(id)).K("ship").S(p.ship).K("stage").S(StageName(p.stage)).K("ready").B(p.ready).K("round").I(p.round);
+        j.K("audit").S(p.audit == 1 ? "ok" : (p.audit == 2 ? "refused" : "none")).K("audit_why").S(p.auditWhy).K("spent").I(p.spent).K("accounted").I(p.accounted);
+        if (p.hasBase) { j.K("base"); WriteSnapshot(j, p.base); }
+        if (p.hasNow) { j.K("now"); WriteSnapshot(j, p.now); }
+        j.EndObj();
+    }
+    j.EndObj();
+    // The stock this copy has for its own player (the host also has everyone's).
+    const Stock &st = g_stock[MyId()];
+    j.K("stock").Obj();
+    j.K("have").B(st.have).K("round").I(st.round);
+    j.K("items").Arr();
+    static const char *cats[] = { "weapon", "drone", "augment", "crew" };
+    for (const StockItem &i : st.items) { j.Obj(); j.K("kind").S(cats[i.cat & 3]).K("name").S(i.bp).K("price").I(i.price); j.EndObj(); }
+    j.EndArr();
+    j.K("missiles").I(st.missiles).K("missile_price").I(st.missilePrice).K("drone_parts").I(st.droneParts).K("drone_part_price").I(st.dronePartPrice);
+    j.EndObj();
+    // What the store window on this copy really offers (FTL's boxes).
+    CommandGui *gui = Gui();
+    j.K("store").Obj();
+    if (gui && g_shopOpen)
+    {
+        StoreComplete *sc = nullptr;
+        std::vector<ShopBox> boxes = ShopBoxes(gui, &sc);
+        j.K("window_open").B(gui->storeScreens.bOpen).K("ship_screen_open").B(gui->shipScreens.bOpen).K("custom").B(sc != nullptr);
+        if (sc) j.K("pages").I((long long)sc->GetPages().size()).K("page").I(sc->GetCurrentPage());
+        j.K("boxes").Arr();
+        for (const ShopBox &b : boxes)
+        {
+            j.Obj();
+            j.K("kind").S(b.kind).K("name").S(b.name).K("page").I(b.page).K("price").I(b.box->desc.cost).K("count").I(b.box->count).K("can_buy").B(b.box->button.bActive);
+            j.EndObj();
+        }
+        j.EndArr();
+    }
+    j.EndObj();
+    j.EndObj();
+}
+
+void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
+{
+    std::string op = req.StrOr("op", "");
+    CommandGui *gui = Gui();
+    ShipManager *me = gui ? G_->GetShipManager(0) : nullptr;
+    j.K("op").S(op);
+    if (op == "name")
+    {
+        // (the name field's own path: the typed text, then Enter)
+        g_myName = req.StrOr("name", "");
+        SetName(g_myName);
+        j.K("name").S(ShownName(MyId()));
+    }
+    else if (op == "scrap")
+    {
+        if (!IsHost()) { err = "only the host sets the starting scrap"; return; }
+        int before = g_set.scrap;
+        ChangeScrap(req.IntOr("value", g_set.scrap) - g_set.scrap);
+        j.K("scrap").I(g_set.scrap).K("was").I(before).K("note").S(g_note);
+    }
+    else if (op == "ready")
+    {
+        SetReady(req.BoolOr("on", true));
+        j.K("ready").B(g_ready).K("note").S(g_note);
+    }
+    else if (op == "open_shop" || op == "close_shop")
+    {
+        if (!gui || !g_shopOpen) { err = "not in the shop"; return; }
+        if (op == "open_shop") { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); if (!gui->storeScreens.bOpen) gui->storeScreens.Open(); }
+        else CloseShopWindows(gui);
+        j.K("window_open").B(gui->storeScreens.bOpen);
+    }
+    else if (op == "page")
+    {
+        StoreComplete *sc = nullptr;
+        ShopBoxes(gui, &sc);
+        if (!sc) { err = "no store on this copy"; return; }
+        int want = req.IntOr("page", 0);
+        for (int guard = 0; guard < 40 && sc->GetCurrentPage() != want; ++guard) sc->NextPage();
+        j.K("page").I(sc->GetCurrentPage()).K("pages").I((long long)sc->GetPages().size());
+    }
+    else if (op == "buy")
+    {
+        // The store box's own click: StoreBox::MouseClick with the mouse on its button
+        // (FTLGame.exe 0x506540: button active and hovered -> Activate -> enough scrap -> Purchase).
+        if (!gui || !g_shopOpen || !me) { err = "not in the shop"; return; }
+        std::string name = req.StrOr("name", ""), kind = req.StrOr("kind", "");
+        std::vector<ShopBox> boxes = ShopBoxes(gui);
+        ShopBox *found = nullptr;
+        for (ShopBox &b : boxes)
+            if (b.name == name && (kind.empty() || b.kind == kind) && b.box->button.bActive) { found = &b; break; }
+        if (!found)
+        {
+            err = "the store has no box '" + name + "' that can be bought (boxes:";
+            for (const ShopBox &b : boxes) err += " " + b.kind + ":" + b.name + (b.box->button.bActive ? "" : "[off]");
+            err += ")";
+            return;
+        }
+        int scrapBefore = me->currentScrap, n = std::max(1, req.IntOr("count", 1)), done = 0;
+        for (int k = 0; k < n && found->box->button.bActive; ++k)
+        {
+            bool hover = found->box->button.bHover;
+            found->box->button.bHover = true;
+            found->box->MouseClick(found->box->button.position.x + 2, found->box->button.position.y + 2);
+            if (found->box->RequiresConfirm()) found->box->Confirm(true);
+            found->box->button.bHover = hover;
+            ++done;
+        }
+        ++g_testBuys;
+        j.K("kind").S(found->kind).K("name").S(name).K("price").I(found->box->desc.cost).K("clicks").I(done).K("scrap_before").I(scrapBefore).K("scrap_after").I(me->currentScrap);
+    }
+    else if (op == "upgrade" || op == "reactor")
+    {
+        // FTL's upgrade screen: the box's own click, then the screen is closed (which takes the upgrades).
+        if (!gui || !g_shopOpen || !me) { err = "not in the shop"; return; }
+        if (gui->storeScreens.bOpen) gui->storeScreens.Close();
+        if (!gui->shipScreens.bOpen) { gui->shipScreens.SetTab(0); gui->shipScreens.Open(); }
+        int scrapBefore = me->currentScrap, n = std::max(1, req.IntOr("count", 1));
+        if (op == "reactor")
+        {
+            ReactorButton &rb = gui->upgradeScreen.reactorButton;
+            bool hover = rb.bHover;
+            for (int k = 0; k < n; ++k) { rb.bHover = true; rb.OnClick(); }
+            rb.bHover = hover;
+        }
+        else
+        {
+            std::string sysName = req.StrOr("system", "");
+            int type = ShipSystem::NameToSystemId(sysName);
+            UpgradeBox *box = nullptr;
+            for (UpgradeBox *b : gui->upgradeScreen.vUpgradeBoxes) if (b && b->system && b->system->iSystemType == type) box = b;
+            if (!box) { gui->shipScreens.Close(); err = "the upgrade screen has no box for '" + sysName + "'"; return; }
+            for (int k = 0; k < n; ++k)
+            {
+                if (!box->currentButton) break;
+                bool hover = box->currentButton->bHover;
+                box->currentButton->bHover = true;
+                box->MouseClick(box->currentButton->position.x + 2, box->currentButton->position.y + 2);
+                if (box->currentButton) box->currentButton->bHover = hover;
+            }
+            j.K("system").S(sysName);
+        }
+        gui->shipScreens.Close();
+        j.K("scrap_before").I(scrapBefore).K("scrap_after").I(me->currentScrap);
+    }
+    else err = "lobby: unknown op '" + op + "' (name, scrap, ready, open_shop, close_shop, page, buy, upgrade, reactor)";
+}

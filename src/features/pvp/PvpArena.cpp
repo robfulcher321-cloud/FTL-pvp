@@ -13,6 +13,7 @@
 #include "CustomBackgroundObject.h"
 #include <algorithm>
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpLobby.h"
 
 namespace
 {
@@ -48,6 +49,7 @@ namespace
         g_skippedStartBox = false;
         g_boxSize = Point(0, 0);
         PvpCombatReset();
+        PvpLobbyArenaLeft();
     }
 
     // What EventGenerator::GetImageFromList answers while the arena picks its
@@ -168,6 +170,7 @@ std::string PvpArenaStatus()
     case ArenaState::Inactive: return std::string();
     case ArenaState::WaitingForOpponent:
         if (!g_problem.empty()) return "Arena: " + g_problem;
+        if (PvpLobbyShopping()) return PvpLobbyStatus();
         return "Arena: waiting for opponent to start a run...";
     case ArenaState::Fighting:
     {
@@ -198,7 +201,15 @@ HOOK_METHOD(WorldManager, StartGame, (ShipManager *ship) -> void)
     g_spawnedShip.clear();
     g_problem.clear();
     g_state = ArenaState::WaitingForOpponent;
-    session.SendArenaShip(g_myShip);
+    // With the lobby on, the shop comes first: the ship is announced (and the
+    // opponent's put up) when the host says GO (PvpLobby.cpp).
+    if (!PvpLobbyRunStarted(g_myShip)) session.SendArenaShip(g_myShip);
+}
+
+void PvpArenaAnnounceShip()
+{
+    if (g_state != ArenaState::WaitingForOpponent || g_myShip.empty()) return;
+    PvpGetSession().SendArenaShip(g_myShip);
 }
 
 // Continuing a saved run is never an arena.
@@ -265,6 +276,7 @@ void PvpArenaTick()
         }
     }
     if (g_state != ArenaState::WaitingForOpponent) return;
+    if (PvpLobbyShopping()) return; // still in the shop: nobody is put up before GO
 
     pvp::Session &session = PvpGetSession();
     const std::string &opponentShip = session.OpponentArenaShip();

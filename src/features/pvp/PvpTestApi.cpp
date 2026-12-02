@@ -94,6 +94,7 @@
 #include "CustomShipSelect.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpTestApi.h"
+#include "features/pvp/PvpLobby.h"
 #include "features/pvp/net/PvpTestServer.h"
 #include "features/pvp/net/PvpTestJson.h"
 
@@ -686,6 +687,10 @@ namespace
                 j.EndObj();
             }
         j.EndArr();
+
+        // The lobby before a fight: players, the host's settings, the stock, the store's boxes (PvpLobby.cpp).
+        j.K("lobby");
+        PvpLobbyTestState(j);
 
         j.K("environment").Obj();
         if (WorldManager *world = Gui() ? World() : nullptr)
@@ -1580,9 +1585,10 @@ namespace
         else if (what == "temporal") ActTemporal(req, j, err);
         else if (what == "ability") ActAbility(req, j, err);
         else if (what == "luabox") ActLuaBox(req, j, err);
+        else if (what == "lobby") PvpLobbyTestAct(req, j, err);
         else if (what == "mouse") DoMouse(req, j, err);
         else if (what == "key") DoKey(req, j, err);
-        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, mouse, key)";
+        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, mouse, key)";
         if (err.empty()) j.K("action").S(what).K("at_ms").I((long long)pvp::NowMs()).K("role").S(Net().IsHost() ? "HOST" : "GUEST");
     }
 
@@ -1615,6 +1621,15 @@ namespace
         Begin(j, req, true);
         if (cmd == "hello" || cmd == "info") WriteInfo(j);
         else if (cmd == "state") WriteState(j);
+        else if (cmd == "act" && req.StrOr("action", "") == "lobby" && (req.StrOr("op", "") == "start" || req.StrOr("op", "") == "hangar" || req.StrOr("op", "") == "main_menu"))
+        {
+            // act lobby op=start [ship]: hangar -> ship -> START with the shop (what a player gets);
+            // op=hangar [ship]: only as far as the hangar; op=main_menu.
+            std::string op = req.StrOr("op", "");
+            if (op == "start") PvpLobbyTestSkipShop(false);
+            AddPending(client, req, op == "start" ? "new_game" : op, 30000);
+            return;
+        }
         else if (cmd == "act") HandleAct(req, j, err);
         else if (cmd == "console")
         {
@@ -1627,7 +1642,14 @@ namespace
         else if (cmd == "lua") DoLua(req, j, err);
         else if (cmd == "log") DoLog(req, j, err);
         else if (cmd == "capture") { AddPending(client, req, "capture", 3000); return; }
-        else if (cmd == "new_game" || cmd == "hangar" || cmd == "main_menu") { AddPending(client, req, cmd, 30000); return; }
+        else if (cmd == "new_game" || cmd == "hangar" || cmd == "main_menu")
+        {
+            // new_game is the tests' way into a fight: no shop unless it says shop=true
+            // (the lobby's own way in is `act lobby op=start`).
+            if (cmd == "new_game") PvpLobbyTestSkipShop(!req.BoolOr("shop", false));
+            AddPending(client, req, cmd, 30000);
+            return;
+        }
         else if (cmd == "quit")
         {
             if (CApp *app = App()) app->OnRequestExit();

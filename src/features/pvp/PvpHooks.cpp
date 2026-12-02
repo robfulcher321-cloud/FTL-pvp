@@ -12,6 +12,7 @@
 #include "Colors.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpTestApi.h"
+#include "features/pvp/PvpLobby.h"
 
 namespace
 {
@@ -34,6 +35,7 @@ HOOK_METHOD(CApp, OnInit, () -> bool)
     pvp::Config cfg = pvp::Config::Load("pvp_config.txt", &g_configProblem);
     if (!g_configProblem.empty()) hs_log_file("PvP config problem: %s\n", g_configProblem.c_str());
     g_session.Start(cfg, HS_Version.toIdentifierString());
+    PvpLobbyStart(cfg);
     PvpTestApiStart(cfg); // does nothing unless pvp_config.txt has test_api=1 and test_api_port=
 
     return ret;
@@ -62,6 +64,7 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
     super();
     g_pvpInGameLoop = false;
     g_session.Tick();
+    PvpLobbyTick();
     PvpArenaTick();
     PvpCombatTick();
     g_pvpInputPhase = true;
@@ -71,6 +74,8 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
 HOOK_METHOD(MouseControl, OnRender, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> MouseControl::OnRender -> Begin (PvpHooks.cpp)\n")
+
+    PvpLobbyRender(); // the lobby / shop panel and the names over the ships
 
     std::string status = g_configProblem.empty() ? g_session.StatusText() : "PvP: " + g_configProblem;
     {
@@ -118,6 +123,25 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
     }
 
     super();
+}
+
+// The lobby panel's own buttons and its name field (PvpLobby.cpp). The
+// handlers get window coordinates and turn them into the game's 1280 x 720
+// (FTLGame.exe 0x401c29-0x401c68); the same sum here.
+HOOK_METHOD_PRIORITY(CApp, OnLButtonDown, -1000, (int x, int y) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnLButtonDown -> Begin (PvpHooks.cpp)\n")
+    float mx = mouseModifier_x != 0.f ? mouseModifier_x : 1.f, my = mouseModifier_y != 0.f ? mouseModifier_y : 1.f;
+    int gx = (int)((float)(x - x_bar) * mx) - modifier_x, gy = (int)((float)(y - y_bar) * my) - modifier_y;
+    if (PvpLobbyMouseDown(gx, gy)) return;
+    super(x, y);
+}
+
+HOOK_METHOD_PRIORITY(CApp, OnKeyDown, -1000, (SDLKey key) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnKeyDown -> Begin (PvpHooks.cpp)\n")
+    if (PvpLobbyKeyDown((int)key, shift_held)) return;
+    super(key);
 }
 
 HOOK_METHOD(CApp, OnExit, () -> void)

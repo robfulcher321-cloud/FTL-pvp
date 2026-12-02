@@ -1,0 +1,35 @@
+#pragma once
+
+// FTL PvP - the lobby before a fight: names, the host's starting scrap, ship
+// choice (FTL's own hangar), the shop (FTL's / Hyperspace's own store and
+// upgrade screens) and Ready. See PvpLobby.cpp and pvp/DESIGN.md "Lobby and shop".
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pvp { class JOut; struct JVal; struct Config; }
+
+void PvpLobbyStart(const pvp::Config &cfg);            // CApp::OnInit
+void PvpLobbyTick();                                    // every frame, from CApp::OnLoop
+bool PvpLobbyHandle(const std::vector<uint8_t> &frame); // a game message: true = it was the lobby's
+void PvpLobbyRender();                                  // the panel and the name tags (drawn just under the mouse cursor)
+bool PvpLobbyMouseDown(int gameX, int gameY);           // true = the click was on the panel (FTL doesn't get it)
+bool PvpLobbyKeyDown(int key, bool shift);              // true = typed into the name field
+
+// Arena (PvpArena.cpp).
+// A run was started with this ship. True: the shop comes first, and the arena
+// must not announce the ship or put up the opponent until PvpLobbyShopping() is false.
+bool PvpLobbyRunStarted(const std::string &ship);
+bool PvpLobbyShopping();
+void PvpLobbyArenaLeft();
+std::string PvpLobbyStatus();                // one line for the overlay while shopping ("" otherwise)
+void PvpArenaAnnounceShip();                 // PvpArena.cpp: the held-back ArenaShip goes out now
+
+// The player's name over a ship: 0 = this copy's own ship, 1 = the opponent's.
+std::string PvpLobbyNameOf(int localShip);
+
+// Test interface (PvpTestApi.cpp).
+void PvpLobbyTestSkipShop(bool skip);        // the next run goes straight into the fight (what every older test expects)
+void PvpLobbyTestState(pvp::JOut &j);        // state["lobby"]
+void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err); // act lobby: op = name | scrap | ready | buy | upgrade | reactor | open_shop | page

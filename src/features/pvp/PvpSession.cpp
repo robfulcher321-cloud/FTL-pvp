@@ -83,6 +83,22 @@ Config Config::Load(const std::string &path, std::string *problem)
             if (p >= 1024 && p < 65528) c.testApiPort = (uint16_t)p;
             else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": bad test_api_port (1024 - 65527)";
         }
+        else if (key == "name" || key == "player_name") c.playerName = val.substr(0, 16);
+        else if (key == "lobby") c.lobby = !(val == "0" || Lower(val) == "false" || Lower(val) == "off");
+        else if (key == "scrap" || key == "start_scrap") c.startScrap = std::max(0, std::min(2000, std::atoi(val.c_str())));
+        else if (key == "shop_stock")
+        {
+            std::string v = Lower(val);
+            if (v == "shared" || v == "per_player") c.shopPerPlayer = v == "per_player";
+            else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": unknown shop_stock '" + val + "' (shared, per_player)";
+        }
+        else if (key == "shop_weapons") c.shopWeapons = std::max(0, std::min(30, std::atoi(val.c_str())));
+        else if (key == "shop_drones") c.shopDrones = std::max(0, std::min(30, std::atoi(val.c_str())));
+        else if (key == "shop_augments") c.shopAugments = std::max(0, std::min(30, std::atoi(val.c_str())));
+        else if (key == "shop_crew") c.shopCrew = std::max(0, std::min(30, std::atoi(val.c_str())));
+        else if (key == "shop_missiles") c.shopMissiles = std::max(0, std::min(99, std::atoi(val.c_str())));
+        else if (key == "shop_drone_parts") c.shopDroneParts = std::max(0, std::min(99, std::atoi(val.c_str())));
+        else if (key == "shop_seed") c.shopSeed = std::atoi(val.c_str());
         else if (key == "hazard" || key == "arena_hazard")
         {
             std::string v = Lower(val);

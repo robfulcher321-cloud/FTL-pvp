@@ -46,6 +46,15 @@ struct Config
     bool testApi = false;
     uint16_t testApiPort = 0;
 
+    // The lobby before a fight (0.11, PvpLobby.cpp).
+    std::string playerName;         // name=: shown over this player's ship on both screens (it can be changed in the lobby)
+    bool lobby = true;              // host: lobby=0 starts the fight as soon as both have started a run (no scrap, no shop, no Ready)
+    int startScrap = 150;           // host: scrap= the starting scrap for both players (it can be changed in the lobby)
+    bool shopPerPlayer = false;     // host: shop_stock=shared (default: the same random stock for both) | per_player (each player a stock of their own)
+    int shopWeapons = 12, shopDrones = 6, shopAugments = 6, shopCrew = 6; // host: how many of each the shop stocks (shop_weapons= ...)
+    int shopMissiles = 15, shopDroneParts = 15;                             // host: how many missiles / drone parts can be bought (shop_missiles=, shop_drone_parts=)
+    int shopSeed = 0;               // host: shop_seed= a fixed stock (0 = a new random one every round)
+
     // Reads "key=value" lines. Missing file => PvP stays off, so a normal
     // Hyperspace/Multiverse install is untouched unless the player opts in.
     static Config Load(const std::string &path, std::string *problem = nullptr);

@@ -47,6 +47,10 @@ const char *NameOf(MsgType t)
     case MsgType::SysCmd: return "SysCmd";
     case MsgType::Timing: return "Timing";
     case MsgType::Resume: return "Resume";
+    case MsgType::LobbyPlayer: return "LobbyPlayer";
+    case MsgType::LobbySettings: return "LobbySettings";
+    case MsgType::ShopStock: return "ShopStock";
+    case MsgType::LobbyGo: return "LobbyGo";
     }
     return "Unknown";
 }

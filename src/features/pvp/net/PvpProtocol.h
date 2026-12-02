@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 22;
-static const char *const PVP_MOD_VERSION = "0.10.0";
+static const uint16_t PROTOCOL_VERSION = 23;
+static const char *const PVP_MOD_VERSION = "0.11.0";
 
 enum class MsgType : uint8_t
 {
@@ -58,6 +58,13 @@ enum class MsgType : uint8_t
                      //          and (0.9) system power, weapon power / autofire, drone, door, cloak, battery
     Timing = 20,     // state:   guest -> host, once a second: its jitter buffer (ms) and the jitter it measured (ms)
     Resume = 21,     // command: both ways after a reconnect in the middle of a fight: which fight, and (guest) the last host frame it has
+
+    // The lobby before a fight (0.11, PvpLobby.cpp). Kept per player id and per round, so more than two players fit later.
+    LobbyPlayer = 22,   // command: one player's record: id, name, ship, stage, ready, round, its ship as the run began and as it is now,
+                        //          and the host's verdict on it. A player sends its own; the host sends everyone's (with its verdict) to everyone.
+    LobbySettings = 23, // command: host -> all: the receiver's player id, lobby on / off, round, starting scrap, stock mode, stock seed
+    ShopStock = 24,     // command: host -> a player: the round's stock for that player (weapons, drones, augments, crew with prices; missiles, drone parts)
+    LobbyGo = 25,       // command: host -> all: everyone is ready and checked: the round's fights start; the list of pairings
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;
