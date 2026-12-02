@@ -391,6 +391,21 @@ namespace
         }
         atSquare = squareOf(c->iRoomId, c->x, c->y);
         j.K("dest_room").I(destRoom);
+        // Where FTL draws the green destination square of a selected crew member
+        // (CrewMember::OnRenderPath: at currentSlot.worldLocation), as room + square.
+        {
+            int hr = -1, hs = -1;
+            if (aboard)
+                for (size_t ri = 0; ri < aboard->ship.vRoomList.size() && hr < 0; ++ri)
+                {
+                    int sq = squareOf((int)ri, (float)c->currentSlot.worldLocation.x, (float)c->currentSlot.worldLocation.y);
+                    if (sq >= 0) { hr = (int)ri; hs = sq; }
+                }
+            j.K("highlight_room").I(hr).K("highlight_square").I(hs);
+        }
+        if (c->crewAnim)
+            j.K("anim_target_x").F(c->crewAnim->target.x).K("anim_target_y").F(c->crewAnim->target.y).K("anim_shots").I((long long)c->crewAnim->shots.size())
+             .K("anim_status").I(c->crewAnim->status);
         j.K("square").I(square);
         j.K("at_square").I(atSquare);
         j.K("x").F(c->x).K("y").F(c->y);
@@ -462,6 +477,57 @@ namespace
         j.EndObj();
     }
 
+    // Every projectile in space, with what decides its picture (flak pieces: the
+    // flight animation and its frame; beams: the sweep and whether it is still alive).
+    void WriteProjectiles(JOut &j)
+    {
+        j.Arr();
+        if (WorldManager *world = Gui() ? World() : nullptr)
+            for (Projectile *p : world->space.projectiles)
+            {
+                if (!p) continue;
+                j.Obj();
+                unsigned id = PvpTestProjectileId(p);
+                if (id) j.K("id").I(id); else j.K("id").Nul();
+                int type = p->GetType();
+                j.K("type").I(type);
+                j.K("owner").I(Num(p->ownerId));
+                j.K("space").I(Num(p->currentSpace)).K("dest_space").I(Num(p->destinationSpace));
+                j.K("x").F(p->position.x).K("y").F(p->position.y);
+                j.K("target_x").F(p->target.x).K("target_y").F(p->target.y);
+                j.K("heading").F(p->heading);
+                j.K("damage").I(p->damage.iDamage);
+                j.K("dying").B(p->startedDeath || p->dead);
+                j.K("dead").B(p->dead).K("missed").B(p->missed).K("hit_target").B(p->hitTarget).K("passed_target").B(p->passedTarget);
+                j.K("lifespan").F(p->lifespan).K("speed").F(p->speed_magnitude);
+                j.K("anim").S(p->flight_animation.animName).K("anim_frame").I(p->flight_animation.currentFrame).K("anim_frames").I(p->flight_animation.info.numFrames)
+                 .K("anim_running").B(p->flight_animation.tracker.running).K("anim_image").B(p->flight_animation.animationStrip != nullptr)
+                 .K("anim_w").I(p->flight_animation.info.frameWidth).K("anim_h").I(p->flight_animation.info.frameHeight).K("anim_scale").F(p->flight_animation.fScale);
+                j.K("fake").B(p->death_animation.fScale == 0.25f);
+                if (type == 1 || type == 6)
+                {
+                    LaserBlast *l = static_cast<LaserBlast*>(p);
+                    j.K("spin_angle").F(l->spinAngle).K("spin_speed").F(l->spinSpeed);
+                }
+                if (type == 5)
+                {
+                    BeamWeapon *b = static_cast<BeamWeapon*>(p);
+                    j.K("beam").Obj();
+                    j.K("target1_x").F(b->target1.x).K("target1_y").F(b->target1.y).K("target2_x").F(b->target2.x).K("target2_y").F(b->target2.y);
+                    j.K("sub_start_x").F(b->sub_start.x).K("sub_start_y").F(b->sub_start.y).K("sub_end_x").F(b->sub_end.x).K("sub_end_y").F(b->sub_end.y);
+                    j.K("shield_end_x").F(b->shield_end.x).K("shield_end_y").F(b->shield_end.y).K("final_end_x").F(b->final_end.x).K("final_end_y").F(b->final_end.y);
+                    j.K("lifespan").F(b->lifespan).K("length").F(b->length).K("dh").F(b->dh).K("timer").F(b->timer).K("animation_timer").F(b->animationTimer);
+                    j.K("pierced_shield").B(b->piercedShield).K("one_space").B(b->oneSpace).K("checked_collision").B(b->checkedCollision);
+                    j.K("collision_type").I(b->last_collision.collision_type);
+                    j.K("weapon_anim").B(b->weapAnimation != nullptr);
+                    if (b->weapAnimation) j.K("weapon_powered").B(b->weapAnimation->bPowered).K("weapon_firing").B(b->weapAnimation->bFiring);
+                    j.EndObj();
+                }
+                j.EndObj();
+            }
+        j.EndArr();
+    }
+
     void WriteShip(JOut &j, ShipManager *ship, int localId)
     {
         CommandGui *gui = Gui();
@@ -478,7 +544,8 @@ namespace
         j.K("shields").Obj();
         if (Shields *sh = ship->shieldSystem)
             j.K("layers").I(sh->shields.power.first).K("max").I(sh->shields.power.second).K("super").I(sh->shields.power.super.first)
-             .K("super_max").I(sh->shields.power.super.second).K("charge").F(sh->shields.charger);
+             .K("super_max").I(sh->shields.power.super.second).K("charge").F(sh->shields.charger)
+             .K("bubble_x").I(sh->baseShield.center.x).K("bubble_y").I(sh->baseShield.center.y).K("bubble_a").F(sh->baseShield.a).K("bubble_b").F(sh->baseShield.b);
         j.EndObj();
 
         j.K("reactor").Obj();
@@ -534,6 +601,9 @@ namespace
             j.K("squares").I((r->rect.w / 35) * (r->rect.h / 35));
             if (ship->oxygenSystem && i < ship->oxygenSystem->oxygenLevels.size()) j.K("o2").F(ship->oxygenSystem->oxygenLevels[i]);
             j.K("seen").B(!r->bBlackedOut);
+            // The system's interior picture (med unit, consoles ...): its name and whether it is loaded on this copy.
+            if (in) j.K("interior").S(in->interiorImageName).K("interior_loaded").B(in->interiorImage != nullptr);
+            j.K("x").I(r->rect.x).K("y").I(r->rect.y).K("w").I(r->rect.w).K("h").I(r->rect.h);
             j.EndObj();
             if (!r->bBlackedOut) ++seen;
         }
@@ -668,25 +738,8 @@ namespace
             }
         j.EndObj();
 
-        j.K("projectiles").Arr();
-        if (WorldManager *world = Gui() ? World() : nullptr)
-            for (Projectile *p : world->space.projectiles)
-            {
-                if (!p) continue;
-                j.Obj();
-                unsigned id = PvpTestProjectileId(p);
-                if (id) j.K("id").I(id); else j.K("id").Nul();
-                j.K("type").I(p->GetType());
-                j.K("owner").I(Num(p->ownerId));
-                j.K("space").I(Num(p->currentSpace)).K("dest_space").I(Num(p->destinationSpace));
-                j.K("x").F(p->position.x).K("y").F(p->position.y);
-                j.K("target_x").F(p->target.x).K("target_y").F(p->target.y);
-                j.K("heading").F(p->heading);
-                j.K("damage").I(p->damage.iDamage);
-                j.K("dying").B(p->startedDeath || p->dead);
-                j.EndObj();
-            }
-        j.EndArr();
+        j.K("projectiles");
+        WriteProjectiles(j);
 
         // The lobby before a fight: players, the host's settings, the stock, the store's boxes (PvpLobby.cpp).
         j.K("lobby");
@@ -1369,8 +1422,22 @@ namespace
         return ok;
     }
 
+    bool CaptureTo(const std::string &path, int scale, bool flip, int cx, int cy, int cw, int ch, int &ow, int &oh, std::string &err);
+
     // Called at the end of a frame's drawing (see the hook at the bottom).
     bool Capture(const JVal &req, JOut &j, std::string &err)
+    {
+        std::string path = req.StrOr("path", "");
+        if (path.empty()) path = "pvp_capture_" + std::to_string(g_server.Port()) + "_" + std::to_string(++g_captureNo % 20) + ".png";
+        if (path.size() < 5 || path.compare(path.size() - 4, 4, ".png") != 0) { err = "path must end in .png"; return false; }
+        int scale = std::max(1, std::min(8, req.IntOr("scale", 1))), ow = 0, oh = 0;
+        if (!CaptureTo(path, scale, req.BoolOr("flip", false), req.IntOr("crop_x", 0), req.IntOr("crop_y", 0), req.IntOr("crop_w", 0), req.IntOr("crop_h", 0), ow, oh, err)) return false;
+        j.K("path").S(AbsPath(path)).K("width").I(ow).K("height").I(oh).K("scale").I(scale).K("screen").S(Screen());
+        return true;
+    }
+
+    // The frame FTL has just drawn, or a part of it (crop in the frame's own pixels; 0 = all), to a .png.
+    bool CaptureTo(const std::string &path, int scale, bool flip, int cx, int cy, int cw, int ch, int &ow, int &oh, std::string &err)
     {
         // FTL draws through its own graphics layer (SIL), which on Windows runs on
         // Direct3D 11 unless told otherwise ("Renderer: Direct3D 11.0" in FTL.log on
@@ -1403,9 +1470,11 @@ namespace
         for (size_t i = 0, n = (size_t)w * h; i < n; ++i) { px[i * 3] = rgba[i * 4]; px[i * 3 + 1] = rgba[i * 4 + 1]; px[i * 3 + 2] = rgba[i * 4 + 2]; }
         // OpenGL's first row is the bottom one; shrink by whole pixels if asked.
         // (`flip`: should a setup hand the frame over the other way up, the caller can turn it.)
-        bool flip = req.BoolOr("flip", false);
-        int scale = std::max(1, std::min(8, req.IntOr("scale", 1)));
-        int ow = w / scale, oh = h / scale;
+        if (cw <= 0 || ch <= 0) { cx = 0; cy = 0; cw = w; ch = h; }
+        cx = std::max(0, std::min(w - 1, cx)); cy = std::max(0, std::min(h - 1, cy));
+        cw = std::max(1, std::min(w - cx, cw)); ch = std::max(1, std::min(h - cy, ch));
+        ow = cw / scale; oh = ch / scale;
+        if (ow < 1 || oh < 1) { err = "nothing left of the picture at that scale"; return false; }
         std::vector<uint8_t> out((size_t)ow * oh * 3);
         for (int y = 0; y < oh; ++y)
             for (int x = 0; x < ow; ++x)
@@ -1414,15 +1483,109 @@ namespace
                     unsigned sum = 0;
                     for (int sy = 0; sy < scale; ++sy)
                         for (int sx = 0; sx < scale; ++sx)
-                            sum += px[((size_t)(flip ? (y * scale + sy) : (h - 1 - (y * scale + sy))) * w + (size_t)(x * scale + sx)) * 3 + c];
+                        {
+                            int row = cy + y * scale + sy; // from the top of the picture
+                            sum += px[((size_t)(flip ? row : (h - 1 - row)) * w + (size_t)(cx + x * scale + sx)) * 3 + c];
+                        }
                     out[((size_t)y * ow + x) * 3 + c] = (uint8_t)(sum / (unsigned)(scale * scale));
                 }
-        std::string path = req.StrOr("path", "");
-        if (path.empty()) path = "pvp_capture_" + std::to_string(g_server.Port()) + "_" + std::to_string(++g_captureNo % 20) + ".png";
-        if (path.size() < 5 || path.compare(path.size() - 4, 4, ".png") != 0) { err = "path must end in .png"; return false; }
         if (!WritePng(path, out, ow, oh)) { err = "could not write " + path; return false; }
-        j.K("path").S(AbsPath(path)).K("width").I(ow).K("height").I(oh).K("scale").I(scale).K("screen").S(Screen());
         return true;
+    }
+
+    // ---- film: a run of frames, each with the projectiles in space at that frame.
+    // `act film` [frames=12] [every_ms=100] [scale=2] [name=...] [wait=projectile|beam|none] [wait_ms=15000]
+    // [crop_x, crop_y, crop_w, crop_h]. Answers at once; the frames are written while
+    // the game runs: pvp_film_<port>_<name>_<nn>.png and pvp_film_<port>_<name>.json
+    // (one entry per frame: local time, the host time shown, projectiles). With
+    // wait=projectile the first frame is the first one that has a projectile in
+    // space (wait=beam: a beam), so a volley fired after the call is caught in flight.
+    struct Film
+    {
+        bool on = false;
+        std::string name, wait, json;
+        int frames = 0, done = 0, everyMs = 100, scale = 2, cx = 0, cy = 0, cw = 0, ch = 0;
+        uint64_t nextAt = 0, giveUpAt = 0, startedAt = 0;
+        bool started = false;
+        std::string problem;
+    };
+    Film g_film;
+
+    void FilmFinish()
+    {
+        if (!g_film.on) return;
+        g_film.on = false;
+        std::string path = "pvp_film_" + std::to_string(g_server.Port()) + "_" + g_film.name + ".json";
+        std::string text = "{\"name\":\"" + g_film.name + "\",\"frames_wanted\":" + std::to_string(g_film.frames) + ",\"frames\":[" + g_film.json + "]" +
+                           (g_film.problem.empty() ? std::string() : ",\"problem\":\"" + g_film.problem + "\"") + "}\n";
+        if (FILE *f = std::fopen(path.c_str(), "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+    }
+
+    // At the end of a frame's drawing.
+    void FilmFrame()
+    {
+        if (!g_film.on) return;
+        uint64_t now = pvp::NowMs();
+        if (!g_film.started)
+        {
+            bool go = g_film.wait.empty() || g_film.wait == "none";
+            if (!go)
+                if (WorldManager *world = Gui() ? World() : nullptr)
+                    for (Projectile *p : world->space.projectiles)
+                        if (p && p->GetType() != 0 && (g_film.wait != "beam" || p->GetType() == 5)) { go = true; break; }
+            if (!go)
+            {
+                if (now > g_film.giveUpAt) { g_film.problem = "nothing to film appeared in time"; FilmFinish(); }
+                return;
+            }
+            g_film.started = true;
+            g_film.startedAt = now;
+            g_film.nextAt = now;
+        }
+        if (now < g_film.nextAt) return;
+        char nn[8];
+        std::snprintf(nn, sizeof(nn), "%02d", g_film.done);
+        std::string path = "pvp_film_" + std::to_string(g_server.Port()) + "_" + g_film.name + "_" + nn + ".png";
+        int ow = 0, oh = 0;
+        std::string err;
+        bool ok = CaptureTo(path, g_film.scale, false, g_film.cx, g_film.cy, g_film.cw, g_film.ch, ow, oh, err);
+        JOut j;
+        j.Obj();
+        j.K("frame").I(g_film.done).K("t_ms").I((long long)(now - g_film.startedAt)).K("at_ms").I((long long)now).K("file").S(ok ? path : std::string()).K("width").I(ow).K("height").I(oh);
+        if (!ok) j.K("error").S(err);
+        PvpTestInfo t;
+        PvpTestGetInfo(t);
+        j.K("fight").B(t.fighting).K("behind_ms").I(t.behindMs);
+        j.K("projectiles");
+        WriteProjectiles(j);
+        j.EndObj();
+        if (!g_film.json.empty()) g_film.json += ",\n";
+        g_film.json += j.Text();
+        ++g_film.done;
+        g_film.nextAt += (uint64_t)g_film.everyMs;
+        if (g_film.nextAt < now) g_film.nextAt = now;
+        if (g_film.done >= g_film.frames) FilmFinish();
+    }
+
+    void ActFilm(const JVal &req, JOut &j, std::string &err)
+    {
+        if (req.BoolOr("stop", false)) { FilmFinish(); j.K("stopped").B(true); return; }
+        if (g_film.on) { err = "a film is still being taken (" + std::to_string(g_film.done) + " of " + std::to_string(g_film.frames) + " frames); stop=true ends it"; return; }
+        std::string name = req.StrOr("name", "film");
+        for (char &c : name) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) c = '_';
+        if (name.empty() || name.size() > 40) { err = "name: 1 - 40 letters, digits, _ or -"; return; }
+        g_film = Film();
+        g_film.on = true;
+        g_film.name = name;
+        g_film.frames = std::max(1, std::min(60, req.IntOr("frames", 12)));
+        g_film.everyMs = std::max(0, std::min(5000, req.IntOr("every_ms", 100)));
+        g_film.scale = std::max(1, std::min(8, req.IntOr("scale", 2)));
+        g_film.cx = req.IntOr("crop_x", 0); g_film.cy = req.IntOr("crop_y", 0); g_film.cw = req.IntOr("crop_w", 0); g_film.ch = req.IntOr("crop_h", 0);
+        g_film.wait = req.StrOr("wait", "none");
+        g_film.giveUpAt = pvp::NowMs() + (uint64_t)std::max(100, std::min(120000, req.IntOr("wait_ms", 15000)));
+        j.K("film").S(name).K("frames").I(g_film.frames).K("every_ms").I(g_film.everyMs).K("scale").I(g_film.scale).K("wait").S(g_film.wait)
+         .K("files").S(AbsPath("pvp_film_" + std::to_string(g_server.Port()) + "_" + name + "_NN.png"))
+         .K("index").S(AbsPath("pvp_film_" + std::to_string(g_server.Port()) + "_" + name + ".json"));
     }
 
     // ------------------------------------------------------------ changing screens
@@ -1590,9 +1753,10 @@ namespace
         else if (what == "ability") ActAbility(req, j, err);
         else if (what == "luabox") ActLuaBox(req, j, err);
         else if (what == "lobby") PvpLobbyTestAct(req, j, err);
+        else if (what == "film") ActFilm(req, j, err);
         else if (what == "mouse") DoMouse(req, j, err);
         else if (what == "key") DoKey(req, j, err);
-        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, mouse, key)";
+        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, film, mouse, key)";
         if (err.empty()) j.K("action").S(what).K("at_ms").I((long long)pvp::NowMs()).K("role").S(Net().IsHost() ? "HOST" : "GUEST");
     }
 
@@ -1781,6 +1945,7 @@ HOOK_METHOD_PRIORITY(CApp, UpdateWindowSettings, -10000, () -> void)
     if (!g_on || useFrameBuffer) return;
     bool wanted = false;
     for (const Pending &p : g_pending) if (p.kind == "capture") wanted = true;
+    if (g_film.on) wanted = true;
     // (fboSupport is false on the test PC although frame buffers work there:
     // the first try, which went by it, changed nothing - 2026-12-02.)
     if (!wanted || !CSurface::IsFrameBufferSupported()) return;
@@ -1795,6 +1960,7 @@ HOOK_METHOD_PRIORITY(MouseControl, OnRender, -10000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> MouseControl::OnRender -> Begin (PvpTestApi.cpp)\n")
     super();
+    if (g_on && g_film.on) FilmFrame();
     if (g_on && !g_pending.empty())
     {
         RunPending(true);
