@@ -3736,6 +3736,9 @@ namespace
         misc(9, "stock", "droneparts", ship->GetDroneCount());
         if (TemporalSystem_Wrapper *ts = TemporalOf(ship)) misc(10, "temporal", "on", ts->bTurnedOn ? 1 : 0);
         if (ship->cloneSystem) misc(11, "clone", "busy", ship->cloneSystem->fTimeToClone >= 0.f ? 1 : 0);
+        int eroding = 0;
+        for (Room *room : ship->ship.vRoomList) { Room_Extend *rx = room ? RM_EX(room) : nullptr; if (rx && rx->erosion.timer > 0.f) ++eroding; }
+        misc(12, "room", "eroding", eroding);
 
         if (ship->ship.hullIntegrity.first != a.hull)
         {

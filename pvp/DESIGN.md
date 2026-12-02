@@ -108,10 +108,33 @@ the guest 150-180 ms after the host logged it (the delay plus one frame).
 
 ### The guest's own controls
 
-* **Power, weapon power/autofire, doors, cloak, battery**: applied locally at
-  once (so the UI responds), sent in `Intent` with a sequence number; the
-  host's version of them is only taken once the host has acknowledged that
-  number, so a click never flickers back.
+* **Power, weapon power/autofire, drones, doors, cloak, battery** (0.9:
+  *clicks*, not levels): applied locally at once (so the UI responds) and sent
+  to the host as one `SysCmd` per click, each with a sequence number. The
+  host's version of these controls is only taken once the host has
+  acknowledged the newest number, so a click never flickers back.
+
+  What counts as a click is decided without knowing which FTL function the UI
+  went through: FTL handles input before its update (`CApp::OnExecute`:
+  `input_update`, `GenInputEvents`, then `OnLoop`, then `OnRender`,
+  FTLGame.exe 0x40421e-0x4044e3; `CommandGui::LButtonDown` / `KeyDown` are
+  only reached from `CApp::OnLButtonDown` / `OnKeyDown`). The guest takes a
+  snapshot of its own ship's controls as the last thing in its tick and
+  compares just before FTL's next update (`GuestSendClicks`). Whatever
+  differs is the player's doing (mouse, hotkey, any UI path) and nothing the
+  guest's own simulation or the host's state changed can be mistaken for it.
+  The host performs each click the way the UI would, from the level its real
+  copy has at that moment (`SC_POWER` = `ShipSystem::IncreasePower(1, true)` /
+  `DecreasePower(true)`, the calls `SystemBox::MouseClick` / `MouseRightClick`
+  make; `SC_WEAPON` = `ShipManager::PowerWeapon` / `DePowerWeapon`;
+  `SC_DRONE` = `PowerDrone` / `DePowerDrone`; `SC_DOOR`, `SC_AUTOFIRE`,
+  `SC_CLOAK`, `SC_BATTERY`).
+
+  `Intent` now only carries the guest's *starting* state (roster, power as
+  the ship left the hangar, weapon power, doors, drones) and is sent until
+  the host's frames say it has it. A click made in the fraction of a second
+  between the host taking it and the guest hearing so is dropped (the host's
+  state then shows).
 * **Weapon aiming**: `WeaponCmd` to the host; the guest's copy only fires when
   the host's did.
 * **Crew orders**: `CrewOrder` to the host (caught at `CrewMember::MoveToRoom`
@@ -132,15 +155,15 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 15)
+### Messages (protocol 17)
 
 | Message | Direction | Content |
 |---|---|---|
-| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, last Intent applied, both ships' state, projectile positions, events |
-| `Intent` | guest → host, on change / every 100 ms | sequence no., power per system, weapon power/autofire, doors, cloak/battery press counters, drone switches; the crew roster (race, name, looks, skills, room) until the host has it |
+| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, both ships' state, projectile positions, events |
+| `Intent` | guest → host, every 100 ms until the host has it | the guest's starting state: power per system, weapon power/autofire, doors, drone switches, the crew roster (race, name, looks, skills, room) |
 | `WeaponCmd` | guest → host | weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | crew number, ship it is aboard, room, slot |
-| `SysCmd` | guest → host | a press: teleporter (room, send/return), mind control (room, ship), hacking target (system), hacking pulse, crew ability (crew, ability no.), time dilation (ship, room, fast/slow) |
+| `SysCmd` | guest → host | sequence no. + a press: teleporter (room, send/return), mind control (room, ship), hacking target (system), hacking pulse, crew ability (crew, ability no.), time dilation (ship, room, fast/slow); since 0.9 also every click on a control: system power (+/- bars), weapon power, weapon autofire, drone, door, cloak, battery |
 | `Loadout` | both, at fight start and again whenever the sender's ship changes | reactor, missiles, weapons per slot, drone parts, drones per slot, own shield bubble (centre, radii), augments, systems with levels. Stocks (missiles, drone parts) are only taken from the first one of a fight |
 
 Every `SysCmd` is caught at the FTL function the player's click ends in
@@ -160,7 +183,11 @@ weapon charge; *artillery charge; missiles and drone parts; every drone slot
 (powered / out / destroyed, hack level, and for space drones: space, position,
 aim, cooldown) plus the hacking drone; hacking (active, target, timer); mind
 control timer; teleporter charge; clone bay (progress, who is being cloned, who
-waits); time dilation (on, room, ship)*.
+waits); time dilation (on, room, ship)*. 0.9.1: **erosion per room** (timer,
+speed, repair multiplier, breach progress) and **the scripts' Lua tables** (see
+"Lua" below). Fires are listed by square of the ship's fire grid since 0.9
+(before: by pixel position, which didn't find a square that had never burnt
+on the guest's copy, and the fire was lit on another square of that room).
 
 Frames are delta-encoded since 0.7.1: a frame is sent as the
 byte runs that changed against the previous frame (`pvp::DeltaEncode`, the
@@ -209,22 +236,24 @@ reaches the guest. What each category still needs is listed here.
 | Beams, bombs | volley event, then the guest's own copy runs | Yes. Damage numbers now shown (copies keep their damage). Untested. |
 | Artillery | volley event (factory 100+n) + charge in state | Yes (0.8). Untested. |
 | Drones' own shots, Lua-made projectiles, asteroids, PDS, anything else that flies | spawn event (`EV_SPAWN`) + positions + the same impact events | Yes (0.8), one path for all. Untested. Drone shots have no firing sound on the guest. |
-| Space drones (combat, defense, ship repair, shield, boarding pod, hacking drone) | input (drone switches in `Intent`, edge-triggered on the host) + state per drone slot | Yes (0.8). The guest powers its copy through FTL's own switch and then writes position / aim every frame. Untested. |
-| Crew drones (repair, battle, the boarder a pod delivers) | crew state, numbered by drone slot (0x7000 + slot) | Yes (0.8), provided the guest's own copy of the drone makes its crew drone. Untested. |
+| Space drones (combat, defense, ship repair, shield, boarding pod, hacking drone) | input (`SysCmd` drone click) + state per drone slot | Yes (0.8). The guest powers its copy through FTL's own switch and then writes position / aim every frame. On the guest nothing can hit a drone (0.9: `SpaceDrone` / `BoarderPodDrone` / `HackingDrone::CollisionMoving` answer "no collision"), it is destroyed when the host's is. Combat drones on screen; the rest untested. |
+| Crew drones (repair, battle, the boarder a pod delivers) | crew state, numbered by drone slot (0x7000 + slot) | Yes (0.8). The guest's own copy of the drone normally puts its crew drone aboard (FTL's deployment, the pod landing). 0.9: if it hasn't 0.5 s after the host lists it, the guest puts it aboard itself (`GuestBoardDroneCrew`: `SetCurrentShip` + `AddCrewMember`, marks the pod as landed). Untested. |
 | Crew: position, health, walking / repairing / fighting animation | state | Yes (0.7.0, verified for crew on their own ship). |
-| Boarding, teleporter, crew on the other ship, crew combat | input (`SysCmd` teleport) + state lists crew by the ship they are aboard, with owner; the guest moves its copy across (`SetCurrentShip` + `AddCrewMember`, as FTL does on arrival) | Yes (0.8). No beam-out animation on the guest (beam-in only). Untested. |
+| Boarding, teleporter, crew on the other ship, crew combat | input (`SysCmd` teleport) + state lists crew by the ship they are aboard, with owner; the guest moves its copy across (`SetCurrentShip` + `AddCrewMember`, as FTL does on arrival) | Yes (0.8), host boarding guest seen on screen. Beam-out animation since 0.9.1 (event `EV_CREWFX` from `CrewMember::StartTeleport`, which only animates: FTLGame.exe 0x472d40), untested. |
 | Mind control | input (`SysCmd`) + crew flag + timer | Yes (0.8). Untested. |
 | Hacking | input (`SysCmd` target / pulse) + hacking state + per-system hack effect + the drone | Yes (0.8). Untested. |
 | Cloning | state (clone progress, who is being cloned, who waits); the guest's own clone bay does the animation and the revival | Yes (0.8). Untested. |
-| Crew abilities (MV races) | input (`SysCmd`) + event (ability started) + state (cooldown, duration, charges) | Yes (0.8). The guest runs the ability's effect on its own copy for the visuals; anything it changes that is in the state is overwritten, anything that is not (see Lua row) is not. Untested. |
+| Crew abilities (MV races) | input (`SysCmd`) + event (ability started) + state (cooldown, duration, charges, **race**) | Yes (0.8). The guest runs the ability's effect on its own copy for the visuals; anything it changes that is in the state is overwritten. Crew an ability **spawns** arrive as state (a crew number the guest doesn't know: it claims an unclaimed local crew member of that owner and race, else adds one). A **transformed** crew member (0.9.1) is transformed on the guest through Hyperspace's own `CrewMember_Extend::TransformRace` when the host's race differs. Untested. |
 | Time dilation (Hyperspace temporal system) | input (`SysCmd`) + state | Yes (0.8). Untested. |
 | Stun | crew state (`fStunTime`) | Yes (0.8). Untested. |
 | Lockdown crystals, crystal shards and other custom damage (`CustomDamage`) | effect arrives as state; lockdowns as an event (`EV_LOCK`, 0.8.7); the guest's copy has the random / crew parts stripped | Hull/system/ion/stun yes. Lockdown: written, untested. |
-| Shields, Zoltan / super shields, custom shield types | state (layers, super shield) + shield-contact event; the bubble's shape comes from its owner (`Loadout`) | State yes, bubble yes (0.8.5, by log). A shot dodged at the bubble (Hyperspace rolls evasion there) is replayed as a miss since 0.8.4, untested. Custom super-shield variants (`CustomSuperShield`) not checked. |
-| Other Hyperspace custom systems / system buttons | input (`SysCmd`) + state from `ShipSystem` / `*_Extend` | **No**, except what shows up as power / health / lock / hack effect, which is generic. Each needs one `SC_*` number at the function its button calls. |
+| Shields, Zoltan / super shields, custom shield types | state (layers, super shield) + shield-contact event; the bubble's shape comes from its owner (`Loadout`) | State yes, bubble yes (0.8.5, by log). A shot dodged at the bubble (Hyperspace rolls evasion there) is replayed as a miss since 0.8.4, untested. Custom super shields (`CustomSuperShield.cpp`): their strength, colour and texture are worked out from the ship's augment list (`CustomAugmentManager::GetSuperShieldValue(shipId)`), and the opponent's augment list is the opponent's own since 0.8.5 (`Loadout`), so by reading they follow; the layer count is state. Not seen in a fight. |
+| Other Hyperspace custom systems / system buttons | input (`SysCmd`) + state from `ShipSystem` / `*_Extend` | Hyperspace 1.23.2 has one custom system in C++, the temporal system (done). Every other custom system button in Multiverse is **Lua**: a script listening to `SYSTEM_BOX_MOUSE_CLICK` / `SYSTEM_BOX_KEY_DOWN` (`lua/InternalEvents.cpp`), which gets the *player's UI box* and then does what it likes. **Not forwarded**: the host has no UI box for the guest's ship and the scripts are written for "the player" (see Lua row). Power / health / lock / hack effect of such systems are generic state and do sync. |
 | Augments, system levels, systems / weapons / drones added after the blueprint | `Loadout`, sent again whenever the sender's ship changes (0.8.6); the receiver rebuilds its copy (`AddSystem`, `UpgradeSystem`, weapons, drones, augment list) | Written, untested: arena fights start from the blueprint, so nothing differs yet. |
-| Hull / room effects, erosion, room statboosts (`Room_Extend`) | state | **No.** |
-| Lua-driven content (script variables, custom effects drawn by Lua) | The host's Lua runs for real. The guest's Lua also runs, on the guest's copy, so anything it *draws* from synced state is right, and anything it keeps in private variables is not synced. Projectiles made by Lua are covered (spawn event). | **No generic answer yet for variables.** Plan: sync Hyperspace's `playerVariables` and the per-object `_Extend` Lua tables as state. |
+| Erosion (`Room_Extend::erosion`) | state per room | Yes (0.9.1): timer, speed, repair multiplier, breach progress; the guest's copies of weapons never start one (their custom damage is stripped), so the host's state is the only source. The look is the *default* erosion animation: a weapon with its own erosion animation shows the default one on the guest (the running effect doesn't remember which definition started it). Untested. |
+| Other room effects (`Room_Extend`: sensor blind, damage resist chances, room stat boosts, room animations) | - | Not synced as such. They come from the ship's blueprint, augments and crew (all the same on both copies), so they should agree, and they only matter on the host. Not checked. |
+| Lua: what scripts keep per object | state (0.9.1) | Hyperspace gives scripts one table per game object (`obj.table`, in Lua's registry under the object's address; `userdata_table(obj, "mods.x")` is a table inside it). The host sends the plain values (boolean, integer, float, string, tables of those up to 3 deep, 400 values per ship) of the tables of each ship, system, room, weapon, space drone and crew member aboard; the guest writes them into the same objects' tables and removes plain values the host doesn't have. Functions, userdata and deeper tables stay local. Tested outside the game against Lua 5.3 (`pvp/tests/lua_state_test.sh`). **Not run in a fight.** |
+| Lua: everything else | - | **Not synced, and can't be generically**: script-local variables and upvalues (unreachable), and `Hyperspace.playerVariables` / `metaVariables` (one set per game, describing *that copy's player*; copying the host's over the guest's would overwrite the guest's own run). The host's scripts run for real, so whatever they do to synced state (hull, systems, crew, projectiles via the spawn event) reaches the guest. Two limits remain: (1) scripts that say `Hyperspace.ships.player` treat the host's ship as the player and the guest's ship as "the enemy", so a script-driven mechanic of the guest's ship may behave like its enemy-AI version; (2) a Lua button pressed by the guest runs on the guest's copy only. Plan for (2): forward the press and replay it on the host through a hidden `SystemBox` bound to the guest's system, which works only for scripts that act on `box.pSystem`'s ship. |
 
 What is deliberately generic already: one event path for every ordinary
 projectile regardless of weapon blueprint; state is written by struct field, not
@@ -271,7 +300,12 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.8.7, protocol 15)
+## Status (code as of 0.9.1, protocol 17)
+
+**Nothing added in 0.9.0 / 0.9.1 has been run in a fight** (no screen access in
+that work session). What exists for it: it compiles in the Windows CI build,
+the disassembly references given with each item, and the offline tests.
+Everything else in the table below is as it stood after the 0.8.5 tests.
 
 Last in-game tests: 2026-12-02, builds 0.8.2 - 0.8.5, two copies on one PC,
 seven fights driven on screen (Kestrel v Kestrel; flagship v Engi both ways
@@ -307,7 +341,15 @@ round; Engi v stealth cruiser; flagship v Kestrel; Federation v Engi). Logs:
 | Opponent's systems / levels / augments / weapons / drones changing mid-fight | implemented 0.8.6 (`Loadout` re-sent on change), **untested** |
 | Cloning, hacking, time dilation, stun, asteroids / Lua projectiles | implemented 0.8, **untested** (no ship with them was picked yet) |
 | Lockdown crystals | implemented 0.8.7 as an event (`EV_LOCK`: the host announces each `Ship::LockdownRoom` with Hyperspace's lockdown definition, the guest replays it and blocks its own), **untested**. A door crystal broken early by crew on the host stays up on the guest until its timer ends |
-| Room effects / erosion, Lua variables, other custom system buttons, custom super-shield variants | **not done** |
+| Click-only controls (0.9.0): power, weapon power / autofire, drones, doors, cloak, battery as `SysCmd` clicks | **untested**. By reading + disassembly (input runs before `CApp::OnLoop`; the UI's calls). Watch for: `guest: click: ... sent` / `host: guest click: ...` pairs, `host: took the guest's starting controls` once |
+| Last missile (0.9.0) | **untested**. Cause confirmed in the disassembly: `WeaponSystem::OnLoop` copies the ship's missile count into the weapon's `iAmmo` (0x611256) just before `ProjectileFactory::Update`, which takes its no-ammunition branch when `blueprint->missiles > iAmmo` (0x40cd15), as does `FireNextShot` (0x40c157); the guest's count is already the host's from after the shot. Fix: a weapon armed for a host volley gets `iAmmo` raised for that update |
+| Local copies decide nothing (0.9.0): projectiles that aren't copies never collide and are removed before drawing; drones and projectiles can't be hit on the guest | **untested** |
+| Fires on the same squares (0.9.0, by grid square) | **untested**; the old by-position match is known to have failed for the first fire of each fight (`fire square not found by position`, s1-s7) |
+| Crew drones / boarding pods (0.8 + the 0.9.0 fallback) | **untested** |
+| Erosion, crew transformation, beam-out, drone shot sounds (0.9.1) | **untested** |
+| Scripts' Lua tables as state (0.9.1) | offline test passes (round trip, removal, depth and size limits, 20,000 random inputs, sanitizers clean); **not run in a fight** |
+| Custom super shields | by reading only (see coverage table) |
+| Lua buttons of custom systems pressed by the guest; script-local Lua variables; `playerVariables` | **not done** (see coverage table) |
 | Internet play | not done (direct TCP, needs port forwarding or a VPN) |
 
 Known oddities seen in these tests (not fixed):
@@ -315,8 +357,8 @@ Known oddities seen in these tests (not fixed):
 * A weapon depowered in the middle of its volley: the guest logs
   `shot #N never left our copy of the weapon` for the shots the host also
   dropped, and counts them as sync problems (s6).
-* `fire square x,y not found by position` once per fight on the guest: the
-  first fire is matched by room instead of by square.
+* (fixed in 0.9.0, untested) `fire square x,y not found by position` once per
+  fight on the guest: fires are matched by grid square now.
 * The winner gets no "victory" window from FTL. Since 0.8.7 the status line
   says `Arena: VICTORY - opponent destroyed` (untested); the host keeps
   sending frames until someone leaves.
@@ -324,8 +366,15 @@ Known oddities seen in these tests (not fixed):
   guest starts things through FTL's own functions (power a drone, launch the
   hacking drone, fire a weapon), and those check bars / drone parts / missiles
   that already hold the host's values from *after* the host did it. Fixed for
-  drones (0.8.5) and the hacking drone (0.8.7, untested). **Not checked for a
-  missile weapon firing the host's last missile.**
+  drones (0.8.5), the hacking drone (0.8.7, untested) and missile weapons
+  (0.9.0, untested; see Status).
+* **A volley where the guest's copy of the weapon makes a different number of
+  projectiles than the host's** (`volley #N: host made a, our copy made b`):
+  extra ones are never drawn (removed as local-only), missing ones have no
+  copy and their impacts are logged as lost. Not seen in s1-s7. A proper
+  answer would create the missing copies from the host's projectile list.
+* **PDS shots** (`PDSFire`) have their own collision function, which the
+  replay doesn't go through; untested and probably wrong on the guest.
 
 ### What the log shows for each 0.8 mechanic
 
@@ -352,16 +401,13 @@ delay and none are left over.
 3. **No pause** - done.
 4. **Host-authoritative fight (0.6)** - done.
 5. **Frame stream: guest replays the host's fight (0.7)** - core fight done, see Status.
-6. **All systems through the three channels (0.8)** - weapons, artillery, drones, boarding tested 2026-12-02 (see Status); hacking, mind control, cloning, abilities, time dilation, lockdown still untested. <- current.
-7. Internet play (delta-encoded frames, relay or Steam networking), installer.
+6. **All systems through the three channels (0.8 - 0.9)** - weapons, artillery, drones, boarding tested 2026-12-02 (see Status); hacking, mind control, cloning, abilities, time dilation, lockdown and everything from 0.9.0 / 0.9.1 (click-only controls, last missile, crew drones, erosion, Lua tables) still untested: see the checklist. <- current.
+7. Internet play (see "Internet play: measurements and plan"), installer.
 
 ## Testing
 
-Hyperspace's console (`\\` in a fight; Multiverse has it on) can give a ship
-what the test needs: `SYS hacking`, `WEAPON <blueprint>`, `DRONE <blueprint>`,
-`AUG <name>`, `CREW <race>`. Since 0.8.6 the opponent's copy follows
-(`loadout: our ship changed - sent again` / `opponent has system N ... added`).
-This route is **untested**.
+What to test next, how to set each thing up and what the log should show:
+"Checklist for the next on-screen session" above.
 
 On one PC: each fight between starting ships is over in 1-3 minutes (the
 flagship's artillery kills an Engi in about 60 s), so switch artillery /
@@ -370,6 +416,10 @@ autofire off first when testing something slow.
 * `pvp/tests/run.sh` — runs two sessions against each other over localhost
   without the game: handshake, mod mismatch, version mismatch, late host,
   disconnect, config parsing.
+* `pvp/tests/lua_state_test.sh` — the Lua-table sync code, cut out of
+  `PvpCombat.cpp` and run against a real Lua 5.3 (needs `liblua5.3-dev`):
+  round trip through the wire form, removal of values the host doesn't have,
+  functions / userdata left alone, depth and size limits, random input.
 * In game: copy `pvp/pvp_config.example.txt` to `pvp_config.txt` next to
   `FTLGame.exe`, start FTL twice (run `FTLGame.exe` directly for the second
   copy), and watch the top-right corner.
@@ -390,14 +440,124 @@ autofire off first when testing something slow.
   keeps running.
 * **Guest input lag on crew orders and on every `SysCmd` press** (teleport,
   mind control, hacking, abilities): one round trip + 150 ms, by design.
-* **`Intent` is level-based for power and weapons**: the guest sends what its
-  own copy shows, so a change its own simulation made (not the player) can be
-  sent as a wish. The host has the same cause and reaches the same state, and
-  drones and doors are edge-triggered for this reason, but the proper form is
-  "send the player's clicks only". Worth doing before internet play, where the
-  guest is further behind.
 * **Abilities run their effect on the guest too** (for the visuals). Effects
-  on things that are in the state are overwritten; an ability that spawns
-  crew, transforms a crew member or sets Lua variables may look different on
-  the guest until those are synced as state.
-* **Bandwidth**: delta-encoded since 0.7.1; real figure not measured yet.
+  on things that are in the state are overwritten. A crew member the guest's
+  own run of an ability spawned and the host's didn't dies on the guest (with
+  the death animation) a moment later.
+* **A click is the net change of one input phase** (one frame): two clicks on
+  the same control inside one frame arrive as one.
+
+## Internet play: measurements and plan
+
+**Bandwidth, measured from the 2026-12-02 logs** (`host: N frames sent, B
+bytes per frame`, s3 / s5 / s6 / s7, 80-221 s each): the host sends 59.7-59.8
+frames a second of 40-52 bytes on average (peak average 63), a whole frame
+(635-970 bytes) once a second included: **2.3-3.3 kB/s of payload host →
+guest**. With TCP/IP headers (about 40 bytes x 60 packets) that is roughly
+5-6 kB/s, under 50 kbit/s. Guest → host was one ~60-byte `Intent` every
+100 ms (0.6 kB/s); since 0.9 it is 14 bytes per click and nothing in
+between. Bandwidth is not a constraint. The Lua tables (0.9.1) add to the
+frame only where scripts keep values, and only their changes after the first
+frame; a script that changes a number every frame costs about 10 bytes a
+frame per number. Not measured with Multiverse scripts running.
+
+**Latency, as the code stands.** The guest shows the host's fight
+`GUEST_DELAY_MS` (150) behind the host clock as estimated from the smallest
+`local - host` difference seen, so in real time it is one trip + 150 ms
+behind. A guest click reaches the host one trip later. So: controls the guest
+applies locally (power, weapons, doors, drones) answer at once and are
+confirmed a round trip + 150 ms later; crew orders, the teleporter and other
+presses *show* a round trip + 150 ms after the click. On one PC that is
+~170 ms; at an 80 ms round trip it would be ~230 ms. The host has no delay at
+all, which is the fairness problem.
+
+**Plan (not built):**
+
+1. *Works today, untested:* a virtual LAN (Tailscale, ZeroTier, Radmin VPN)
+   gives both players an address the existing direct TCP connection can use.
+   This needs no code and is the first thing to try with a friend.
+2. *Jitter buffer instead of a fixed 150 ms:* measure the spread of frame
+   arrival times and set the delay to cover it (about 50 ms on a good line,
+   more on a bad one), re-estimating the clock offset over a sliding window
+   (the all-time minimum never recovers if the route gets slower). Show the
+   round trip and the chosen delay in the status line (`Ping` / `Pong` exist).
+3. *Fairness:* delay the host's own inputs by the same one trip + buffer the
+   guest lives with (hold `CommandGui` input for that long before FTL sees
+   it), so both players wait equally for a crew order.
+4. *Loss:* frames are deltas on one ordered TCP stream (`TCP_NODELAY` is on),
+   so a lost packet stalls everything behind it until it is resent. If that
+   shows up as freezes: state over UDP, each frame a delta against the last
+   frame the guest *acknowledged* (the codec already takes any base), with
+   events and commands staying reliable. `net/PvpTransport` is the only file
+   that changes, as decision 4 below intended.
+5. *Reaching each other without port forwarding:* a small relay both copies
+   connect out to (simplest, costs a server), or UDP hole punching with a
+   rendezvous server. Steam's networking needs the game's own Steam app
+   identity, which a mod doesn't have.
+6. *Reconnect:* the guest can already resync from any whole frame (one a
+   second); what is missing is the session surviving a dropped connection.
+
+## Checklist for the next on-screen session
+
+Two copies on one PC, both logs kept. After each fight run
+`python pvp/tools/sync_report.py pvp_netlog.txt`: every `sync:` kind should
+pair up at ~150-180 ms with nothing left over after the start-up lines, and
+"shot playback problems" should be 0. The guest's status line shows
+`SYNC PROBLEMS` / `crew/drone problems` / `local-only shots removed` live.
+
+Setting up: Hyperspace's console (`\\` in a fight) gives a ship what a test
+needs without hunting for the right cruiser: `SYS hacking`, `SYS clonebay`,
+`SYS mind`, `SYS teleporter`, `SYS drones`, `WEAPON <blueprint>`,
+`DRONE <blueprint>`, `AUG <name>`, `CREW <race>`. The opponent's copy follows
+through `Loadout` (0.8.6: `loadout: our ship changed - sent again` /
+`opponent has system N ... added`). Those are FTL's own console commands (the words are in FTLGame.exe; system
+names are FTL's: `hacking`, `clonebay`, `mind`, `teleporter`, `drones`,
+`cloaking`, `battery`); Hyperspace adds `SYS ALL`, `DAMAGESYS <system>`,
+`REMOVESYS <system>`, `KILL`, `SPEED <n>` and `LUA <code>`
+(`CommandConsole.cpp`). Blueprint names below are vanilla ones; Multiverse
+renames some. **That route is itself untested, so it is step 0.** If it
+fails, pick ships whose hangar page lists the system. Switch autofire and
+artillery off while testing slow things; a fight between starting ships
+lasts 1-3 minutes.
+
+**0. Console route.** On two Kestrels: `SYS hacking` on the host's, then on
+the guest's. Expect the two loadout lines, the system on both screens, and
+no `FAILED` / `drone: ... the host has N drone(s)` lines.
+
+**1. This run's changes first (they sit under everything else).**
+
+| # | Do | Expect on screen | Expect in the log |
+|---|---|---|---|
+| 1a | Guest: add and remove power on shields, engines, oxygen, medbay with the mouse, then with the hotkeys | bars move at once and stay; the host's window shows the same within ~0.2 s | guest `click: system power (i, type, +-n) sent`, host `guest click: system T power +n -> a to b`; once at the start `host: took the guest's starting controls` |
+| 1b | Guest: power a weapon on / off, toggle autofire (button and Ctrl-click aim), power a weapon and aim it in one go | weapon charges on both; autofire weapon keeps firing | `click: weapon power` / `click: weapon autofire` before the `WeaponCmd`; host `guest click: weapon N ...` |
+| 1c | Guest: open / close single doors, "open all", "close all"; cloak and battery by button **and by hotkey** | same doors on both screens | `click: door`, `host: guest door N opened`; `click: cloak` / `host: guest cloak on` |
+| 1d | Host ions or damages a guest system the guest has powered; hack the guest's shields | guest's bars drop and come back as on the host, no bar "fights back" | no `click:` lines without a player click (that was the leak this replaces) |
+| 1e | Guest launches and recalls a drone, then a second one | as 0.8.5 | `click: drone`, `host: guest drone N (...) switched on` |
+| 2 | **Last missile**: `WEAPON MISSILES_1` (or a missile ship), bring the host's missiles to 1 (fire until one is left), fire it; repeat with the guest firing its last | the missile launches and flies on both screens | `stock 0 missiles = 0` paired; guest `firing our ship ... for host volley`; **no** `never fired the previous volley` / `never left our copy` |
+| 3a | **Flak** (`WEAPON SHOTGUN_1`), **burst**, a **charge** weapon at 1, 2 and full charges, a **chain** weapon over several volleys, an **ion** weapon | same number of projectiles, same spread, same impacts; nothing drawn twice | `fires N projectile(s)` on the host = guest's count; no `host made a, our copy made b`; `local-only shots removed` stays 0 |
+| 3b | **Beam** across a room with a drone flying in front of the ship; a **defense drone** shooting a missile down | the drone only dies if it dies on the host; the missile disappears when the defense drone's shot reaches it | `drone N state` paired; no `ours is destroyed, the host's isn't` |
+| 3c | Start a fire with a fire weapon in a room that hasn't burnt yet | **the same squares** burn on both screens (compare screenshots square by square) | `fire 0 squares` paired; no `no such square` |
+| 4a | **Crew drones**: `DRONE REPAIR` / `DRONE BATTLE` (anti-personnel) on each side | the drone walks, repairs / fights at the same place on both | `aboard 0 crewdrones = n` paired; if `put crew drone ... aboard` appears, the fallback was needed (note it) |
+| 4b | **Boarding pod**: `DRONE BOARDER` from each side | pod flies, lands, breach, boarder fights on both | `drone N state`, `crewdrones` on the *target* ship paired |
+| 5a | **Erosion**: a Multiverse weapon with an erosion effect | the room's erosion animation on both, systems in it repair slower on both | `room 0 eroding = n` paired; `room: guest ship N room R erodes on the host` |
+| 5b | **Transform / spawn ability**: a Multiverse race whose ability transforms it or summons crew | same race / same extra crew on both | `crew: guest's #N X is a Y on the host - transformed here`; no `COULDN'T TRANSFORM`; `aboard 0 crew = n` paired |
+| 5c | A ship with a **custom super shield** augment | same colour and strength on both | `shield` lines paired; look by screenshot |
+| 6 | **Lua**: any Multiverse fight | no script errors in `FTL_HS.log` on the guest | host `sends script state for N object(s)`, guest `takes the host's script state`; host status line: note B/frame (was 40-52 without) |
+| 7a | **Beam-out**: teleport crew across from each side | crew fade out, then beam in on the other ship, on both screens | `crewfx N beamout = 1` paired |
+| 7b | **Drone shot sound** on the guest when a combat drone fires | audible | - |
+
+**2. The list untested since 0.8.**
+
+| # | Do | Expect in the log |
+|---|---|---|
+| 8 | **Hacking**, both directions: launch at shields, pulse, let it end; kill the hacking drone with a defense drone | guest `hacking target (...) sent`, host `guest hacking: target system N -> queued`; `hack 0 active`, `hack 0 hackedsystems`, `drone 90 state` paired |
+| 9 | **Mind control**, both directions, on crew that survive | `mind control (...) sent` / `guest mind control: ... queued`; `aboard 0 mindcontrolled = n` paired; the controlled crew fights on both screens |
+| 10 | **Clone bay**: let a crew member die on each side | guest `died on the host and waits for its clone bay`; `clone 0 busy`, `aboard 0 crew` paired; no `clone bay didn't bring back` |
+| 11 | **Guest-side teleporter**: send, fight, return | guest `teleporter (...) sent`, host `guest teleporter: ... done`, `aboard 0 boarders = n` paired |
+| 12 | **Crew abilities** pressed by the guest (and by the host) | `crew ability (...) sent` / `guest crew #N ability K -> started` / `ability N power K = 1` paired |
+| 13 | **Time dilation** (temporal system) from each side, fast and slow | `time dilation (...) sent` / `guest time dilation: ... queued`; `temporal 0 on` paired |
+| 14 | **Stun** (a stun weapon / bomb) | stunned crew stand still equally long on both (screenshots) |
+| 15 | **Weapon-system missiles** (not artillery), **bombs** (0.8.5 evasion fix) | every volley and impact paired; no `reached its target before the host's result` |
+| 16 | **Lockdown** (a crystal weapon / ability), 0.8.7 | `lockdown R room = 1` paired; crystals on both |
+| 17 | **Second drone on the guest** (0.8.5), **Loadout changes mid-fight** (0.8.6: `WEAPON`, `AUG` in the console) | `drone 1 state` paired; `loadout: our ship changed - sent again` and the weapon usable |
+| 18 | **Victory line** (0.8.7): finish a fight | winner's status line says `VICTORY` |

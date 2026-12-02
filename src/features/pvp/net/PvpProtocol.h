@@ -43,7 +43,7 @@ enum class MsgType : uint8_t
 
     // Host-authoritative fight (0.6+): the host runs the real fight for both
     // ships; the guest sends its player's actions and shows the host's result.
-    Intent = 11,     // state:   guest -> host: power, weapon power/autofire, crew orders (with sequence no.)
+    Intent = 11,     // state:   guest -> host: its starting state (roster, power, weapon power, doors, drones), until the host has it
     WeaponCmd = 12,  // command: guest -> host: weapon N aimed at points / aim cleared
     World = 13,      // state:   host -> guest: both ships' state, stamped with host time
     Shot = 14,       // command: host -> guest: weapon N of ship S fired projectile #id at points
@@ -54,7 +54,8 @@ enum class MsgType : uint8_t
     // 13-15 (World / Shot / ShotResult) are retired.
     Frame = 17,      // state:   host -> guest: one host frame = events that happened in it + both ships' state + projectiles
     CrewOrder = 18,  // command: guest -> host: crew member N was ordered to room R (slot S)
-    SysCmd = 19,     // command: guest -> host: a press that isn't a level: teleport, mind control, hacking target / pulse, crew ability, time dilation
+    SysCmd = 19,     // command: guest -> host: one press / click with a sequence number: teleport, mind control, hacking, crew ability, time dilation,
+                     //          and (0.9) system power, weapon power / autofire, drone, door, cloak, battery
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;
