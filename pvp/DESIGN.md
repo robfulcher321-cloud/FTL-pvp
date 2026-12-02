@@ -580,7 +580,7 @@ not in this table is as the older table below says.
 | T2 | `airlock` | pass | **airlocks were never synced** (FTL keeps them in `Ship::vOuterAirlocks`); now one door numbering, doors then airlocks |
 | 1e, 17 | `drones` | every drone step passes (guest's and host's combat drone out on both copies, shots copied, no drone problems) | **the guest never took the reactor's bars-in-use from the host**: its UI offered power the host didn't have (`switched on (refused)`) and its copy of the host's drone refused to power up. One step still fails with the scenario file on the PC (the guest's own click is logged a moment before the scenario's next mark); fixed in `scenarios.py` |
 | 0, 8 | `hacking` | pass | the drone's picture (place, landing point, angle, unfolded) is the same on both copies by state and on both screenshots |
-| 11, 7a | `teleport_boarding` | pass on 04c6229; see the note under this table for b1033a5 | was "blocked" by the `moving` bug. Failed once a ship screen had been left open (FTL performs no teleporter order while a window is open); a fight now starts with them closed |
+| 11, 7a | `teleport_boarding` | pass alone, both directions, send and return (04c6229, b1033a5). In the full run on b1033a5 the host's half failed once | was "blocked" by the `moving` bug. FTL performs no teleporter order while a window is open or its pause flag is set (`CommandGui::OnLoop` 0x522571): (a) a ship screen left open by an earlier run (a fight now starts with them closed), (b) `bPaused` on the copy whose window has no focus (cleared every tick since f599e46). Whether (b) was the cause of the one failure in the full run is likely but **not shown**; f599e46 is not re-run in a full run yet |
 | 9 | `mind_control` | pass | a system's lock count -1 (locked by its own cooldown) arrived as 0 |
 | 10 | `clone_bay_death` | pass | **the guest's clone bay never ran**: the clone arrived as a new crew member 13 s later (no bay animation). And the opponent's ship had no blocked pod square, so clones stood on the pod |
 | T9 | `reaimed_weapons` | by hand: `BIG_ION` from the host at a room without a system fired there on both copies, AI re-aim script skipped | the scenario on the PC still fails: a weapon that needs no power only charges while the weapon system has a bar (FTL's rule), and the scenario switched every other weapon off. Fixed in `scenarios.py`; the guest's side not re-run by hand |
@@ -589,7 +589,7 @@ not in this table is as the older table below says.
 | 0, 17 | `loadout_change` | pass | |
 | T8 | `link_timeout` | pass | |
 | T4, T5 | `link_pause_resume` | **fail** (twice) on the reconnect time | both pause, the parts are kept, both orders given during the pause are performed exactly once, the fight goes on and the copies are equal - but 47.3 s after the cut both times (the scenario allows 25 s). Both copies logged `nobody answered at relay` every 2.5 s for 44 s after the test restarted its relay. Whether that is the relay's restart on the PC or the game's reconnect is **not established** |
-| T15 | `hazards` | not run in this session | |
+| T15 | `hazards` | sun, pulsar, nebula pass; asteroids and ion storm: every check on the game passes (both copies have the hazard, the host's asteroids are announced and copied, 181 impact lines paired, both reactors divided by 2, copies equal) | their two failed steps are the scenario expecting the words `asteroids` / `storm` where the game logs `asteroid field` / `ion storm` (fixed in `scenarios.py`). Asteroid impacts on the same squares were not compared on screen |
 
 Seen on screen (screenshots through the test interface, both players with a
 crew member at the sensors): same backdrop and planet on both copies (protocol
@@ -794,10 +794,15 @@ autofire off first when testing something slow.
   confirm_report_crash"). Hyperspace's crash detector sees the first copy's
   "running" flag and assumes a crash; the text is missing from the installed
   game data. Harmless: click the right-hand button (Skip).
-* **Pause blocking is partial by design of FTL's code:** `SetPaused(true)` is
-  ignored and `IsPaused()` reports false during arena runs. If some FTL path
-  sets the pause flag directly, the "PAUSED" banner may show while the game
-  keeps running.
+* **Pause blocking:** `SetPaused(true)` is ignored and `IsPaused()` reports
+  false during arena runs. FTL's flag itself could still be set (seen on the
+  test PC on the copy whose window had no focus: `PAUSED` banner over a
+  running fight, and that copy's teleporter orders ignored); since f599e46
+  the arena clears it every tick unless the connection-loss pause holds it.
+* **An open window blocks teleporter orders** (ship screens, store, Esc
+  menu: FTL's `menu_pause`). FTL's rule, because the game is normally paused
+  then; in a fight the player just has to close the window. Fights start
+  with the ship screens closed.
 * **Guest input lag on crew orders and on every `SysCmd` press** (teleport,
   mind control, hacking, abilities): one round trip + 150 ms, by design.
 * **Abilities run their effect on the guest too** (for the visuals). Effects
