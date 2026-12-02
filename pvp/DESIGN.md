@@ -115,8 +115,12 @@ second the guest tells the host its buffer (`Timing`).
 
 Until 0.9.2: the smallest difference ever seen + a fixed 150 ms; measured on
 one PC then, every audited change appeared on the guest 150-180 ms after the
-host logged it. **The jitter buffer has not been run in a fight yet**; on
-one PC it should settle at about 40-60 ms.
+host logged it. **The jitter buffer has not been run in a fight yet.** In
+simulation (`pvp/tests/jitter_test.sh`, the shipped code against modelled
+lines) it settles at 40 ms on one PC, 51 ms on a 30 +- 8 ms line, 261 ms on
+an 80 +- 60 ms line with a 300 ms stall every 5 s (2.7 % of ticks then have
+nothing new to show), and comes back down within 15 s of a route getting
+100 ms slower.
 
 ### The guest's own controls
 
@@ -527,6 +531,10 @@ autofire off first when testing something slow.
 * `pvp/tests/run.sh` — runs two sessions against each other over localhost
   without the game: handshake, mod mismatch, version mismatch, late host,
   disconnect, config parsing.
+* `pvp/tests/jitter_test.sh` — the guest's jitter buffer, cut out of
+  `PvpCombat.cpp` and run against simulated lines (one PC, a good line, a bad
+  one with stalls, a route that gets slower, drifting clocks): the buffer it
+  settles at and how often there would be nothing new to show.
 * `pvp/tests/lua_state_test.sh` — the Lua-table sync code, cut out of
   `PvpCombat.cpp` and run against a real Lua 5.3 (needs `liblua5.3-dev`):
   round trip through the wire form, removal of values the host doesn't have,
