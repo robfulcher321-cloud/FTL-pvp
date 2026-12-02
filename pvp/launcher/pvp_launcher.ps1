@@ -6,7 +6,7 @@
 #   3. starts FTL through Steam (and a second copy with -TwoCopies).
 # If GitHub can't be reached, it just starts FTL with the build you have.
 
-param([switch]$TwoCopies)
+param([switch]$TwoCopies, [string]$Channel = '')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # much faster downloads in Windows PowerShell 5
@@ -30,6 +30,23 @@ function Fail($text) {
     Say $text Red
     Read-Host 'Press Enter to close'
     exit 1
+}
+
+# Two channels:
+#   stable  the signed "pvp-stable" release (pvp/release: a manifest signed
+#           with a key that only exists on the publisher's PC; this launcher
+#           carries the public half in pvp_common.ps1 and installs nothing
+#           the manifest doesn't name). For players.
+#   latest  the rolling, unsigned "pvp-latest" build of every push. For testing.
+# Chosen by -Channel, else pvp_channel.txt, else stable when a key is built in.
+$Common = Join-Path $Dir 'pvp_common.ps1'
+$PvpStablePublicKey = ''
+if (Test-Path $Common) { . $Common }
+if (-not $Channel -and (Test-Path 'pvp_channel.txt')) { $Channel = (Get-Content 'pvp_channel.txt' -Raw).Trim().ToLower() }
+if ($Channel -ne 'stable' -and $Channel -ne 'latest') { $Channel = if ($PvpStablePublicKey) { 'stable' } else { 'latest' } }
+if ($Channel -eq 'stable' -and -not $PvpStablePublicKey) {
+    Say 'No stable-channel key in this launcher yet: following the latest test builds.' Yellow
+    $Channel = 'latest'
 }
 
 # Release info from the GitHub API. Downloading through the API (by asset id)
@@ -76,6 +93,33 @@ else {
     $tmp = Join-Path $env:TEMP ('ftlpvp_' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
+        if ($Channel -eq 'stable') {
+            # Only what a correctly signed manifest names is ever installed.
+            $M = Get-PvpStableManifest $tmp
+            $lastSerial = 0
+            if (Test-Path 'pvp_stable_serial.txt') { $lastSerial = [int64](Get-Content 'pvp_stable_serial.txt' -Raw).Trim() }
+            if ([int64]$M.serial -lt $lastSerial) { throw 'the stable release on GitHub is OLDER than the one installed here - not installing it' }
+            $want = $M.files.'Hyperspace.dll'.sha256.ToLower()
+            $have = ''
+            if (Test-Path 'Hyperspace.dll') { $have = (Get-FileHash 'Hyperspace.dll' -Algorithm SHA256).Hash.ToLower() }
+            if ($have -ne $want) {
+                Say "Stable PvP build $($M.build) available (signature OK). Downloading..." White
+                $dll = Join-Path $tmp 'Hyperspace.dll'
+                Save-PvpAsset $M._release 'pvp-stable' 'Hyperspace.dll' $dll
+                if ((Get-FileHash $dll -Algorithm SHA256).Hash.ToLower() -ne $want) { throw 'the downloaded build is not the one the signed manifest names' }
+                if (Test-Path 'Hyperspace.dll') { Copy-Item 'Hyperspace.dll' 'Hyperspace.dll.previous' -Force }
+                Copy-Item $dll 'Hyperspace.dll' -Force
+                Say "Updated to stable PvP build $($M.build)." Green
+            }
+            else { Say "Stable PvP build $($M.build) is up to date (signature OK)." Green }
+            Set-Content 'pvp_build.txt' $M.build -Encoding ASCII
+            Set-Content 'pvp_stable_serial.txt' $M.serial -Encoding ASCII
+            # The game data must be the release's too (the game checks it again when two players connect).
+            if ((Test-Path 'ftl.dat') -and $M.files.'ftl.dat' -and ((Get-Item 'ftl.dat').Length -ne [int64]$M.files.'ftl.dat'.size)) {
+                Say 'Your game data (ftl.dat: Multiverse / addons) is not the one the stable release was made with. Run the FTL PvP installer again to match it.' Yellow
+            }
+        }
+        else {
         Get-Release
         Download 'version.txt' (Join-Path $tmp 'version.txt')
         $remote = (Get-Content (Join-Path $tmp 'version.txt') -Raw).Trim()
@@ -103,6 +147,7 @@ else {
         }
         else {
             Say "PvP build $local is up to date." Green
+        }
         }
     }
     catch {
