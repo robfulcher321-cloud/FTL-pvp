@@ -22,6 +22,11 @@ session.
 Checking a test: `python pvp/tools/sync_report.py pvp_netlog.txt` compares what
 the two copies logged.
 
+Testing by program instead of by screenshots: [mcp/README.md](mcp/README.md),
+an MCP server that starts two copies, reads their state, presses their
+controls and runs scripted sync tests through a test interface in the game
+(off unless `pvp_config.txt` asks for it; for the developer's PC only).
+
 ## Easiest: the launcher
 
 Copy everything in `pvp/launcher/` into your FTL folder (next to `FTLGame.exe`)

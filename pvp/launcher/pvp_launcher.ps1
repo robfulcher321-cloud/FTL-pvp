@@ -6,7 +6,7 @@
 #   3. starts FTL through Steam (and a second copy with -TwoCopies).
 # If GitHub can't be reached, it just starts FTL with the build you have.
 
-param([switch]$TwoCopies, [string]$Channel = '')
+param([switch]$TwoCopies, [string]$Channel = '', [switch]$TestApi)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # much faster downloads in Windows PowerShell 5
@@ -162,6 +162,23 @@ else {
 if (-not (Test-Path 'pvp_config.txt')) {
     "mode=auto`r`nip=127.0.0.1`r`nport=27015`r`n" | Set-Content 'pvp_config.txt' -Encoding ASCII -NoNewline
     Say 'Created pvp_config.txt (mode=auto, same PC).' White
+}
+
+# The test interface (pvp/mcp: a local program drives the game) is for the
+# developer's two-copies test launch only. That launch (-TwoCopies -TestApi)
+# adds its two lines to pvp_config.txt; every other launch removes them, so a
+# normal game never runs with it on.
+try {
+    $cfgLines = @(Get-Content 'pvp_config.txt')
+    $kept = @($cfgLines | Where-Object { $_ -notmatch '^\s*test_api(_port)?\s*=' })
+    if ($TwoCopies -and $TestApi) { $kept += 'test_api=1'; $kept += 'test_api_port=27100' }
+    if (($kept -join '|') -ne ($cfgLines -join '|')) {
+        Set-Content 'pvp_config.txt' $kept -Encoding ASCII
+        if ($TwoCopies -and $TestApi) { Say 'Test interface ON for this test launch (pvp_config.txt: test_api=1, ports 27100 / 27101).' Yellow }
+        else { Say 'Removed the test interface lines (test_api) from pvp_config.txt: they are for the two-copies test launch only.' Yellow }
+    }
+} catch {
+    Say "Couldn't check pvp_config.txt for the test interface lines ($($_.Exception.Message))." Yellow
 }
 
 # ---------------------------------------------------------------- launch

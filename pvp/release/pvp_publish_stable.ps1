@@ -122,6 +122,8 @@ Copy-Item (Join-Path $PvpDir 'installer\pvp_install.ps1') $pack
 Copy-Item (Join-Path $Here 'pvp_common.ps1') $pack
 Copy-Item (Join-Path $PvpDir 'launcher\FTL PvP.bat') $pack
 Copy-Item (Join-Path $PvpDir 'launcher\pvp_launcher.ps1') $pack
+# The test interface must never be on in a config that goes to players: refuse to pack one that has it.
+if (Select-String -Path (Join-Path $PvpDir 'pvp_config.example.txt') -Pattern '^\s*test_api' -Quiet) { throw 'refusing to publish: pvp_config.example.txt turns the test interface on (test_api)' }
 Copy-Item (Join-Path $PvpDir 'pvp_config.example.txt') $pack
 $zip = Join-Path $Out 'FTL-PvP-Installer.zip'
 Compress-Archive -Path (Join-Path $pack '*') -DestinationPath $zip -Force

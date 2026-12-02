@@ -735,7 +735,13 @@ autofire off first when testing something slow.
   `PvpCombat.cpp` and run against a real Lua 5.3 (needs `liblua5.3-dev`):
   round trip through the wire form, removal of values the host doesn't have,
   functions / userdata left alone, depth and size limits, random input.
-* In game: copy `pvp/pvp_config.example.txt` to `pvp_config.txt` next to
+* `pvp/tests/testapi_test.sh` - the test interface and the test MCP
+  (`pvp/mcp`): the shipped JSON / socket code over real TCP, the config
+  switch, that nothing shipped to players turns it on, and the MCP server
+  with its comparison and scenarios against two fake games (including
+  scenarios that must fail when the fake games break the sync on purpose).
+* In game, by program: `pvp/mcp` (see "Test interface and test MCP").
+* In game, by hand: copy `pvp/pvp_config.example.txt` to `pvp_config.txt` next to
   `FTLGame.exe`, start FTL twice (run `FTLGame.exe` directly for the second
   copy), and watch the top-right corner.
 
@@ -890,6 +896,86 @@ Open points, in the order they will bite:
    then has it, and the handshake refuses a player who hasn't. "Optional per
    player" isn't possible while the handshake compares the whole `ftl.dat`:
    it would need the cosmetic addon left out of the comparison.
+
+## Test interface and test MCP (2026-12-02, after 0.10.0; no protocol change)
+
+Until now a fight could only be tested by taking screenshots of the test PC's
+desktop and clicking on the two windows: slow, fragile, and unavailable for
+whole sessions (see Status). Since build `45746e2` a test program talks to
+the game instead. **None of it has reached a running game yet**: the DLL
+builds in CI, every call was checked against FTLGame.exe, the protocol, the
+MCP server, the comparison and the scenarios are tested offline against fake
+games (`pvp/tests/testapi_test.sh`). The first session with it tests the
+test interface first.
+
+* **In the game** (`PvpTestApi.cpp`, `net/PvpTestServer.cpp`,
+  `net/PvpTestJson.h`; registered with five lines in `PvpHooks.cpp`, three
+  read-only functions at the end of `PvpCombat.cpp`, two config keys). Off
+  unless `pvp_config.txt` has **both** `test_api=1` and
+  `test_api_port=<port>`. It listens on 127.0.0.1 only; a client must first
+  show the token the copy wrote to `pvp_test_api_<port>.json` in the game
+  folder; anything that is not a line of the protocol gets its sender dropped
+  at that line (so a web page's request to the port does nothing); the
+  status line says `TEST API ON :<port>` for as long as it is on. Two copies
+  that read the same config take the port and the next one.
+  No config that reaches players has the lines: the example config doesn't,
+  the installer only copies the example, the stable publish script refuses
+  an example that has them, and the launcher *removes* them on every launch
+  except the two-copies test launch (`-TwoCopies -TestApi`, the test batch
+  file, which the installer doesn't ship).
+* **Protocol.** One JSON object per line over TCP. Requests are read and
+  performed on the game thread in `CApp::GenInputEvents`, i.e. where the
+  player's own mouse and keyboard arrive: after input, before FTL's update,
+  with `g_pvpInputPhase` set. To the PvP code a request therefore *is* a
+  click: the guest's control changes are found by `GuestSendClicks` and go
+  out as `SysCmd`, its aim and crew orders pass the `ProjectileFactory::Fire`
+  / `CrewMember::MoveToRoom` hooks, the host's are held by `HostDefer`.
+* **Actions enter FTL where the click does**, one level above the functions
+  PvpCombat.cpp hooks: `SystemBox::MouseClick(force)` /
+  `MouseRightClick(force)` for power, `WeaponControl::SelectArmament` /
+  `DeselectArmament` / `Fire` / `SetAutofiring`, `DroneControl::
+  SelectArmament` / `DeselectArmament`, `Door::Manipulate`,
+  `ShipManager::ManipulateAllDoors`, the system boxes' own `MouseClick` with
+  the mouse on their button (cloak, battery, hacking arm / pulse, mind,
+  teleporter send / return), `CombatControl::SelectTarget` with the room
+  selected (teleport, mind control, hacking, time dilation),
+  `ShipManager::CommandCrewMoveRoom`, `ActivatedPower::PreparePower`,
+  `CommandGui::RunCommand` (console). The call sites are listed at the top
+  of `PvpTestApi.cpp`. Raw `CApp::OnMouseMove` / `OnLButtonDown` / `OnKeyDown`
+  are there for everything else.
+* **State** is given in the host's numbering on both copies (ship 0 = the
+  host's), crew with the numbers the copies use on the wire, so two states
+  line up key by key.
+* **Screens.** New run with a given ship: the Esc menu's hangar command
+  (`MenuScreen::command = 6`, which `CApp::OnLoop` reads), `MainMenu::
+  OpenShipBuilder`, `ShipBuilder::SwitchShip` (Hyperspace's custom ships are
+  100 + their index), the hangar's START (`bDone`).
+* **Screenshots** are read with `glReadPixels` right after the mouse cursor,
+  the last thing FTL draws into its frame, so they are the game's own 1280 x
+  720 picture whatever the window does.
+* **On the test PC** (`pvp/mcp`, Python standard library): an MCP server for
+  the Claude desktop app: `launch_pair`, `close_all`, `update_build`,
+  `state`, `act`, `console`, `lua`, `screenshot`, `log`, `compare`,
+  `start_fight`, `run_scenario` / `list_scenarios`. `pvp/mcp/README.md` has
+  the setup and the list of scenarios with the checklist rows each covers
+  (T0 - T5, T7 - T11, T15, S1, S3 - S5, 0, 1a - 1e, 3a, 7a, 8 - 11, 15, 17).
+
+Found while checking the click paths against the disassembly (not fixed
+here; the `host_controls` scenario will show the first):
+
+* **A click on a single door is not held on the host.** The click ends in
+  `Door::Manipulate` (FTLGame.exe 0x4661f0, called from
+  `CrewControl::RButton` 0x4f21c3 and `LButtonUp` 0x4f2434), which flips
+  `bOpen` itself and never calls `Door::Open` / `Close`, the functions the
+  0.10 hold hooks. Open-all / close-all go through
+  `Ship::ManipulateAllDoors` and are held. So the host's single door clicks
+  take effect a round trip + buffer before the guest's would, and the host
+  logs `host: control changed without being held: door`. The guest's door
+  clicks are not affected (they are found by comparing snapshots).
+* **The battery's switch is a function**, 0x608b80, called from
+  `BatteryBox::MouseClick` (0x4b220a) with `(1, 0)`; it is just not in the
+  zhl definitions. `HostPressBattery` rebuilds what it does by hand. Adding
+  its signature would let the host and the guest's press use FTL's own code.
 
 ## Checklist for the next on-screen session
 

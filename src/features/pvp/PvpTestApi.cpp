@@ -35,10 +35,12 @@
 //              / DecreasePower(true) (0x4cbd7d). `force` is what FTL's own
 //              hotkeys pass instead of "the mouse is over the box".
 //   weapon     WeaponControl::SelectArmament(slot) (a click on the weapon's
-//              box or its hotkey: powers it, 0x55155e ShipManager::PowerWeapon,
-//              and arms it) / DeselectArmament(slot) (right click: 0x55119a
+//              box or its hotkey: on an unpowered weapon it powers it, 0x55155e
+//              ShipManager::PowerWeapon; on a powered one it arms it, 0x5513e1)
+//              / DeselectArmament(slot) (right click: 0x55119a
 //              ShipManager::DePowerWeapon)
-//   fire       WeaponControl::SelectArmament(slot), then WeaponControl::Fire(
+//   fire       WeaponControl::SelectArmament(slot) (twice if the weapon has to
+//              be powered first, as with the mouse), then WeaponControl::Fire(
 //              points, target, autofire) - what CombatControl::SelectTarget
 //              calls for a click on a room (0x566979; 0x56648a for the own
 //              ship), which sets autofire and calls ProjectileFactory::Fire
@@ -766,8 +768,8 @@ namespace
         bool was = pf->powered;
         if (on && !pf->powered)
         {
-            wc.SelectArmament((unsigned)slot);   // powers it and arms it, as a click on its box does
-            gui->combatControl.DisarmWeapons();  // and a right click anywhere, so nothing stays armed
+            wc.SelectArmament((unsigned)slot);   // a click on an unpowered weapon's box powers it
+            gui->combatControl.DisarmWeapons();  // (nothing is left armed)
         }
         else if (!on && pf->powered) wc.DeselectArmament((unsigned)slot);
         j.K("slot").I(slot).K("name").S(pf->blueprint ? pf->blueprint->name : std::string()).K("powered_before").B(was).K("powered_now").B(pf->powered);
@@ -792,8 +794,12 @@ namespace
 
         WeaponControl &wc = cc.weapControl;
         bool wasPowered = pf->powered;
-        // The click on the weapon (or its hotkey): powers it if it isn't, arms it.
-        wc.SelectArmament((unsigned)slot);
+        // The clicks on the weapon's box (or its hotkey). FTL 1.6.9 takes two:
+        // a click on an unpowered weapon powers it (WeaponControl::SelectArmament,
+        // 0x55155e) and arms nothing; a click on a powered one arms it and takes
+        // its old aim away (0x5513e1, 0x551405).
+        if (!pf->powered) wc.SelectArmament((unsigned)slot);
+        if (pf->powered) wc.SelectArmament((unsigned)slot);
         if (wc.armedWeapon != pf)
         {
             err = pf->powered ? "the weapon did not arm" : "the weapon could not be powered (not enough power, no missiles, or the weapon system is locked / damaged)";
@@ -1335,6 +1341,8 @@ namespace
         glReadPixels(vp[0], vp[1], w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
         if (glGetError() != GL_NO_ERROR) { err = "glReadPixels failed"; return false; }
         // OpenGL's first row is the bottom one; shrink by whole pixels if asked.
+        // (`flip`: should a setup hand the frame over the other way up, the caller can turn it.)
+        bool flip = req.BoolOr("flip", false);
         int scale = std::max(1, std::min(8, req.IntOr("scale", 1)));
         int ow = w / scale, oh = h / scale;
         std::vector<uint8_t> out((size_t)ow * oh * 3);
@@ -1345,7 +1353,7 @@ namespace
                     unsigned sum = 0;
                     for (int sy = 0; sy < scale; ++sy)
                         for (int sx = 0; sx < scale; ++sx)
-                            sum += px[((size_t)(h - 1 - (y * scale + sy)) * w + (size_t)(x * scale + sx)) * 3 + c];
+                            sum += px[((size_t)(flip ? (y * scale + sy) : (h - 1 - (y * scale + sy))) * w + (size_t)(x * scale + sx)) * 3 + c];
                     out[((size_t)y * ow + x) * 3 + c] = (uint8_t)(sum / (unsigned)(scale * scale));
                 }
         std::string path = req.StrOr("path", "");

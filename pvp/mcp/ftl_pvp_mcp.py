@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""FTL PvP test MCP server.
+
+Runs on the test PC (the one with FTL), started by the Claude desktop app as a
+local MCP server (stdio). It starts two copies of FTL with the PvP test
+interface on, talks to both directly (pvp/mcp/gameclient.py ->
+src/features/pvp/PvpTestApi.cpp) and gives Claude tools to read their state,
+press their controls, compare the two screens and run scripted sync tests.
+
+Python 3.8+, standard library only. The MCP stdio protocol (JSON-RPC 2.0, one
+message per line) is implemented here; no `mcp` package is needed.
+
+    python ftl_pvp_mcp.py --ftl-dir "C:\\...\\FTL Faster Than Light"
+
+See README.md next to this file.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import compare as cmp  # noqa: E402
+import scenarios  # noqa: E402
+from gameclient import GameClient, GameError, connect_all, discover  # noqa: E402
+
+SERVER_NAME, SERVER_VERSION = "ftl-pvp-test", "1.0.0"
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+TEST_PORT = 27100          # the first copy's test port; the second takes the next
+PVP_PORT = 27015
+RELAY_PORT = 27016
+STEAM_APP = "212680"
+REPO = "robfulcher321-cloud/FTL-pvp"   # where CI publishes the rolling pvp-latest build (the launcher follows the same)
+DEFAULT_DIRS = [
+    r"C:\Program Files (x86)\Steam\steamapps\common\FTL Faster Than Light",
+    r"C:\Program Files\Steam\steamapps\common\FTL Faster Than Light",
+    r"D:\SteamLibrary\steamapps\common\FTL Faster Than Light",
+    r"E:\SteamLibrary\steamapps\common\FTL Faster Than Light",
+]
+
+
+def log(*a):
+    print("[ftl-pvp-mcp]", *a, file=sys.stderr, flush=True)
+
+
+class ToolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- PNG
+
+def recompress_png(data):
+    """The game writes its screenshots uncompressed (no zlib in that code path); pack them before they travel.
+    Returns (png bytes, width, height). Anything that isn't the game's simple PNG is passed through."""
+    try:
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            return data, 0, 0
+        at, idat, ihdr = 8, b"", None
+        while at + 8 <= len(data):
+            n, kind = struct.unpack(">I4s", data[at:at + 8])
+            body = data[at + 8:at + 8 + n]
+            if kind == b"IHDR":
+                ihdr = body
+            elif kind == b"IDAT":
+                idat += body
+            at += 12 + n
+        w, h = struct.unpack(">II", ihdr[:8])
+        raw = zlib.decompress(idat)
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""), w, h
+    except Exception as e:  # noqa: BLE001
+        log("png recompress failed:", e)
+        return data, 0, 0
+
+
+# ---------------------------------------------------------------- the two copies
+
+class Session:
+    def __init__(self, ftl_dir, launch_cmd=None, relay_cmd=None):
+        self.ftl_dir = ftl_dir
+        self.launch_cmd = launch_cmd          # tests: the command that starts one (fake) copy
+        self.relay_cmd = relay_cmd
+        self.clients = []
+        self.procs = []
+        self.relay = None
+        self.lock = threading.RLock()
+        self.config_backup_made = False
+        self.last_launch = {"relay": False, "extra": {}}
+
+    # ---- config
+    def config_path(self):
+        return os.path.join(self.ftl_dir, "pvp_config.txt")
+
+    def write_test_config(self, relay=False, extra=None):
+        """The test config for two copies on this PC. The player's own pvp_config.txt is kept as
+        pvp_config.before_test.txt and put back by close_all."""
+        path = self.config_path()
+        backup = os.path.join(self.ftl_dir, "pvp_config.before_test.txt")
+        if os.path.exists(path) and not os.path.exists(backup):
+            with open(path, "rb") as f:
+                old = f.read()
+            if b"written by the FTL PvP test MCP" not in old:
+                with open(backup, "wb") as f:
+                    f.write(old)
+        lines = ["# written by the FTL PvP test MCP (pvp/mcp) - your own file is pvp_config.before_test.txt; close_all puts it back",
+                 "mode=relay" if relay else "mode=auto", "ip=127.0.0.1", "port=%d" % PVP_PORT]
+        if relay:
+            lines += ["relay=127.0.0.1:%d" % RELAY_PORT, "room=pvp-test"]
+        settings = {"fair_delay": "1", "reconnect_s": "60", "stall_pause_ms": "1500", "hazard": "none", "log_file": "pvp_netlog.txt", "log_pings": "0"}
+        settings.update({k: str(v) for k, v in (extra or {}).items()})
+        lines += ["%s=%s" % kv for kv in settings.items()]
+        lines += ["# the test interface: this PC only, both lines needed", "test_api=1", "test_api_port=%d" % TEST_PORT]
+        with open(path, "w", newline="\r\n") as f:
+            f.write("\n".join(lines) + "\n")
+        self.last_launch = {"relay": relay, "extra": dict(extra or {})}
+        return path
+
+    def restore_config(self):
+        path = self.config_path()
+        backup = os.path.join(self.ftl_dir, "pvp_config.before_test.txt")
+        try:
+            if os.path.exists(backup):
+                os.replace(backup, path)
+                return "your own pvp_config.txt is back"
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    mine = b"written by the FTL PvP test MCP" in f.read()
+                if mine:
+                    # There was none before: leave a plain same-PC config without the test lines.
+                    with open(path, "w", newline="\r\n") as f:
+                        f.write("mode=auto\nip=127.0.0.1\nport=%d\n" % PVP_PORT)
+                    return "pvp_config.txt reset to a plain same-PC config (test_api lines removed)"
+        except OSError as e:
+            return "could not restore pvp_config.txt: %s" % e
+        return "pvp_config.txt left as it is"
+
+    # ---- processes
+    def relay_start(self):
+        if self.relay and self.relay.poll() is None:
+            return
+        cmd = self.relay_cmd or [sys.executable, os.path.join(HERE, "..", "relay", "relay.py"), "--port", str(RELAY_PORT), "--bind", "127.0.0.1"]
+        self.relay = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.4)
+
+    def relay_stop(self):
+        if self.relay and self.relay.poll() is None:
+            self.relay.kill()
+            try:
+                self.relay.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
+        self.relay = None
+
+    def start_copy(self, via_steam=False):
+        if self.launch_cmd:
+            p = subprocess.Popen(self.launch_cmd, cwd=self.ftl_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif via_steam:
+            os.startfile("steam://rungameid/" + STEAM_APP)  # noqa: S606 - Windows only, by request
+            return None
+        else:
+            exe = os.path.join(self.ftl_dir, os.environ.get("FTL_PVP_EXE", "FTLGame.exe"))
+            if not os.path.exists(exe):
+                raise ToolError("no %s - is --ftl-dir (or FTL_PVP_DIR) the folder FTLGame.exe is in?" % exe)
+            p = subprocess.Popen([exe], cwd=self.ftl_dir)
+        self.procs.append(p)
+        return p
+
+    def refresh(self):
+        """Drop copies that are gone, pick up copies that have appeared."""
+        with self.lock:
+            alive = []
+            for c in self.clients:
+                try:
+                    c.request("info", timeout=2.0)
+                    alive.append(c)
+                except GameError:
+                    c.close()
+            ports = {c.port for c in alive}
+            for path, info in discover(self.ftl_dir):
+                if int(info["port"]) in ports:
+                    continue
+                c = GameClient(info["port"], info["token"], info.get("pid"), info.get("tag", ""))
+                try:
+                    c.connect(2.0)
+                    alive.append(c)
+                except (OSError, GameError, ValueError):
+                    c.close()
+            alive.sort(key=lambda c: c.port)
+            self.clients = alive
+            return alive
+
+    def copy(self, which):
+        """A copy by its part in the fight ("host", "guest"), by launch order ("a", "b", 1, 2) or by test port."""
+        clients = self.clients if len(self.clients) >= 2 else self.refresh()
+        if not clients:
+            raise ToolError("no copy of FTL with the test interface is running (use launch_pair)")
+        w = str(which).strip().lower()
+        if w in ("host", "guest"):
+            for c in clients:
+                try:
+                    if c.info().get("role") == w.upper():
+                        return c
+                except GameError:
+                    continue
+            roles = []
+            for c in clients:
+                try:
+                    roles.append("%d: %s (%s)" % (c.port, c.info().get("role"), c.info().get("status")))
+                except GameError as e:
+                    roles.append("%d: %s" % (c.port, e))
+            raise ToolError("no copy is the %s right now - %s. Before the two copies have connected, name them a / b." % (w.upper(), "; ".join(roles)))
+        if w in ("a", "1", "first"):
+            return clients[0]
+        if w in ("b", "2", "second"):
+            if len(clients) < 2:
+                raise ToolError("only one copy is running")
+            return clients[1]
+        for c in clients:
+            if str(c.port) == w:
+                return c
+        raise ToolError("copy must be host, guest, a, b or a test port (running: %s)" % ", ".join(str(c.port) for c in clients))
+
+    def host(self):
+        return self._role("HOST")
+
+    def guest(self):
+        return self._role("GUEST")
+
+    def _role(self, role):
+        try:
+            return self.copy(role)
+        except ToolError as e:
+            raise GameError(str(e))
+
+    def describe(self):
+        out = []
+        for i, c in enumerate(self.refresh()):
+            try:
+                inf = c.info()
+                out.append({"copy": "ab"[i] if i < 2 else str(i), "port": c.port, "pid": inf.get("pid"), "role": inf.get("role"), "connected": inf.get("connected"),
+                            "screen": inf.get("screen"), "build": inf.get("build"), "pvp_version": inf.get("pvp_version"), "data_hash": inf.get("data_hash"),
+                            "tag": inf.get("tag"), "status": inf.get("status"), "arena": inf.get("arena"), "combat": inf.get("combat")})
+            except GameError as e:
+                out.append({"port": c.port, "error": str(e)})
+        return out
+
+    def launch_pair(self, restart=False, relay=False, extra=None, via_steam=False, wait_s=45.0, progress=None):
+        progress = progress or (lambda t: None)
+        with self.lock:
+            running = self.refresh()
+            wanted = {"relay": bool(relay), "extra": {k: str(v) for k, v in (extra or {}).items()}}
+            if len(running) >= 2 and not restart and wanted == {"relay": self.last_launch["relay"], "extra": {k: str(v) for k, v in self.last_launch["extra"].items()}}:
+                pass
+            else:
+                if running or self.procs:
+                    progress("closing the running copies")
+                    self.close_all(restore=False)
+                cfg = self.write_test_config(relay, extra)
+                progress("wrote %s" % cfg)
+                if relay:
+                    self.relay_start()
+                progress("starting the first copy")
+                self.start_copy(via_steam)
+                # The first must be listening on its test port (and hosting) before the second starts.
+                end = time.time() + wait_s
+                while time.time() < end and len(self.refresh()) < 1:
+                    time.sleep(0.5)
+                if len(self.clients) < 1:
+                    raise ToolError("the first copy did not open its test port within %d s. Is this build's Hyperspace.dll in the FTL folder (the launcher updates it), "
+                                    "and does FTL start when you run it by hand? Look at FTL_HS.log and pvp_netlog.txt in %s." % (wait_s, self.ftl_dir))
+                progress("first copy answers on port %d; starting the second" % self.clients[0].port)
+                self.start_copy(False)
+                while time.time() < end and len(self.refresh()) < 2:
+                    time.sleep(0.5)
+                if len(self.clients) < 2:
+                    raise ToolError("the second copy did not open its test port within %d s (the first is on %d)" % (wait_s, self.clients[0].port))
+            # connected?
+            end = time.time() + wait_s
+            ready = False
+            while time.time() < end:
+                try:
+                    infos = [c.info() for c in self.clients]
+                    if all(i.get("connected") for i in infos) and {i.get("role") for i in infos} == {"HOST", "GUEST"}:
+                        ready = True
+                        break
+                    if any(i.get("phase") == "rejected" for i in infos):
+                        break
+                except GameError:
+                    pass
+                time.sleep(0.5)
+            d = self.describe()
+            out = {"ready": ready, "copies": d, "config": self.config_path()}
+            if ready:
+                h = [x for x in d if x.get("role") == "HOST"][0]
+                g = [x for x in d if x.get("role") == "GUEST"][0]
+                out["host"] = {"port": h["port"], "build": h["build"], "data_hash": h["data_hash"]}
+                out["guest"] = {"port": g["port"], "build": g["build"], "data_hash": g["data_hash"]}
+                out["same_build"] = h["build"] == g["build"]
+                out["same_game_data"] = h["data_hash"] == g["data_hash"]
+            else:
+                out["note"] = "both copies answer but they are not connected to each other yet - see each copy's status; call launch_pair again to keep waiting"
+            return out
+
+    def relaunch(self, relay=False, extra=None):
+        """Scenarios that need another config (relay, hazard): close both, start both again."""
+        res = self.launch_pair(restart=True, relay=relay, extra=extra, wait_s=60.0)
+        if not res.get("ready"):
+            raise scenarios.Blocked("could not relaunch the two copies: %s" % json.dumps(res.get("copies")))
+        return res
+
+    def close_all(self, restore=True):
+        closed = []
+        with self.lock:
+            for c in list(self.refresh()):
+                try:
+                    c.request("quit", timeout=2.0)
+                    closed.append(c.port)
+                except GameError:
+                    pass
+                c.close()
+            self.clients = []
+            time.sleep(1.0)
+            pids = [info.get("pid") for _, info in discover(self.ftl_dir)]
+            for p in self.procs:
+                if p and p.poll() is None:
+                    try:
+                        p.wait(4)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+            self.procs = []
+            # Copies we did not start ourselves (or that ignored the request), by the pid in their file.
+            for pid in pids:
+                if not pid:
+                    continue
+                try:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                    else:
+                        os.kill(int(pid), 9)
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    pass
+            for path, _ in discover(self.ftl_dir):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            self.relay_stop()
+            out = {"closed_ports": closed}
+            if restore:
+                out["config"] = self.restore_config()
+            return out
+
+
+# ---------------------------------------------------------------- background runs (long tools)
+
+class Runs:
+    def __init__(self):
+        self.runs = {}
+        self.next = 1
+        self.lock = threading.Lock()
+
+    def start(self, kind, fn):
+        with self.lock:
+            rid = "%s-%d" % (kind, self.next)
+            self.next += 1
+            run = {"id": rid, "done": threading.Event(), "result": None, "progress": [], "started": time.time()}
+            self.runs[rid] = run
+        def work():
+            try:
+                run["result"] = fn(lambda text: run["progress"].append("%5.1fs %s" % (time.time() - run["started"], text)))
+            except (ToolError, GameError, scenarios.Blocked) as e:
+                run["result"] = {"error": str(e)}
+            except Exception as e:  # noqa: BLE001
+                import traceback
+                run["result"] = {"error": "%s\n%s" % (e, traceback.format_exc(limit=6))}
+            run["done"].set()
+        threading.Thread(target=work, daemon=True).start()
+        return rid
+
+    def wait(self, rid, wait_s):
+        run = self.runs.get(rid)
+        if not run:
+            raise ToolError("no run '%s'" % rid)
+        if run["done"].wait(max(0.0, min(float(wait_s), 50.0))):
+            return run["result"]
+        return {"running": True, "run_id": rid, "seconds": round(time.time() - run["started"], 1), "progress": run["progress"][-12:],
+                "note": "still running - call run_result with this run_id to wait for it"}
+
+
+# ---------------------------------------------------------------- tools
+
+def tool(name, description, properties=None, required=None):
+    def wrap(fn):
+        TOOLS[name] = {"fn": fn, "description": description,
+                       "schema": {"type": "object", "properties": properties or {}, "required": required or [], "additionalProperties": True}}
+        return fn
+    return wrap
+
+
+TOOLS = {}
+COPY = {"type": "string", "description": "Which copy: 'host' or 'guest' (their part in the fight, once connected), or 'a' / 'b' (launch order), or a test port."}
+SESSION = None
+RUNS = Runs()
+
+ACT_HELP = (
+    "Press a control of that copy's own ship, through the function the mouse click or hotkey calls (so the guest's go to the host as real orders and the host's wait for the fair delay). "
+    "Ship numbers are the host's everywhere: 0 = the host's ship, 1 = the guest's. Rooms, doors, slots and crew ids are the numbers `state` shows. Actions and their arguments:\n"
+    "  power     system (name or number), delta (+n / -n) or set (level)    e.g. {action: power, system: shields, delta: -1}\n"
+    "  weapon    slot, on (true / false)             power a weapon on / off\n"
+    "  fire      slot, ship (target ship), room [, room2 for a beam's direction] [, autofire_toggle: true = Ctrl+click]   powers the weapon if needed, then aims it\n"
+    "  aim_clear slot                                 take a weapon's aim away\n"
+    "  autofire  on                                   the autofire button\n"
+    "  drone     slot, on\n"
+    "  door      door [, open]   or   all: true / false (open all / close all)\n"
+    "  cloak / battery                                the system's button\n"
+    "  crew_move crew (id of one of this copy's own crew), room [, square]   on the ship the crew member is aboard\n"
+    "  hack      room or system (on the opponent's ship)   or   pulse: true\n"
+    "  mind      ship, room   (or crew + owner: the room that crew member is in)\n"
+    "  teleport  mode: send | return, room (on the opponent's ship)\n"
+    "  temporal  ship, room, speed: fast | slow       (Hyperspace's temporal system)\n"
+    "  ability   crew, index                          a crew ability button\n"
+    "  luabox    system, x, y [, key] [, shift]       a script's system-box button (position relative to the box)\n"
+    "  mouse     x, y [, button: left | right] [, action: click | down | up]   raw mouse in game coordinates (1280 x 720)\n"
+    "  key       key (name, character or SDL number) [, action: press | down | up]   raw key")
+
+
+def text(obj):
+    if isinstance(obj, str):
+        return [{"type": "text", "text": obj}]
+    s = json.dumps(obj, indent=1, ensure_ascii=False)
+    if len(s) > 9000:
+        s = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    return [{"type": "text", "text": s}]
+
+
+@tool("launch_pair",
+      "Start two copies of FTL on this PC with the PvP test interface on (each on its own test port), wait until both answer and are connected to each other, "
+      "and say which is HOST and which is GUEST, with their build and game-data hashes. Writes a test pvp_config.txt (the player's own is kept and put back by close_all). "
+      "If two copies are already running it only reports them, unless restart is true. May answer 'running': then call run_result.",
+      {"restart": {"type": "boolean", "description": "Close running copies and start fresh."},
+       "relay": {"type": "boolean", "description": "Connect the two through a local relay.py (needed for the connection-loss scenarios)."},
+       "hazard": {"type": "string", "description": "The arena's environment: none (default), asteroids, sun, pulsar, nebula, storm."},
+       "via_steam": {"type": "boolean", "description": "Start the first copy through Steam (steam://rungameid) instead of running FTLGame.exe directly."},
+       "wait_s": {"type": "number", "description": "How long to wait in this call (default 40; the work goes on in the background)."}})
+def t_launch_pair(a):
+    extra = {"hazard": a["hazard"]} if a.get("hazard") and a["hazard"] != "none" else None
+    rid = RUNS.start("launch", lambda progress: SESSION.launch_pair(bool(a.get("restart")), bool(a.get("relay")), extra, bool(a.get("via_steam")), 60.0, progress))
+    return text(RUNS.wait(rid, a.get("wait_s", 40)))
+
+
+def fetch(url, accept=None, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": "ftl-pvp-test-mcp", "Cache-Control": "no-cache", **({"Accept": accept} if accept else {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - fixed https GitHub addresses
+        return r.read()
+
+
+def update_build(ftl_dir, repo=REPO):
+    """What the launcher's update step does for the 'latest' channel: the newest Hyperspace.dll of the pvp branch, checked against its sha256."""
+    if discover(ftl_dir) or SESSION.refresh():
+        raise ToolError("FTL is running - close_all first (the DLL can't be replaced while the game has it open)")
+    # Through the API by asset id: the plain download link kept serving the previous build for minutes after a new one.
+    rel = json.loads(fetch("https://api.github.com/repos/%s/releases/tags/pvp-latest?t=%d" % (repo, int(time.time()))).decode("utf-8"))
+    assets = {a["name"]: a["url"] for a in rel.get("assets", [])}
+    for need in ("version.txt", "Hyperspace.dll", "Hyperspace.dll.sha256"):
+        if need not in assets:
+            raise ToolError("the pvp-latest release has no %s yet (a build may be running: try again in a few minutes)" % need)
+    remote = fetch(assets["version.txt"], "application/octet-stream").decode("ascii", "replace").strip()
+    build_file = os.path.join(ftl_dir, "pvp_build.txt")
+    local = open(build_file).read().strip() if os.path.exists(build_file) else ""
+    out = {"release": rel.get("name"), "published": rel.get("published_at"), "build": remote, "had": local or "unknown"}
+    if remote and remote == local:
+        out["updated"] = False
+        return out
+    dll = fetch(assets["Hyperspace.dll"], "application/octet-stream", 180)
+    want = fetch(assets["Hyperspace.dll.sha256"], "application/octet-stream").decode("ascii", "replace").strip().lower()
+    got = hashlib.sha256(dll).hexdigest()
+    if got != want:
+        raise ToolError("download check failed (sha256 %s, the release says %s) - nothing was changed" % (got, want))
+    target = os.path.join(ftl_dir, "Hyperspace.dll")
+    if os.path.exists(target):
+        with open(target, "rb") as f, open(target + ".previous", "wb") as g:
+            g.write(f.read())
+    tmp = target + ".new"
+    with open(tmp, "wb") as f:
+        f.write(dll)
+    os.replace(tmp, target)
+    with open(build_file, "w") as f:
+        f.write(remote)
+    out.update({"updated": True, "bytes": len(dll), "sha256": got, "notes": (rel.get("body") or "")[:600]})
+    return out
+
+
+@tool("update_build", "Install the newest PvP test build (the rolling pvp-latest release CI makes from every push to the pvp branch) into the FTL folder, as the launcher does: "
+                      "downloads Hyperspace.dll, checks its sha256, keeps the old one as Hyperspace.dll.previous. Both copies must be closed. Says which build is installed either way.")
+def t_update_build(a):
+    return text(update_build(SESSION.ftl_dir))
+
+
+@tool("close_all", "Close both copies of FTL (and the local relay if one runs) and put the player's own pvp_config.txt back.",
+      {"keep_config": {"type": "boolean", "description": "Leave the test pvp_config.txt in place."}})
+def t_close_all(a):
+    return text(SESSION.close_all(restore=not a.get("keep_config")))
+
+
+@tool("status", "The copies that are running: test port, part (HOST / GUEST), screen (menu / hangar / game), build, connection and fight status lines.")
+def t_status(a):
+    return text({"copies": SESSION.describe(), "ftl_dir": SESSION.ftl_dir})
+
+
+@tool("state",
+      "The state of one copy: PvP info (role, build, game-data hash, fight number, buffer / jitter, problem counters, status lines) and both ships in the host's numbering "
+      "(hull, shields, reactor, systems with power / health / manned / hack / ion, rooms with oxygen and whether this player sees them, crew with id / race / room / square / hp / task / mind control / ship aboard, "
+      "weapons with charge / power / autofire / aim, drones, doors, fires, breaches, cloak, battery, hacking, mind, teleporter, clone bay, temporal, augments), projectiles in space, environment. "
+      "`section` narrows it, e.g. 'info', 'ships.0.crew', 'ships.1.weapons', 'projectiles'.",
+      {"copy": COPY, "section": {"type": "string", "description": "A dotted path into the state to return only that part."}}, ["copy"])
+def t_state(a):
+    st = SESSION.copy(a["copy"]).state()
+    st.pop("id", None)
+    for part in [p for p in str(a.get("section") or "").split(".") if p]:
+        if isinstance(st, list):
+            st = st[int(part)]
+        elif isinstance(st, dict) and part in st:
+            st = st[part]
+        else:
+            raise ToolError("no '%s' in that part of the state (keys: %s)" % (part, list(st)[:30] if isinstance(st, dict) else "a list"))
+    return text(st)
+
+
+@tool("act", ACT_HELP, {"copy": COPY, "action": {"type": "string"}}, ["copy", "action"])
+def t_act(a):
+    args = {k: v for k, v in a.items() if k not in ("copy", "action")}
+    return text(SESSION.copy(a["copy"]).act(a["action"], **args))
+
+
+@tool("console", "Run a console command in one copy, as typed into Hyperspace's console in a run (test setup): SYS <system>, WEAPON <blueprint>, DRONE <blueprint>, AUG <name>, CREW <race>, "
+                 "DAMAGESYS <system>, KILL, ... It changes that copy's own ship; the opponent's copy follows through the Loadout message.",
+      {"copy": COPY, "cmd": {"type": "string"}}, ["copy", "cmd"])
+def t_console(a):
+    return text(SESSION.copy(a["copy"]).console(a["cmd"]))
+
+
+@tool("lua", "Run Lua in one copy's Hyperspace Lua state and return what it returns (test setup and inspection). An expression gives its value. "
+             "The HOST runs the real fight: to change the fight (damage, charge, kill) run it on the host; on the guest it only changes that copy's picture until the next frame.",
+      {"copy": COPY, "code": {"type": "string"}}, ["copy", "code"])
+def t_lua(a):
+    return text(SESSION.copy(a["copy"]).lua(a["code"]).get("results"))
+
+
+@tool("screenshot", "A screenshot of one copy, read from the game's own frame (not the desktop): works when the window is covered or behind another. Returned as an image.",
+      {"copy": COPY, "scale": {"type": "integer", "description": "1 = full size (1280 x 720), 2 = half size (default 1)."},
+       "flip": {"type": "boolean", "description": "Turn the picture upside down (if screenshots come out that way on this PC)."}}, ["copy"])
+def t_screenshot(a):
+    c = SESSION.copy(a["copy"])
+    scale = int(a.get("scale") or 1)
+    for attempt in range(2):
+        ans = c.request("capture", timeout=8.0, scale=scale, flip=True if a.get("flip") else None)
+        with open(ans["path"], "rb") as f:
+            png, w, h = recompress_png(f.read())
+        if len(png) <= 900000 or scale >= 4:
+            break
+        scale *= 2  # too big to hand over: take it smaller
+    note = "%s copy (port %d), %s screen, %d x %d, file %s" % (a["copy"], c.port, ans.get("screen"), ans.get("width"), ans.get("height"), ans.get("path"))
+    return [{"type": "image", "data": base64.b64encode(png).decode("ascii"), "mimeType": "image/png"}, {"type": "text", "text": note}]
+
+
+@tool("log", "The last lines one copy wrote to pvp_netlog.txt (both copies write to the same file; this returns only that copy's). "
+             "`contains` keeps lines with that text; `from` (a byte position, the `end` of an earlier call) returns only what was written since.",
+      {"copy": COPY, "n": {"type": "integer", "description": "How many lines (default 80)."}, "contains": {"type": "string"}, "from": {"type": "integer"}}, ["copy"])
+def t_log(a):
+    ans = SESSION.copy(a["copy"]).log(n=int(a.get("n") or 80), contains=a.get("contains"), **({"from": a["from"]} if a.get("from") is not None else {}))
+    return text({"tag": ans.get("tag"), "end": ans.get("end"), "matched": ans.get("matched"), "lines": ans.get("lines")})
+
+
+@tool("compare", "Take the state of both copies and report what differs between the two screens. Ships, crew (by owner and id), weapons, drones, doors and systems are lined up in the host's numbering. "
+                 "'hard' differences are values that must be equal (hull, power, health, who is where, on which square, what is open / on / dead); 'soft' are values that move with time, beyond a tolerance for the guest's delay. "
+                 "Several samples are taken; only what differs in all of them is reported as hard (the rest is listed as seen in passing).",
+      {"samples": {"type": "integer", "description": "How many samples (default 3)."}, "interval_ms": {"type": "integer", "description": "Time between samples (default 300)."}})
+def t_compare(a):
+    h, g = SESSION.copy("host"), SESSION.copy("guest")
+    n = max(1, min(10, int(a.get("samples") or 3)))
+    results = []
+    for i in range(n):
+        results.append(cmp.compare_states(h.state(), g.state()))
+        if i + 1 < n:
+            time.sleep(max(50, int(a.get("interval_ms") or 300)) / 1000.0)
+    return text(cmp.persistent(results))
+
+
+@tool("start_fight", "Both copies start a new run (optionally with a ship blueprint each, e.g. PLAYER_SHIP_HARD, PLAYER_SHIP_HARD_2 for layout B), which starts a fight; waits until the guest shows the host's frames. "
+                     "May answer 'running': then call run_result.",
+      {"ship_host": {"type": "string"}, "ship_guest": {"type": "string"}, "wait_s": {"type": "number"}})
+def t_start_fight(a):
+    def work(progress):
+        c = scenarios.Ctx(SESSION, {}, progress)
+        hs, gs = c.start_fight(a.get("ship_host") or "", a.get("ship_guest") or "")
+        return {"fight": hs["info"].get("fight"), "host_ship": hs["ships"]["0"]["blueprint"], "guest_ship": hs["ships"]["1"]["blueprint"],
+                "guest_behind_ms": gs["info"].get("behind_ms"), "compare": cmp.compare_states(hs, gs)["summary"]}
+    return text(RUNS.wait(RUNS.start("fight", work), a.get("wait_s", 40)))
+
+
+@tool("list_scenarios", "The scripted sync tests run_scenario knows, with what each checks and which rows of DESIGN.md's checklist it covers.")
+def t_list_scenarios(a):
+    return text([{"name": n, "checks": s["summary"], "checklist": s["checklist"]} for n, s in scenarios.SCENARIOS.items()])
+
+
+@tool("run_scenario", "Run one scripted sync test on the two running copies. It starts a fresh fight, sets up what it needs (console / Lua), presses the controls through the real click paths, "
+                      "and checks three things: the two copies' states agree, the log lines DESIGN.md expects are there, and each of the host's `sync:` lines has its twin in the guest's log. "
+                      "Result: pass, fail (with the evidence) or blocked (the setup could not be made - says nothing about the sync). 'all' runs every scenario that needs no relaunch. "
+                      "May answer 'running': then call run_result.",
+      {"name": {"type": "string"}, "params": {"type": "object", "description": "Scenario parameters, e.g. {\"ship\": \"PLAYER_SHIP_HARD\"}, {\"weapons\": [\"LASER_BURST_2\"]}, {\"hazard\": \"sun\"}."},
+       "wait_s": {"type": "number", "description": "How long to wait in this call (default 40)."}}, ["name"])
+def t_run_scenario(a):
+    name, params = a["name"], a.get("params") or {}
+    def work(progress):
+        if name == "all":
+            out = []
+            for n in scenarios.SCENARIOS:
+                if n in ("link_pause_resume", "link_timeout", "hazards"):
+                    continue
+                progress("scenario " + n)
+                r = scenarios.run(SESSION, n, params, progress)
+                out.append({"name": n, "status": r["status"], "seconds": r["seconds"], "failed_steps": r.get("failed_steps"), "error": r.get("error")})
+            return {"results": out, "passed": sum(1 for r in out if r["status"] == "pass"), "failed": sum(1 for r in out if r["status"] == "fail"),
+                    "blocked": sum(1 for r in out if r["status"] == "blocked")}
+        return scenarios.run(SESSION, name, params, progress)
+    return text(RUNS.wait(RUNS.start("scenario", work), a.get("wait_s", 40)))
+
+
+@tool("run_result", "Wait for (or fetch) the result of a launch_pair / start_fight / run_scenario that answered 'running'.",
+      {"run_id": {"type": "string"}, "wait_s": {"type": "number", "description": "How long to wait in this call (default 40)."}}, ["run_id"])
+def t_run_result(a):
+    return text(RUNS.wait(a["run_id"], a.get("wait_s", 40)))
+
+
+# ---------------------------------------------------------------- MCP over stdio (JSON-RPC 2.0, one message per line)
+
+class Stdio:
+    def __init__(self, rfile, wfile):
+        self.rfile, self.wfile = rfile, wfile
+        self.wlock = threading.Lock()
+
+    def send(self, msg):
+        data = (json.dumps(msg, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+        with self.wlock:
+            self.wfile.write(data)
+            self.wfile.flush()
+
+    def result(self, rid, result):
+        self.send({"jsonrpc": "2.0", "id": rid, "result": result})
+
+    def error(self, rid, code, message):
+        self.send({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
+
+
+def call_tool(io, rid, params):
+    name = params.get("name")
+    args = params.get("arguments") or {}
+    t = TOOLS.get(name)
+    if not t:
+        io.error(rid, -32602, "Unknown tool: %s" % name)
+        return
+    try:
+        missing = [k for k in t["schema"]["required"] if k not in args]
+        if missing:
+            raise ToolError("missing argument(s): %s" % ", ".join(missing))
+        io.result(rid, {"content": t["fn"](args), "isError": False})
+    except (ToolError, GameError, scenarios.Blocked) as e:
+        io.result(rid, {"content": [{"type": "text", "text": "Error: %s" % e}], "isError": True})
+    except Exception as e:  # noqa: BLE001 - a tool must never take the server down
+        import traceback
+        log(traceback.format_exc())
+        io.result(rid, {"content": [{"type": "text", "text": "Error: %s: %s" % (type(e).__name__, e)}], "isError": True})
+
+
+def serve(io):
+    while True:
+        line = io.rfile.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line.decode("utf-8"))
+        except ValueError:
+            io.error(None, -32700, "Parse error")
+            continue
+        if isinstance(msg, list):
+            io.error(None, -32600, "Batches are not supported")
+            continue
+        method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        if method is None:
+            continue  # a response to something we never asked
+        if rid is None:
+            continue  # notifications (initialized, cancelled ...): nothing to do
+        if method == "initialize":
+            want = params.get("protocolVersion")
+            io.result(rid, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0], "capabilities": {"tools": {"listChanged": False}},
+                            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                            "instructions": "Tests the FTL PvP mod's sync by talking to two copies of the game directly. Start with launch_pair, then run_scenario (list_scenarios names them) "
+                                            "or state / act / compare / log / screenshot by hand. Ship numbers are the host's: 0 = the host's ship, 1 = the guest's. Finish with close_all."})
+        elif method == "ping":
+            io.result(rid, {})
+        elif method == "tools/list":
+            io.result(rid, {"tools": [{"name": n, "description": t["description"], "inputSchema": t["schema"]} for n, t in TOOLS.items()]})
+        elif method == "tools/call":
+            # On its own thread: a long tool must not stop the server answering pings.
+            threading.Thread(target=call_tool, args=(io, rid, params), daemon=True).start()
+        elif method in ("resources/list", "prompts/list", "resources/templates/list"):
+            io.result(rid, {method.split("/")[0]: []} if method != "resources/templates/list" else {"resourceTemplates": []})
+        else:
+            io.error(rid, -32601, "Method not found: %s" % method)
+
+
+def main():
+    global SESSION
+    ap = argparse.ArgumentParser(description="FTL PvP test MCP server (stdio)")
+    ap.add_argument("--ftl-dir", default=os.environ.get("FTL_PVP_DIR", ""), help="the folder FTLGame.exe is in")
+    ap.add_argument("--launch-cmd", default=os.environ.get("FTL_PVP_LAUNCH_CMD", ""), help="(tests) JSON list: the command that starts one copy")
+    args = ap.parse_args()
+    ftl_dir = args.ftl_dir
+    if not ftl_dir:
+        for d in DEFAULT_DIRS:
+            if os.path.exists(os.path.join(d, "FTLGame.exe")):
+                ftl_dir = d
+                break
+    if not ftl_dir:
+        ftl_dir = os.getcwd()
+        log("no --ftl-dir given and FTL not found in the usual Steam folders; using", ftl_dir)
+    SESSION = Session(os.path.abspath(ftl_dir), json.loads(args.launch_cmd) if args.launch_cmd else None)
+    log("serving; FTL folder:", SESSION.ftl_dir)
+    io = Stdio(sys.stdin.buffer, sys.stdout.buffer)
+    try:
+        serve(io)
+    finally:
+        # The desktop app closed us: leave no relay behind (the games stay up unless close_all was called).
+        SESSION.relay_stop()
+
+
+if __name__ == "__main__":
+    main()
