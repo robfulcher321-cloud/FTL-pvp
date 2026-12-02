@@ -4,15 +4,20 @@ Work-in-progress real-time multiplayer (1v1) for FTL: Faster Than Light, built
 on a fork of FTL: Hyperspace. See [DESIGN.md](DESIGN.md) for how it works and
 the milestone plan.
 
-**Current state (0.9.4):** two copies connect (same PC, LAN, through Steam's
-networking or through a relay server), verify versions and mods, and starting
-a new run in both drops you into a 1v1 fight. One copy (the host) runs the
-fight; the other (the guest) sends its player's clicks and plays the fight
-back a jitter buffer later, frame by frame. See the Status table in
-[DESIGN.md](DESIGN.md) for exactly what has been seen working (the basic
-fight, artillery, drones, boarding, up to 0.8.5), what is written but
-untested (everything since, including internet play) and what isn't done,
-and its checklist for the next test session.
+**Current state (0.10.0):** two copies connect (same PC, LAN, through Steam's
+networking or through a relay server), verify versions and mods (by what is
+in `ftl.dat`, not its bytes), and starting a new run in both drops you into
+a 1v1 fight. One copy (the host) runs the fight; the other (the guest) sends
+its player's clicks and plays the fight back a jitter buffer later, frame by
+frame. A dropped connection pauses both games and the fight resumes.
+
+Every mechanic of FTL / Hyperspace / Multiverse 5.5.1 has its place in the
+sync: [INVENTORY.md](INVENTORY.md) lists them entry by entry (generated and
+checked by `pvp/tools/inventory.py`). **In code** - the Status table in
+[DESIGN.md](DESIGN.md) says what has actually been seen working in a fight
+(the basic fight, artillery, drones, boarding, up to 0.8.5) and what is
+written but untested (everything since), with a checklist for the next test
+session.
 
 Checking a test: `python pvp/tools/sync_report.py pvp_netlog.txt` compares what
 the two copies logged.

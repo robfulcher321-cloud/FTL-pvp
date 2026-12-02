@@ -932,11 +932,12 @@ namespace
         std::vector<ErosionState> erosion; // rooms being eroded (Hyperspace's erosion effect)
         std::vector<LuaObj> lua;           // scripts' per-object tables that hold anything (see "Lua state")
         // 0.10: the rest of what a system box, a weapon box and the reactor show.
-        struct SysMore { int cap = 1000, loss = 0, divide = 1; float lockT = 0.f, lockGoal = 0.f; };
+        struct SysMore { int cap = 1000, loss = 0, divide = 1, bonus = 0, battery = 0; float lockT = 0.f, lockGoal = 0.f; };
         std::vector<SysMore> sysMore;      // per system, same order: power limits (events, hazards, scripts), ion lock timer
         std::vector<std::pair<int, int>> weaponCharge; // per weapon: stored charges (charge weapons), boost level (chain weapons)
         int reactor = 0, pmCap = 1000, pmLoss = 0, pmDivide = 1, pmHacked = 0, pmBattery = 0, pmBatteryMax = 0;
         float cloakT = 0.f, cloakGoal = 0.f, batteryT = 0.f, batteryGoal = 0.f;
+        std::vector<std::pair<int, int>> doorMore; // per door: health, flags (bits 0-1 hacked level, 4 ioned, 8 held open by a fight / a crew member passing)
     };
 
     // Systems travel in vSystemList order. A ship can have several systems
@@ -1278,7 +1279,7 @@ namespace
         w.U8(Clamp8((int)systems.size()));
         for (ShipSystem *sys : systems)
             w.U16((uint16_t)std::max(0, std::min(1000, sys->iTempPowerCap))).U8(Clamp8(sys->iTempPowerLoss)).U8(Clamp8(sys->iTempDividePower))
-             .U16(U16x(sys->lockTimer.currTime, 100.f)).U16(U16x(sys->lockTimer.currGoal, 100.f));
+             .U16(U16x(sys->lockTimer.currTime, 100.f)).U16(U16x(sys->lockTimer.currGoal, 100.f)).U8(Clamp8(sys->iBonusPower)).U8(Clamp8(sys->iBatteryPower));
         w.U8(Clamp8(nw));
         for (int i = 0; i < nw; ++i)
         {
@@ -1292,6 +1293,12 @@ namespace
         WF32(w, me->cloakSystem ? me->cloakSystem->timer.currGoal : 0.f);
         WF32(w, me->batterySystem ? me->batterySystem->timer.currTime : 0.f);
         WF32(w, me->batterySystem ? me->batterySystem->timer.currGoal : 0.f);
+        w.U8(Clamp8((int)doors.size()));
+        for (size_t i = 0; i < doors.size() && i < 255; ++i)
+        {
+            Door *d = doors[i];
+            w.U8(Clamp8(d ? d->health : 0)).U8((uint8_t)(d ? ((d->iHacked & 3) | (d->bIoned ? 4 : 0) | (d->bFakeOpen ? 8 : 0)) : 0));
+        }
     }
 
     void ReadShipState(pvp::Reader &r, ShipStateData &s)
@@ -1397,12 +1404,14 @@ namespace
         s.sysMore.resize(r.U8());
         for (ShipStateData::SysMore &m : s.sysMore)
         {
-            m.cap = r.U16(); m.loss = r.U8(); m.divide = r.U8(); m.lockT = r.U16() / 100.f; m.lockGoal = r.U16() / 100.f;
+            m.cap = r.U16(); m.loss = r.U8(); m.divide = r.U8(); m.lockT = r.U16() / 100.f; m.lockGoal = r.U16() / 100.f; m.bonus = r.U8(); m.battery = r.U8();
         }
         s.weaponCharge.resize(r.U8());
         for (std::pair<int, int> &wc : s.weaponCharge) { wc.first = r.U8(); wc.second = r.U8(); }
         s.reactor = r.U8(); s.pmCap = r.U16(); s.pmLoss = r.U8(); s.pmDivide = r.U8(); s.pmHacked = r.U8(); s.pmBattery = r.U8(); s.pmBatteryMax = r.U8();
         s.cloakT = RF32(r); s.cloakGoal = RF32(r); s.batteryT = RF32(r); s.batteryGoal = RF32(r);
+        s.doorMore.resize(r.U8());
+        for (std::pair<int, int> &dm : s.doorMore) { dm.first = r.U8(); dm.second = r.U8(); }
     }
 
     bool g_fireFallbackLogged = false;
@@ -2295,6 +2304,9 @@ namespace
             sys->iTempDividePower = std::max(1, m.divide);
             sys->lockTimer.currTime = m.lockT;
             sys->lockTimer.currGoal = m.lockGoal;
+            // Bars that aren't the reactor's: Zoltan / augment bonus power, battery power.
+            // (Our own ship's while clicks are still on their way: left as our copy has them.)
+            if (shipId != 0 || controls) { sys->iBonusPower = m.bonus; sys->iBatteryPower = m.battery; }
         }
         if (ws)
             for (size_t i = 0; i < ws->size() && i < s.weaponCharge.size(); ++i)
@@ -2325,6 +2337,17 @@ namespace
             else if (controls && !s.batteryOn && bs->bTurnedOn) bs->bTurnedOn = false;
             if (bs->bTurnedOn && s.batteryOn) { bs->timer.currTime = s.batteryT; bs->timer.currGoal = s.batteryGoal; }
         }
+        // Doors: health (boarders breaking them), hacked, ioned, held open.
+        if (doors.size() == s.doorMore.size())
+            for (size_t i = 0; i < doors.size(); ++i)
+            {
+                Door *d = doors[i];
+                if (!d) continue;
+                d->health = s.doorMore[i].first;
+                d->iHacked = s.doorMore[i].second & 3;
+                d->bIoned = (s.doorMore[i].second & 4) != 0;
+                d->bFakeOpen = (s.doorMore[i].second & 8) != 0;
+            }
     }
 
     // ------------------------------------------------------------ loadout
