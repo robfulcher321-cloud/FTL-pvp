@@ -42,12 +42,15 @@
 #include "System_Extend.h"
 #include "CustomAugments.h"
 #include "CustomLockdowns.h"
+#include "Room_Extend.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <set>
@@ -412,6 +415,177 @@ namespace
         return ship && std::find(ship->vCrewList.begin(), ship->vCrewList.end(), c) != ship->vCrewList.end();
     }
 
+
+    // ------------------------------------------------------------ Lua state
+    //
+    // Hyperspace gives scripts one table per game object (`obj.table`, kept in
+    // Lua's registry under the object's address: ships, systems, rooms, crew,
+    // weapons, space drones). Multiverse's scripts keep what they know about a
+    // fight there (usually through `userdata_table(obj, "mods.x.y")`, a table
+    // inside that table). The host's scripts run the real fight, so the plain
+    // values in those tables (booleans, numbers, strings, tables of them) are
+    // state like any other: sent every frame, written over the guest's.
+    // Functions, userdata and anything deeper than LUA_DEPTH stay local.
+    const int LUA_DEPTH = 3, LUA_MAX_ENTRIES = 400, LUA_MAX_STR = 96;
+    enum : uint8_t { LV_BOOL = 1, LV_INT = 2, LV_STR = 3, LV_TABLE = 4, LV_NUM = 5 };
+    struct LuaVal
+    {
+        uint8_t type = 0;
+        bool b = false;
+        int64_t i = 0;
+        double n = 0.0;
+        std::string s;
+        std::map<std::string, LuaVal> t; // key: 's' + string key, or 'i' + integer key in decimal
+        bool operator==(const LuaVal &o) const { return type == o.type && b == o.b && i == o.i && n == o.n && s == o.s && t == o.t; }
+    };
+    enum : uint8_t { LO_SHIP = 1, LO_SYSTEM = 2, LO_ROOM = 3, LO_WEAPON = 4, LO_DRONE = 5, LO_CREW = 6 };
+    struct LuaObj { uint8_t kind = 0, owner = 0; uint16_t index = 0; LuaVal val; };
+
+    lua_State *LuaState()
+    {
+        LuaScriptInit *ctx = G_->getLuaContext();
+        return ctx ? ctx->GetLua() : nullptr;
+    }
+
+    // The table on top of the stack -> `out` (plain values only). False if nothing plain is in it.
+    bool LuaReadTable(lua_State *L, LuaVal &out, int depth, int &budget)
+    {
+        out.type = LV_TABLE;
+        int t = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, t) != 0)
+        {
+            std::string key;
+            int kt = lua_type(L, -2);
+            if (kt == LUA_TSTRING) { size_t len = 0; const char *k = lua_tolstring(L, -2, &len); if (len <= (size_t)LUA_MAX_STR) key = "s" + std::string(k, len); }
+            else if (kt == LUA_TNUMBER && lua_isinteger(L, -2)) key = "i" + std::to_string((long long)lua_tointeger(L, -2));
+            if (!key.empty() && budget > 0)
+            {
+                LuaVal v;
+                int vt = lua_type(L, -1);
+                if (vt == LUA_TBOOLEAN) { v.type = LV_BOOL; v.b = lua_toboolean(L, -1) != 0; }
+                else if (vt == LUA_TNUMBER && lua_isinteger(L, -1)) { v.type = LV_INT; v.i = (int64_t)lua_tointeger(L, -1); }
+                else if (vt == LUA_TNUMBER) { v.type = LV_NUM; v.n = (double)lua_tonumber(L, -1); }
+                else if (vt == LUA_TSTRING) { size_t len = 0; const char *sv = lua_tolstring(L, -1, &len); if (len <= (size_t)LUA_MAX_STR) { v.type = LV_STR; v.s.assign(sv, len); } }
+                else if (vt == LUA_TTABLE && depth < LUA_DEPTH && lua_checkstack(L, 6)) { if (!LuaReadTable(L, v, depth + 1, budget)) v.type = 0; }
+                if (v.type) { --budget; out.t[key] = v; }
+            }
+            lua_pop(L, 1);
+        }
+        return !out.t.empty();
+    }
+
+    // Host: `obj`'s table, if it holds anything plain.
+    bool LuaCapture(void *obj, LuaVal &out, int &budget)
+    {
+        lua_State *L = LuaState();
+        if (!L || !obj || budget <= 0 || !lua_checkstack(L, 8)) return false;
+        int top = lua_gettop(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, obj);
+        bool any = lua_istable(L, -1) && LuaReadTable(L, out, 1, budget);
+        lua_settop(L, top);
+        return any;
+    }
+
+    void LuaWriteVal(pvp::Writer &w, const LuaVal &v)
+    {
+        w.U8(v.type);
+        if (v.type == LV_BOOL) w.U8(v.b ? 1 : 0);
+        else if (v.type == LV_INT) w.U64((uint64_t)v.i);
+        else if (v.type == LV_NUM) { uint64_t bits = 0; memcpy(&bits, &v.n, 8); w.U64(bits); }
+        else if (v.type == LV_STR) w.Str(v.s);
+        else if (v.type == LV_TABLE)
+        {
+            w.U8(Clamp8((int)v.t.size()));
+            size_t k = 0;
+            for (const auto &kv : v.t) { if (k++ >= 255) break; w.Str(kv.first); LuaWriteVal(w, kv.second); }
+        }
+    }
+
+    bool LuaReadVal(pvp::Reader &r, LuaVal &v, int depth)
+    {
+        v.type = r.U8();
+        if (v.type == LV_BOOL) v.b = r.U8() != 0;
+        else if (v.type == LV_INT) v.i = (int64_t)r.U64();
+        else if (v.type == LV_NUM) { uint64_t bits = r.U64(); memcpy(&v.n, &bits, 8); }
+        else if (v.type == LV_STR) v.s = r.Str();
+        else if (v.type == LV_TABLE && depth <= LUA_DEPTH)
+        {
+            int n = r.U8();
+            for (int k = 0; k < n && r.Ok(); ++k)
+            {
+                std::string key = r.Str();
+                LuaVal child;
+                if (!LuaReadVal(r, child, depth + 1)) return false;
+                v.t[key] = child;
+            }
+        }
+        else return false;
+        return r.Ok();
+    }
+
+    void LuaPushKey(lua_State *L, const std::string &key)
+    {
+        if (key[0] == 'i') lua_pushinteger(L, (lua_Integer)std::strtoll(key.c_str() + 1, nullptr, 10));
+        else lua_pushlstring(L, key.data() + 1, key.size() - 1);
+    }
+
+    // Guest: the table on top of the stack gets the host's plain values; plain
+    // values the host's table doesn't have are removed; everything that isn't
+    // plain (functions, userdata, deeper tables) is left as it is.
+    void LuaApplyTable(lua_State *L, const LuaVal &want, int depth)
+    {
+        if (!lua_checkstack(L, 8)) return;
+        int t = lua_gettop(L);
+        std::vector<std::string> drop;
+        lua_pushnil(L);
+        while (lua_next(L, t) != 0)
+        {
+            std::string key;
+            int kt = lua_type(L, -2);
+            if (kt == LUA_TSTRING) { size_t len = 0; const char *k = lua_tolstring(L, -2, &len); key = "s" + std::string(k, len); }
+            else if (kt == LUA_TNUMBER && lua_isinteger(L, -2)) key = "i" + std::to_string((long long)lua_tointeger(L, -2));
+            int vt = lua_type(L, -1);
+            bool plain = vt == LUA_TBOOLEAN || vt == LUA_TNUMBER || vt == LUA_TSTRING;
+            if (!key.empty() && plain && key.size() <= (size_t)LUA_MAX_STR + 1 && !want.t.count(key)) drop.push_back(key);
+            lua_pop(L, 1);
+        }
+        for (const std::string &key : drop) { LuaPushKey(L, key); lua_pushnil(L); lua_rawset(L, t); }
+        for (const auto &kv : want.t)
+        {
+            const LuaVal &v = kv.second;
+            if (kv.first.empty()) continue;
+            LuaPushKey(L, kv.first);
+            if (v.type == LV_BOOL) lua_pushboolean(L, v.b ? 1 : 0);
+            else if (v.type == LV_INT) lua_pushinteger(L, (lua_Integer)v.i);
+            else if (v.type == LV_NUM) lua_pushnumber(L, (lua_Number)v.n);
+            else if (v.type == LV_STR) lua_pushlstring(L, v.s.data(), v.s.size());
+            else if (v.type == LV_TABLE && depth < LUA_DEPTH)
+            {
+                lua_pushvalue(L, -1);
+                lua_rawget(L, t);
+                if (!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); }
+                LuaApplyTable(L, v, depth + 1);
+            }
+            else { lua_pop(L, 1); continue; }
+            lua_rawset(L, t);
+        }
+        lua_settop(L, t);
+    }
+
+    void LuaApply(void *obj, const LuaVal &want)
+    {
+        lua_State *L = LuaState();
+        if (!L || !obj || !lua_checkstack(L, 8)) return;
+        int top = lua_gettop(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, obj);
+        if (lua_istable(L, -1)) LuaApplyTable(L, want, 1);
+        lua_settop(L, top);
+    }
+
+    bool g_luaTruncNoted = false;
+    int g_luaNoted = 0;
+
     // ------------------------------------------------------------ ship state
     //
     // Per ship: I32 hull, I32 maxHull
@@ -437,6 +611,7 @@ namespace
     };
     struct WeaponState { bool powered, autofire; float cd, cdMax; };
     struct FireSq { int x, y, strength; };
+    struct ErosionState { int room; float timer, speed, repairMult, amount; bool anim; };
 
     struct ShipStateData
     {
@@ -467,6 +642,8 @@ namespace
         std::vector<uint16_t> cloneWaiting; // dead crew of this ship the clone bay will bring back
         bool hasTemporal = false, tempOn = false, tempSpeed = false;
         int tempRoom = -1, tempShip = -1, tempStrength = 0;
+        std::vector<ErosionState> erosion; // rooms being eroded (Hyperspace's erosion effect)
+        std::vector<LuaObj> lua;           // scripts' per-object tables that hold anything (see "Lua state")
     };
 
     // Systems travel in vSystemList order. A ship can have several systems
@@ -707,6 +884,50 @@ namespace
                     if (in->ship.vRoomList[i] == ts->currentRoom) { room = (int)i; break; }
             w.U8(ts->bTurnedOn ? 1 : 0).U8(ts->isSpeeding ? 1 : 0).U8((uint8_t)(int8_t)room).U8((uint8_t)(int8_t)ts->currentShipId).U8(Clamp8(ts->dilationStrength));
         }
+
+        // Room effects (Hyperspace's Room_Extend): erosion per room.
+        std::vector<ErosionState> er;
+        for (size_t i = 0; i < me->ship.vRoomList.size() && i < 255 && er.size() < 255; ++i)
+        {
+            Room_Extend *rx = me->ship.vRoomList[i] ? RM_EX(me->ship.vRoomList[i]) : nullptr;
+            if (rx && rx->erosion.timer > 0.f)
+                er.push_back(ErosionState{(int)i, rx->erosion.timer, rx->erosion.speed, rx->erosion.systemRepairMultiplier, rx->erosion.amount, rx->erosion.anim != nullptr});
+        }
+        w.U8((uint8_t)er.size());
+        for (const ErosionState &e : er)
+            w.U8((uint8_t)e.room).U16(U16x(e.timer, 100.f)).U16(U16x(e.speed, 1000.f)).U8(Clamp8((int)std::lround(e.repairMult * 100.f))).U16(U16x(e.amount, 10.f)).U8(e.anim ? 1 : 0);
+
+        // Scripts' state: the Lua table of the ship, each system, room, weapon,
+        // space drone and crew member aboard, where it holds anything plain.
+        std::vector<LuaObj> lua;
+        int budget = LUA_MAX_ENTRIES;
+        auto capture = [&](uint8_t kind, uint8_t owner, size_t index, void *obj)
+        {
+            LuaObj o;
+            if (lua.size() >= 255 || !LuaCapture(obj, o.val, budget)) return;
+            o.kind = kind; o.owner = owner; o.index = (uint16_t)index;
+            lua.push_back(o);
+        };
+        capture(LO_SHIP, 0, 0, me);
+        for (size_t i = 0; i < systems.size(); ++i) capture(LO_SYSTEM, 0, i, systems[i]);
+        for (size_t i = 0; i < me->ship.vRoomList.size(); ++i) capture(LO_ROOM, 0, i, me->ship.vRoomList[i]);
+        for (int i = 0; i < nw; ++i) capture(LO_WEAPON, 0, (size_t)i, (*ws)[i]);
+        for (size_t i = 0; i < nd; ++i)
+            if (ds->drones[i] && !IsCrewDroneType(ds->drones[i]->type)) capture(LO_DRONE, 0, i, static_cast<SpaceDrone*>(ds->drones[i]));
+        for (size_t ci = 0; ci < crew.size() && ci < 255; ++ci)
+            if (!crew[ci].c->IsDrone()) capture(LO_CREW, (uint8_t)crew[ci].c->iShipId, crew[ci].id, crew[ci].c);
+        if (budget <= 0 && !g_luaTruncNoted)
+        {
+            g_luaTruncNoted = true;
+            Net().Note("host: ship " + std::to_string(shipId) + "'s scripts keep more than " + std::to_string(LUA_MAX_ENTRIES) + " values in their object tables - the rest isn't sent");
+        }
+        w.U8((uint8_t)lua.size());
+        for (const LuaObj &o : lua) { w.U8(o.kind).U8(o.owner).U16(o.index); LuaWriteVal(w, o.val); }
+        if (!lua.empty() && g_luaNoted < 4)
+        {
+            ++g_luaNoted;
+            Net().Note("host: ship " + std::to_string(shipId) + " sends script state for " + std::to_string(lua.size()) + " object(s), " + std::to_string(LUA_MAX_ENTRIES - budget) + " value(s)");
+        }
     }
 
     void ReadShipState(pvp::Reader &r, ShipStateData &s)
@@ -796,6 +1017,17 @@ namespace
             s.tempOn = r.U8() != 0; s.tempSpeed = r.U8() != 0;
             s.tempRoom = (int8_t)r.U8(); s.tempShip = (int8_t)r.U8(); s.tempStrength = r.U8();
         }
+        s.erosion.resize(r.U8());
+        for (ErosionState &e : s.erosion)
+        {
+            e.room = r.U8(); e.timer = r.U16() / 100.f; e.speed = r.U16() / 1000.f; e.repairMult = r.U8() / 100.f; e.amount = r.U16() / 10.f; e.anim = r.U8() != 0;
+        }
+        s.lua.resize(r.U8());
+        for (LuaObj &o : s.lua)
+        {
+            o.kind = r.U8(); o.owner = r.U8(); o.index = r.U16();
+            if (!LuaReadVal(r, o.val, 1) || o.val.type != LV_TABLE) { s.lua.clear(); r.Fail(); return; }
+        }
     }
 
     bool g_fireFallbackLogged = false;
@@ -831,6 +1063,83 @@ namespace
                 snprintf(b, sizeof(b), "guest: the host has a fire on grid square %d,%d and our copy of the ship has no such square", fires[i].x, fires[i].y);
                 Net().Note(b);
             }
+    }
+
+    // Guest: the same rooms erode as on the host, as far and as fast. Our own
+    // copies of weapons never start an erosion (their custom damage is
+    // stripped), so this is the only way one starts or ends here.
+    std::set<int> g_erosionNoted;
+    void ApplyErosion(ShipManager *ship, int shipId, const std::vector<ErosionState> &want)
+    {
+        for (size_t i = 0; i < ship->ship.vRoomList.size(); ++i)
+        {
+            Room *room = ship->ship.vRoomList[i];
+            Room_Extend *rx = room ? RM_EX(room) : nullptr;
+            if (!rx) continue;
+            const ErosionState *e = nullptr;
+            for (const ErosionState &w : want) if (w.room == (int)i) { e = &w; break; }
+            if (!e)
+            {
+                if (rx->erosion.timer > 0.f || rx->erosion.anim) rx->StopErosion();
+                continue;
+            }
+            bool starting = rx->erosion.timer <= 0.f;
+            rx->erosion.timer = e->timer;
+            rx->erosion.speed = e->speed;
+            rx->erosion.systemRepairMultiplier = e->repairMult;
+            rx->erosion.amount = e->amount;
+            // The look: the animation of the default erosion effect (a weapon's
+            // own erosion animation isn't known here; see DESIGN.md).
+            if (e->anim && !rx->erosion.anim && ErosionEffect::defaultErosionEffect.animation)
+                rx->erosion.anim = new RoomAnim(*ErosionEffect::defaultErosionEffect.animation, room);
+            if (starting && g_erosionNoted.insert(shipId * 1000 + (int)i).second)
+                Net().Note("room: guest ship " + std::to_string(shipId) + " room " + std::to_string(i) + " erodes on the host - same here");
+        }
+    }
+
+    // Guest: the scripts' object tables hold what the host's hold. An object
+    // the host listed before and no longer lists has an empty table there.
+    std::map<uint32_t, LuaVal> g_luaApplied[2]; // per local ship: (kind, owner, index) -> what we last wrote
+    void ApplyLua(ShipManager *ship, int shipId, const ShipStateData &s)
+    {
+        std::map<uint32_t, LuaVal> &applied = g_luaApplied[shipId & 1];
+        if (s.lua.empty() && applied.empty()) return;
+        auto resolve = [&](uint8_t kind, uint8_t owner, uint16_t index) -> void *
+        {
+            if (kind == LO_SHIP) return ship;
+            if (kind == LO_SYSTEM) { size_t k = 0; for (ShipSystem *sys : ship->vSystemList) if (sys && k++ == index) return sys; return nullptr; }
+            if (kind == LO_ROOM) return index < ship->ship.vRoomList.size() ? ship->ship.vRoomList[index] : nullptr;
+            if (kind == LO_WEAPON) return WeaponAt(ship, index < ARTILLERY_BASE ? index : -1);
+            if (kind == LO_DRONE)
+            {
+                DroneSystem *ds = ship->droneSystem;
+                Drone *d = ds && index < ds->drones.size() ? ds->drones[index] : nullptr;
+                return d && !IsCrewDroneType(d->type) ? static_cast<SpaceDrone*>(d) : nullptr;
+            }
+            if (kind == LO_CREW)
+            {
+                CrewMember *c = IdsFor(Mirror(owner) & 1).Find(index);
+                return c && CrewOnShip(shipId, c) && !c->IsDrone() ? c : nullptr;
+            }
+            return nullptr;
+        };
+        std::map<uint32_t, LuaVal> now;
+        for (const LuaObj &o : s.lua) now[((uint32_t)o.kind << 24) | ((uint32_t)o.owner << 16) | o.index] = o.val;
+        for (const auto &kv : applied)
+            if (!now.count(kv.first))
+            {
+                LuaVal empty;
+                empty.type = LV_TABLE;
+                if (void *obj = resolve((uint8_t)(kv.first >> 24), (uint8_t)(kv.first >> 16), (uint16_t)kv.first)) LuaApply(obj, empty);
+            }
+        for (const auto &kv : now)
+            if (void *obj = resolve((uint8_t)(kv.first >> 24), (uint8_t)(kv.first >> 16), (uint16_t)kv.first)) LuaApply(obj, kv.second);
+        if (!now.empty() && applied.empty() && g_luaNoted < 4)
+        {
+            ++g_luaNoted;
+            Net().Note("lua: guest ship " + std::to_string(shipId) + " takes the host's script state for " + std::to_string(now.size()) + " object(s)");
+        }
+        applied.swap(now);
     }
 
     void ApplyBreaches(ShipManager *ship, const std::vector<Point> &want)
@@ -995,6 +1304,22 @@ namespace
 
     void GuestWriteCrew(CrewMember *c, ShipManager *ship, const RemoteCrew &rc, const ShipStateData *b, float alpha)
     {
+        // The host's is another race now (an ability or effect transformed
+        // it): transform ours the same way, through Hyperspace's own call.
+        if (!c->IsDrone() && !rc.species.empty() && rc.species != c->species)
+        {
+            std::string was = c->species;
+            CrewMember_Extend *tex = CM_EX(c);
+            static std::set<std::pair<CrewMember*, std::string>> failed;
+            if (tex && !failed.count(std::make_pair(c, rc.species)))
+            {
+                g_applyingState = true;
+                bool ok = tex->TransformRace(rc.species);
+                g_applyingState = false;
+                if (!ok || c->species != rc.species) { failed.insert(std::make_pair(c, rc.species)); ++g_crewProblems; }
+                Net().Note("crew: guest's #" + std::to_string(rc.id) + " " + was + " is a " + rc.species + " on the host - " + (c->species == rc.species ? "transformed here" : "COULDN'T TRANSFORM OURS"));
+            }
+        }
         if (!c->IsDrone()) DressCrew(c, rc);
         c->health.second = rc.maxHealth;
         c->health.first = rc.health;
@@ -1471,6 +1796,8 @@ namespace
 
         ApplyFires(ship, s.fires);
         ApplyBreaches(ship, s.breaches);
+        ApplyErosion(ship, shipId, s.erosion);
+        ApplyLua(ship, shipId, s);
 
         std::vector<ProjectileFactory*> *ws = Weapons(ship);
         if (ws)
@@ -1694,7 +2021,8 @@ namespace
 
     //   EV_LOCK  a room was locked down with crystals (Ship::LockdownRoom): U8 ship, U8 room, pt where the shards start,
     //            and the lockdown's definition: I32 duration x100, I32 health, U32 colour rgba, U8 canDilate, Str animations (comma separated)
-    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5, EV_LOCK = 6 };
+    //   EV_CREWFX a one-off crew animation: U8 owner, U16 crew id, U8 what (1 = beaming out: CrewMember::StartTeleport)
+    enum : uint8_t { EV_FIRE = 1, EV_CM = 2, EV_DA = 3, EV_SPAWN = 4, EV_POWER = 5, EV_LOCK = 6, EV_CREWFX = 7 };
     enum : uint8_t { PK_SHOT = 0, PK_BEAM = 1, PK_BOMB = 2 };
 
     struct EvProj { uint32_t id = 0; int kind = PK_SHOT; Pointf t1, t2; float entryAngle = -1.f; };
@@ -1752,7 +2080,7 @@ namespace
             WPt(w, ClampPt(e.start)); WPt(w, ClampPt(e.finish)); WPt(w, ClampPt(e.point));
             w.I32((int32_t)std::lround(e.heading * 100.f)).I32((int32_t)std::lround(e.entryAngle * 100.f));
         }
-        else if (e.kind == EV_POWER)
+        else if (e.kind == EV_POWER || e.kind == EV_CREWFX)
         {
             w.U8((uint8_t)e.ship).U16((uint16_t)e.id).U8((uint8_t)e.idx);
         }
@@ -1797,7 +2125,7 @@ namespace
             e.start = RPt(r); e.finish = RPt(r); e.point = RPt(r);
             e.heading = r.I32() / 100.f; e.entryAngle = r.I32() / 100.f;
         }
-        else if (e.kind == EV_POWER)
+        else if (e.kind == EV_POWER || e.kind == EV_CREWFX)
         {
             e.ship = r.U8(); e.id = r.U16(); e.idx = r.U8();
         }
@@ -2825,6 +3153,16 @@ namespace
         SafeDamage(p->damage);
         if (Projectile_Extend *ex = PR_EX(p)) ex->customDamage.Clear();
         g_ghosts.push_back(Ghost{p, e.id, nullptr, KindOfType(e.type), true, false, pvp::NowMs()});
+        // A drone's shot: FTL plays the weapon's launch sound when the drone
+        // fires, and our drones don't fire (the shot is this copy).
+        ShipManager *ownerShip = (owner == 0 || owner == 1) ? G_->GetShipManager(owner) : nullptr;
+        if (bp && !bp->effects.launchSounds.empty() && ownerShip && ownerShip->droneSystem)
+            for (Drone *d : ownerShip->droneSystem->drones)
+                if (d && d->deployed && d->blueprint && d->blueprint->weaponBlueprint == e.weapon)
+                {
+                    G_->GetSoundControl()->PlaySoundMix(bp->effects.launchSounds[random32() % bp->effects.launchSounds.size()], -1.f, false);
+                    break;
+                }
         ++g_shotsFired;
         if (g_spawnsLogged < 200)
         {
@@ -3099,6 +3437,23 @@ namespace
         g_applyingState = false;
     }
 
+    // The host's crew member started beaming out: the same animation here
+    // (it only animates: status and the teleport strip, FTLGame.exe 0x472d40).
+    // The crew member changes ship when the host's state lists it there.
+    void GuestCrewFx(const Ev &e)
+    {
+        int owner = Mirror(e.ship) & 1;
+        CrewMember *c = IdsFor(owner).Find((uint16_t)e.id);
+        bool there = c && (CrewOnShip(0, c) || CrewOnShip(1, c)) && !c->bDead;
+        char buf[160];
+        snprintf(buf, sizeof(buf), "sync: guest ship %d crewfx %u beamout = %d", e.ship, e.id, there ? 1 : 0);
+        Net().Note(buf);
+        if (!there || e.idx != 1) return;
+        g_applyingState = true;
+        c->StartTeleport();
+        g_applyingState = false;
+    }
+
     // Guest, before FTL's update: catch what the player queued this frame.
     // A room is locked down on the host: the same lockdown here, through the
     // same call, with the host's definition (how long, how strong, its look).
@@ -3172,6 +3527,7 @@ namespace
                     else if (e.kind == EV_SPAWN) GuestSpawn(e);
                     else if (e.kind == EV_POWER) GuestPower(e);
                     else if (e.kind == EV_LOCK) GuestLockdown(e);
+                    else if (e.kind == EV_CREWFX) GuestCrewFx(e);
                     else GuestImpact(e);
                 }
                 g_shown.events.clear();
@@ -3483,6 +3839,11 @@ void PvpCombatReset()
     g_applyingState = false;
     g_lastFrameAt = 0;
     g_fireFallbackLogged = false;
+    g_erosionNoted.clear();
+    g_luaApplied[0].clear();
+    g_luaApplied[1].clear();
+    g_luaTruncNoted = false;
+    g_luaNoted = 0;
     g_audit[0] = AuditShip();
     g_audit[1] = AuditShip();
     std::vector<uint8_t> drop;
@@ -4153,6 +4514,31 @@ HOOK_METHOD_PRIORITY(HackingSystem, InitiatePulse, -1000, () -> void)
     if (!IsGuestFight()) return super();
     ShipManager *me = G_->GetShipManager(0);
     if (me && me->hackingSystem == this) SendSysCmd(SC_HACK_PULSE, 0, 0, 0, "hacking pulse");
+}
+
+// Beaming out. Host: tell the guest, so the crew member fades out there too
+// before it turns up on the other ship (until 0.8.7 only the beam-in showed).
+HOOK_METHOD_PRIORITY(CrewMember, StartTeleport, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewMember::StartTeleport -> Begin (PvpCombat.cpp)\n")
+    if (IsHostFight() && (iShipId == 0 || iShipId == 1))
+    {
+        CrewIds &ids = IdsFor(iShipId);
+        auto it = ids.idOf.find(this);
+        if (it != ids.idOf.end())
+        {
+            Ev e;
+            e.kind = EV_CREWFX;
+            e.ship = iShipId;
+            e.id = it->second;
+            e.idx = 1;
+            g_hostEvents.push_back(e);
+            char b[160];
+            snprintf(b, sizeof(b), "sync: host ship %d crewfx %u beamout = 1", iShipId, (unsigned)it->second);
+            Net().Note(b);
+        }
+    }
+    super();
 }
 
 // Lockdown crystals. Host: tell the guest, with the definition Hyperspace is
