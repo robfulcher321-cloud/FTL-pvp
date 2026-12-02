@@ -405,7 +405,7 @@ namespace
 
     // ------------------------------------------------------------ crew on the wire
 
-    enum : uint8_t { CF2_MIND = 1, CF2_DRONE = 2 };
+    enum : uint8_t { CF2_MIND = 1, CF2_DRONE = 2, CF2_EXACT = 4 }; // CF2_EXACT: CrewAnimation::bExactShooting
     enum : uint8_t
     {
         CF_MOVING = 1, CF_FIGHTING = 2, CF_REPAIRING = 4, CF_DYING = 8, CF_ONFIRE = 16,
@@ -423,8 +423,10 @@ namespace
         std::vector<uint32_t> boostAnims; // stat boosts whose animation is drawn over this crew member (Hyperspace's number of the boost definition)
         std::string species;
         int room = 0;
-        int slot = 0;
+        int destRoom = -1;  // the room it is walking to (= room when it stands; protocol 24)
+        int slot = 0;       // its square in destRoom
         float x = 0.f, y = 0.f;
+        float aimX = 0.f, aimY = 0.f; // what its animation shoots at (protocol 24)
         float health = 0.f, maxHealth = 0.f;
         // Looks: name, gender, colour picks (from the hangar's Customize).
         std::string name;
@@ -576,6 +578,15 @@ namespace
         Pointf pos;
         uint8_t flags = 0;
         int direction = 0, subDirection = 0, moveDirection = 0;
+        // Where its shots go (CrewAnimation::target, set by FTL's
+        // SetDirection(position, goal), FTLGame.exe 0x473c50) and whether they go
+        // exactly there. The guest's copy never works these out for a crew
+        // member attacking a system or a door (that is CrewMember::UpdateRepair /
+        // UpdateMovement, which don't run there), so its UpdateShooting
+        // (0x47d030) found the target "too far, in another room" and fired
+        // nothing: no laser at systems and doors on the guest (Robert, 0.11.0).
+        Pointf target;
+        bool exact = false;
     };
     std::map<CrewAnimation*, AnimState> g_anim;
 
@@ -935,8 +946,9 @@ namespace
     //     U16 repair x10, U16 damage x10, U8 manned (bit 0 manned, bits 1.. active level)
     //   U8 shieldLayers, shieldMax, super, superMax; U16 charge x1000
     //   U8 nRooms; U8 oxygen % per room
-    //   U8 nCrew; per crew U16 id, Str species, I8 room, U8 slot, fix x, fix y, U16 hp x10, U16 maxHp x10,
-    //     looks (Str name, U8 male, U8 n, U8 colour pick each), U8 flags, I8 direction, I8 subDirection, I8 moveDirection
+    //   U8 nCrew; per crew U16 id, Str species, I8 room, I8 destination room, U8 square there, fix x, fix y, U16 hp x10, U16 maxHp x10,
+    //     looks (Str name, U8 male, U8 n, U8 colour pick each), U8 flags, I8 direction, I8 subDirection, I8 moveDirection,
+    //     fix shooting target x, y
     //   U8 cloakOn, U8 cloaked, U8 batteryOn
     //   U8 nDoors; U8 open per door
     //   U8 nFires; per burning square I16 x, I16 y, U8 strength
@@ -1166,7 +1178,7 @@ namespace
         for (size_t ci = 0; ci < crew.size() && ci < 255; ++ci)
         {
             CrewMember *c = crew[ci].c;
-            w.U8((uint8_t)c->iShipId).U16(crew[ci].id).Str(c->species).U8((uint8_t)(int8_t)c->iRoomId).U8(Clamp8(CrewDestSlot(c)));
+            w.U8((uint8_t)c->iShipId).U16(crew[ci].id).Str(c->species).U8((uint8_t)(int8_t)c->iRoomId).U8((uint8_t)(int8_t)CrewDestRoom(c)).U8(Clamp8(CrewDestSlot(c)));
             WFix(w, c->x);
             WFix(w, c->y);
             w.U16((uint16_t)(std::max(0.f, c->health.first) * 10.f)).U16((uint16_t)(c->health.second * 10.f));
@@ -1175,7 +1187,9 @@ namespace
             auto it = c->crewAnim ? g_anim.find(c->crewAnim) : g_anim.end();
             if (it != g_anim.end()) a = it->second;
             w.U8(a.flags).U8((uint8_t)(int8_t)a.direction).U8((uint8_t)(int8_t)a.subDirection).U8((uint8_t)(int8_t)a.moveDirection);
-            w.U8((uint8_t)((c->bMindControlled ? CF2_MIND : 0) | (c->IsDrone() ? CF2_DRONE : 0))).U16(U16x(c->fStunTime, 10.f));
+            WFix(w, a.target.x);
+            WFix(w, a.target.y);
+            w.U8((uint8_t)((c->bMindControlled ? CF2_MIND : 0) | (c->IsDrone() ? CF2_DRONE : 0) | (a.exact ? CF2_EXACT : 0))).U16(U16x(c->fStunTime, 10.f));
             // Abilities (Hyperspace): what the buttons show.
             CrewMember_Extend *ex = c->IsDrone() ? nullptr : CM_EX(c);
             size_t np = ex ? std::min<size_t>(ex->crewPowers.size(), 8) : 0;
@@ -1392,6 +1406,7 @@ namespace
             rc.id = r.U16();
             rc.species = r.Str();
             rc.room = (int8_t)r.U8();
+            rc.destRoom = (int8_t)r.U8();
             rc.slot = r.U8();
             rc.x = RFix(r);
             rc.y = RFix(r);
@@ -1402,6 +1417,8 @@ namespace
             rc.direction = (int8_t)r.U8();
             rc.subDirection = (int8_t)r.U8();
             rc.moveDirection = (int8_t)r.U8();
+            rc.aimX = RFix(r);
+            rc.aimY = RFix(r);
             rc.flags2 = r.U8();
             rc.stun = r.U16() / 10.f;
             rc.powers.resize(std::min<int>(r.U8(), 8));
@@ -1804,12 +1821,20 @@ namespace
         c->speed_y = 0.f;
         if (rc.room >= 0 && rc.room < (int)ship->ship.vRoomList.size())
         {
+            // The square it is going to is a square of the room it is going
+            // to. Until protocol 24 the guest only knew the room the crew
+            // member was IN and put the destination square's number into that
+            // room: while it walked to another room, FTL's green destination
+            // square (CrewMember::OnRenderPath, FTLGame.exe 0x470c70, drawn at
+            // currentSlot.worldLocation) lit a square of the room it was
+            // leaving (Robert, 0.11.0).
+            int dr = (rc.destRoom >= 0 && rc.destRoom < (int)ship->ship.vRoomList.size()) ? rc.destRoom : rc.room;
             c->iRoomId = rc.room;
-            c->currentSlot.roomId = rc.room;
+            c->currentSlot.roomId = dr;
             c->currentSlot.slotId = rc.slot;
             // ... and the point that square is at, so "has it arrived"
             // (AtFinalGoal) means on our copy what it means on the host's.
-            if (Room *rm = ship->ship.vRoomList[rc.room])
+            if (Room *rm = ship->ship.vRoomList[dr])
             {
                 int rw = rm->rect.w / 35;
                 if (rw > 0 && rc.slot >= 0 && rc.slot < rw * (rm->rect.h / 35))
@@ -1827,6 +1852,8 @@ namespace
             st.direction = rc.direction;
             st.subDirection = rc.subDirection;
             st.moveDirection = rc.moveDirection;
+            st.target = Pointf(rc.aimX, rc.aimY);
+            st.exact = (rc.flags2 & CF2_EXACT) != 0;
             g_anim[c->crewAnim] = st;
         }
 
@@ -2692,7 +2719,8 @@ namespace
     // One-off things that happened in a host frame, replayed by the guest
     // when it shows that frame.
     //   EV_FIRE  a weapon queued a volley: U8 ship, U8 weapon, U8 targetShip, Str weapon name,
-    //            U8 chargeLevel, aim points, U8 n; per projectile U32 id, U8 kind, pt target (beam: pt target1, pt target2), I32 entryAngle x100
+    //            U8 chargeLevel, aim points, U8 n; per projectile U32 id, U8 kind, pt target (beam: pt target1, pt target2), I32 entryAngle x100,
+    //            look (Str flight animation, U8 frame, U8 flags)
     //   EV_CM    a projectile met a ship's shields (FTL's CollisionMoving said so): U32 id, U8 ship, U8 type,
     //            pt start, pt finish, pt point, I8 damage, I8 superDamage
     //   EV_DA    a projectile reached its aim point and FTL resolved it (DamageArea): U32 id, U8 ship, U8 hit
@@ -2700,7 +2728,7 @@ namespace
     //   EV_SPAWN a projectile appeared in space that no weapon volley announced (a drone's shot, a Lua-made
     //            projectile, an asteroid, a flak fragment...): U32 id, U8 type (FTL's Projectile::GetType),
     //            Str weapon blueprint, U8 owner, U8 space, U8 destinationSpace, pt position, pt target, pt target2,
-    //            I32 heading x100, I32 entryAngle x100
+    //            I32 heading x100, I32 entryAngle x100, look
     //   EV_POWER a crew member started an ability: U8 owner, U16 crew id, U8 power index
 
     //   EV_LOCK  a room was locked down with crystals (Ship::LockdownRoom): U8 ship, U8 room, pt where the shards start,
@@ -2710,7 +2738,48 @@ namespace
                      EV_BEAMNEG = 8 }; // a beam's damage to a room was taken to 0 by a script (id, ship, idx = room)
     enum : uint8_t { PK_SHOT = 0, PK_BEAM = 1, PK_BOMB = 2 };
 
-    struct EvProj { uint32_t id = 0; int kind = PK_SHOT; Pointf t1, t2; float entryAngle = -1.f; };
+    // How a projectile looks (protocol 24): its flight animation by name, the
+    // frame it stands on when the animation is stopped, and whether it is a
+    // "fake" piece. A flak piece is a LaserBlast whose picture is one of the
+    // weapon's <projectiles> images, on a random frame, not the weapon's own
+    // projectile animation (CustomWeapons.cpp, CustomDrones.cpp): a copy made
+    // from the weapon blueprint alone has no picture of its own.
+    enum : uint8_t { LOOK_RUNNING = 1, LOOK_FAKE = 2 };
+    struct Look { std::string anim; int frame = 0; uint8_t flags = LOOK_RUNNING; };
+    Look LookOf(Projectile *p)
+    {
+        Look l;
+        l.anim = p->flight_animation.animName;
+        l.frame = p->flight_animation.currentFrame;
+        l.flags = (uint8_t)((p->flight_animation.tracker.running ? LOOK_RUNNING : 0) | (p->death_animation.fScale == 0.25f ? LOOK_FAKE : 0));
+        return l;
+    }
+    int g_looksApplied = 0;
+    void ApplyLook(Projectile *p, const Look &l, uint32_t id)
+    {
+        if (!p || l.anim.empty()) return;
+        std::string was = p->flight_animation.animName;
+        if (was != l.anim) p->flight_animation = G_->GetAnimationControl()->GetAnimation(l.anim);
+        if (!(l.flags & LOOK_RUNNING))
+        {
+            int n = p->flight_animation.info.numFrames;
+            if (n > 0) p->flight_animation.SetCurrentFrame(std::max(0, l.frame) % n);
+            p->flight_animation.Stop();
+        }
+        if (l.flags & LOOK_FAKE) p->death_animation.fScale = 0.25f;
+        if (was != l.anim && g_looksApplied < 40)
+        {
+            ++g_looksApplied;
+            char b[220];
+            snprintf(b, sizeof(b), "guest: projectile #%u looks like '%s' on the host (frame %d%s), our copy was made as '%s' - given the host's picture", id, l.anim.c_str(), l.frame,
+                     (l.flags & LOOK_FAKE) ? ", fake" : "", was.c_str());
+            Net().Note(b);
+        }
+    }
+    void WLook(pvp::Writer &w, const Look &l) { w.Str(l.anim).U8(Clamp8(l.frame)).U8(l.flags); }
+    Look RLook(pvp::Reader &r) { Look l; l.anim = r.Str(); l.frame = r.U8(); l.flags = r.U8(); return l; }
+
+    struct EvProj { uint32_t id = 0; int kind = PK_SHOT; Pointf t1, t2; float entryAngle = -1.f; Look look; };
 
     struct Ev
     {
@@ -2723,6 +2792,7 @@ namespace
         std::vector<EvProj> projs;
         int fin = 0, finHull = 0, finSys = 0, finIon = 0; // EV_DA: the damage as it stood after every script had its say (bit 0: given, bit 1: scripts took a hit's hull damage to 0)
         float heading = 0.f, entryAngle = -1.f; // EV_SPAWN (with id, type, ship = owner, idx = space, target = destination space, weapon, start = position, finish = target, point = target2)
+        Look look;                              // EV_SPAWN
     };
 
     // A point that may be far outside any ship (FTL parks bombs at -2^31).
@@ -2748,6 +2818,7 @@ namespace
                 WPt(w, p.t1);
                 if (p.kind == PK_BEAM) WPt(w, p.t2);
                 w.I32((int32_t)std::lround(p.entryAngle * 100.f));
+                WLook(w, p.look);
             }
         }
         else if (e.kind == EV_CM)
@@ -2771,6 +2842,7 @@ namespace
             w.U32(e.id).U8((uint8_t)e.type).Str(e.weapon).U8((uint8_t)e.ship).U8((uint8_t)e.idx).U8((uint8_t)e.target);
             WPt(w, ClampPt(e.start)); WPt(w, ClampPt(e.finish)); WPt(w, ClampPt(e.point));
             w.I32((int32_t)std::lround(e.heading * 100.f)).I32((int32_t)std::lround(e.entryAngle * 100.f));
+            WLook(w, e.look);
         }
         else if (e.kind == EV_POWER || e.kind == EV_CREWFX)
         {
@@ -2799,6 +2871,7 @@ namespace
                 p.t1 = RPt(r);
                 if (p.kind == PK_BEAM) p.t2 = RPt(r);
                 p.entryAngle = r.I32() / 100.f;
+                p.look = RLook(r);
             }
         }
         else if (e.kind == EV_CM)
@@ -2821,6 +2894,7 @@ namespace
             e.id = r.U32(); e.type = r.U8(); e.weapon = r.Str(); e.ship = r.U8(); e.idx = r.U8(); e.target = r.U8();
             e.start = RPt(r); e.finish = RPt(r); e.point = RPt(r);
             e.heading = r.I32() / 100.f; e.entryAngle = r.I32() / 100.f;
+            e.look = RLook(r);
         }
         else if (e.kind == EV_POWER || e.kind == EV_CREWFX)
         {
@@ -3607,6 +3681,7 @@ namespace
                 ep.t2 = beam->target2;
             }
             else ep.t1 = p->target;
+            ep.look = LookOf(p);
             e.projs.push_back(ep);
             g_hostShots.push_back(HostShot{p, p->selfId, ep.id, pf->iShipId, kind, now, false, false});
             ++g_shotsFired;
@@ -3650,6 +3725,7 @@ namespace
         }
         e.heading = p->heading;
         e.entryAngle = p->entryAngle;
+        e.look = LookOf(p);
         g_hostEvents.push_back(e);
         g_hostShots.push_back(HostShot{p, p->selfId, e.id, p->ownerId, KindOfType(type), pvp::NowMs(), true, false});
         ++g_shotsFired;
@@ -4178,6 +4254,7 @@ namespace
             }
             else p->target = ep.t1;
             p->entryAngle = ep.entryAngle;
+            ApplyLook(p, ep.look, ep.id);
             SafeDamage(p->damage);
             // A beam or bomb copy runs on FTL's own clock here, not at a
             // replayed moment. It keeps its damage so FTL shows the damage
@@ -4241,6 +4318,7 @@ namespace
             return;
         }
         p->entryAngle = e.entryAngle;
+        ApplyLook(p, e.look, e.id);
         SafeDamage(p->damage);
         if (Projectile_Extend *ex = PR_EX(p)) ex->customDamage.Clear();
         g_ghosts.push_back(Ghost{p, e.id, nullptr, KindOfType(e.type), true, false, pvp::NowMs()});
@@ -5070,6 +5148,7 @@ void PvpCombatReset()
     g_shotsFired = 0;
     g_hostShots.clear();
     g_spawnsLogged = 0;
+    g_looksApplied = 0;
     g_hostEvents.clear();
     g_ackSeq = 0;
     g_framesSent = 0;
@@ -5758,6 +5837,8 @@ HOOK_METHOD_PRIORITY(CrewAnimation, OnUpdate, -1000, (Pointf position, bool movi
         st.direction = direction;
         st.subDirection = sub_direction;
         st.moveDirection = moveDirection;
+        st.target = target;
+        st.exact = bExactShooting;
         g_anim[this] = st;
         return;
     }
@@ -5768,6 +5849,10 @@ HOOK_METHOD_PRIORITY(CrewAnimation, OnUpdate, -1000, (Pointf position, bool movi
     sub_direction = st.subDirection;
     moveDirection = st.moveDirection;
     bTyping = (st.flags & CF_TYPING) != 0;
+    // The host's shooting target: FTL's own UpdateShooting (called from the
+    // OnUpdate below) then fires the crew member's shots at it, as it does
+    // for crew fighting crew.
+    if (st.flags & CF_FIGHTING) { target = st.target; bExactShooting = st.exact; }
     super(st.pos, (st.flags & CF_MOVING) != 0, (st.flags & CF_FIGHTING) != 0, (st.flags & CF_REPAIRING) != 0,
           dying || (st.flags & CF_DYING) != 0, (st.flags & CF_ONFIRE) != 0);
     direction = st.direction;
