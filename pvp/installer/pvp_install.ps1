@@ -71,11 +71,18 @@ function Find-Ftl {
         $d = Join-Path $l 'steamapps\common\FTL Faster Than Light'
         if (Test-Path (Join-Path $d 'FTLGame.exe')) { return $d }
     }
+    # GOG (Galaxy's and the offline installer's usual folders, and GOG's registry entries)
+    $gog = @('C:\GOG Games\FTL Advanced Edition', 'D:\GOG Games\FTL Advanced Edition',
+             "${env:ProgramFiles(x86)}\GOG Galaxy\Games\FTL Advanced Edition", "${env:ProgramFiles}\GOG Galaxy\Games\FTL Advanced Edition")
+    foreach ($key in @('HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games', 'HKLM:\SOFTWARE\GOG.com\Games')) {
+        try { foreach ($g in (Get-ChildItem $key -ErrorAction Stop)) { $gp = (Get-ItemProperty $g.PSPath -ErrorAction SilentlyContinue).path; if ($gp) { $gog += $gp } } } catch { }
+    }
+    foreach ($d in $gog) { if ($d -and (Test-Path (Join-Path $d 'FTLGame.exe'))) { return $d } }
     return ''
 }
 if (-not $FtlDir) { $FtlDir = Find-Ftl }
 while (-not $FtlDir -or -not (Test-Path (Join-Path $FtlDir 'FTLGame.exe'))) {
-    Say "Couldn't find FTL. In Steam: right-click FTL > Manage > Browse local files, and copy the folder's address." Yellow
+    Say "Couldn't find FTL. Steam: right-click FTL > Manage > Browse local files. GOG Galaxy: FTL > Manage installation > Show folder. Copy the folder's address." Yellow
     $FtlDir = (Read-Host 'Paste the FTL folder here').Trim('"', ' ')
 }
 Say "FTL folder: $FtlDir" Green
@@ -108,12 +115,23 @@ try {
         $done = $false
         # Steam's patches first; each patch only applies to the exact file it was made for.
         $patches = @(Get-ChildItem $patchDir -Filter 'Steam-*.bps') + @(Get-ChildItem $patchDir -Filter '*.bps' | Where-Object { $_.Name -notlike 'Steam-*' })
+        # A .bps patch checks the checksum of the file it starts from and of the
+        # file it makes, so a patch that applies without an error has made the
+        # official 1.6.9 for that store (Steam's is byte-identical to the
+        # release's; GOG / Epic / Humble ones are their store's own 1.6.9,
+        # which Hyperspace supports the same way).
+        $applied = ''
         foreach ($p in $patches) {
             Copy-Item -LiteralPath $source -Destination $work -Force
             $rc = Invoke-Native $apply @($work, $p.FullName) -Quiet
-            if ($rc -eq 0 -and (Test-Hash $work $M.files.'FTLGame.exe'.sha256)) { $done = $true; Say "  applied $($p.Name)"; break }
+            if ($rc -eq 0) { $applied = $p.Name; break }
         }
-        if (-not $done) { Stop-Install "None of the official patches turns your FTLGame.exe into 1.6.9. In Steam, verify the game's files (Properties > Installed Files), then run this again." }
+        if ($applied) {
+            $done = $true
+            Say "  applied $applied"
+            if (-not (Test-Hash $work $M.files.'FTLGame.exe'.sha256)) { Say "  (this is the $(($applied -split '[-.]')[0]) edition's 1.6.9, not Steam's - fine for Hyperspace and PvP)" }
+        }
+        if (-not $done) { Stop-Install "None of the official patches turns your FTLGame.exe into 1.6.9 (supported: Steam 1.6.12-1.6.22, GOG 1.6.12-1.6.13b, Epic / EA / Origin / Humble / Microsoft 1.6.12). Steam: verify the game's files (Properties > Installed Files). GOG: in GOG Galaxy, Manage installation > Verify / Repair. Then run this again." }
         if (-not (Test-Path $orig)) { Copy-Item -LiteralPath $exe -Destination $orig }
         Copy-Item -LiteralPath $work -Destination $exe -Force
         Say 'FTL 1.6.9: done (your original is FTLGame_orig.exe).' Green

@@ -219,8 +219,15 @@ try {
 }
 
 # ---------------------------------------------------------------- launch
-Say 'Starting FTL through Steam...' White
-Start-Process "steam://rungameid/$SteamId"
+if (Test-Path (Join-Path $Dir 'steam_api.dll')) {
+    Say 'Starting FTL through Steam...' White
+    Start-Process "steam://rungameid/$SteamId"
+}
+else {
+    # GOG / DRM-free copy: no Steam, so start the game itself.
+    Say 'Starting FTL...' White
+    Start-Process -FilePath (Join-Path $Dir 'FTLGame.exe') -WorkingDirectory $Dir
+}
 
 if ($TwoCopies) {
     Say 'Starting a second copy for testing in 10 seconds...' White
