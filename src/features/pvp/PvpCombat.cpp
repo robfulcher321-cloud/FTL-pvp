@@ -4248,9 +4248,35 @@ namespace
             if (!p || FindGhost(p)) continue;
             if (ep.kind == PK_BEAM)
             {
+                // A beam sweeps from target1 towards target2: the point it has
+                // reached is Projectile::target (and final_end), which
+                // BeamWeapon::OnUpdate moves on every frame (FTLGame.exe
+                // 0x435ec1) until it is a beam length from target1 (0x435f33).
+                // Our copy of the weapon was fired with the aim points as the
+                // host's weapon had them stored, and FTL's Fire turns a beam's
+                // two points round, so our beam was built from the far end:
+                // target1 / target2 were put right here, but the point it had
+                // "reached" stayed at the far end, a whole beam length from
+                // target1 - so it was over in its first frame. That is the beam
+                // that "appears very briefly, without its trace" on the guest
+                // (Robert, 0.11.0; seen in the film of build 3f4202e: host
+                // final_end 105 -> 275 over 18 frames, guest 275 in frame 0,
+                // gone in frame 1). The sweep starts where the host's does.
                 BeamWeapon *beam = static_cast<BeamWeapon*>(p);
+                bool turned = std::fabs(p->target.x - ep.t1.x) > 1.f || std::fabs(p->target.y - ep.t1.y) > 1.f;
                 beam->target1 = ep.t1;
                 beam->target2 = ep.t2;
+                p->target = ep.t1;
+                beam->final_end = ep.t1;
+                static int noted = 0;
+                if (turned && noted < 6)
+                {
+                    ++noted;
+                    char b[200];
+                    snprintf(b, sizeof(b), "guest: beam #%u: our copy was built starting at the far end - its sweep now starts at the host's first point (%.0f,%.0f) -> (%.0f,%.0f)", ep.id,
+                             ep.t1.x, ep.t1.y, ep.t2.x, ep.t2.y);
+                    Net().Note(b);
+                }
             }
             else p->target = ep.t1;
             p->entryAngle = ep.entryAngle;

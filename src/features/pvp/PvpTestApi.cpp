@@ -1558,6 +1558,31 @@ namespace
         j.K("fight").B(t.fighting).K("behind_ms").I(t.behindMs);
         j.K("projectiles");
         WriteProjectiles(j);
+        // The ships' shields and the space drones around them (a drone's shot starts where the drone is).
+        j.K("ships").Arr();
+        if (Gui())
+            for (int host = 0; host < 2; ++host)
+            {
+                ShipManager *ship = G_->GetShipManager(Num(host));
+                if (!ship) continue;
+                j.Obj();
+                j.K("ship").I(host).K("hull").I(ship->ship.hullIntegrity.first);
+                if (Shields *sh = ship->shieldSystem)
+                    j.K("shield_layers").I(sh->shields.power.first).K("bubble_x").I(sh->baseShield.center.x).K("bubble_y").I(sh->baseShield.center.y).K("bubble_a").F(sh->baseShield.a).K("bubble_b").F(sh->baseShield.b);
+                j.K("drones").Arr();
+                if (ship->droneSystem)
+                    for (Drone *d : ship->droneSystem->drones)
+                    {
+                        if (!d || !d->deployed || !(d->type == 0 || d->type == 1 || d->type == 4 || d->type == 5 || d->type == 6 || d->type == 7)) continue;
+                        SpaceDrone *sd = static_cast<SpaceDrone*>(d);
+                        j.Obj();
+                        j.K("name").S(d->blueprint ? d->blueprint->name : std::string()).K("space").I(Num(sd->currentSpace)).K("x").F(sd->currentLocation.x).K("y").F(sd->currentLocation.y);
+                        j.EndObj();
+                    }
+                j.EndArr();
+                j.EndObj();
+            }
+        j.EndArr();
         j.EndObj();
         if (!g_film.json.empty()) g_film.json += ",\n";
         g_film.json += j.Text();
