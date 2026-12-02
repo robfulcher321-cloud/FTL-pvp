@@ -132,7 +132,7 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 12)
+### Messages (protocol 14)
 
 | Message | Direction | Content |
 |---|---|---|
@@ -141,7 +141,7 @@ venting are blocked for that ship.
 | `WeaponCmd` | guest → host | weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | crew number, ship it is aboard, room, slot |
 | `SysCmd` | guest → host | a press: teleporter (room, send/return), mind control (room, ship), hacking target (system), hacking pulse, crew ability (crew, ability no.), time dilation (ship, room, fast/slow) |
-| `Loadout` | both, at fight start | weapons per slot, reactor, missiles, drone parts, drones per slot |
+| `Loadout` | both, at fight start and again whenever the sender's ship changes | reactor, missiles, weapons per slot, drone parts, drones per slot, own shield bubble (centre, radii), augments, systems with levels. Stocks (missiles, drone parts) are only taken from the first one of a fight |
 
 Every `SysCmd` is caught at the FTL function the player's click ends in
 (`CompleteShip::InitiateTeleport`, `MindSystem::QueueMindControl`,
@@ -271,44 +271,53 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.8.2, protocol 12)
+## Status (code as of 0.8.6, protocol 14)
 
-Last in-game test: 2026-12-02 on **0.7.0** (two copies on one PC, two short
-fights). 0.7.1 (delta frames) and everything in 0.8.0 have **never been run in
-a fight**; they compile (CI build) and the wire layout was checked by reading
-the writer against the reader, and is checked at run time by the host's frame
-self-check. "On screen" = seen in screenshots of both windows. "By log" = both
-copies logged the same value and `sync_report.py` paired every change.
-"Untested" = code is in, nobody has seen it work.
+Last in-game tests: 2026-12-02, builds 0.8.2 - 0.8.5, two copies on one PC,
+seven fights driven on screen (Kestrel v Kestrel; flagship v Engi both ways
+round; Engi v stealth cruiser; flagship v Kestrel; Federation v Engi). Logs:
+`pvp-logs/s1..s7`. "On screen" = seen in screenshots of both windows. "By log"
+= both copies logged the same value and `sync_report.py` paired every change
+(~150-180 ms apart). "Untested" = code is in, nobody has seen it work.
 
 | Mechanic | Status |
 |---|---|
-| Hull, system health, system power | by log, 0.7.0 (delay 150-190 ms, nothing unmatched) |
-| Laser shots: weapon fires, shot flies into the target room, explosion + damage numbers on the guest | **on screen** (guest firing at host) and by log, 0.7.0: 44 impacts in two fights, 0 replay problems. 0.8 changed how the host tracks shots (it now also scans space every frame), so this needs re-checking |
-| Misses (evasion) shown as the host rolled them | by log, 0.7.0 |
-| Guest's crew order -> host moves the crew -> guest's crew follow | **on screen** and by log, 0.7.0. 0.8 rewrote the guest's crew mirroring (both ships at once, by owner), so this needs re-checking |
-| Crew standing on the same square | by log only, 0.7.0; Robert's two-crew-into-one-room case **not re-tested** |
-| Guest's crew repairing on the host | cause fixed in 0.7.0; **an actual repair was not seen** |
-| Host's crew repairing shown on the guest | by log, 0.7.0 |
-| Fires: same squares burning | by log, 0.7.0 (not looked at on screen) |
-| Sensors, guest's own power clicks, end of fight | on screen, 0.7.0 |
-| Shield hits on the guest's view | **untested** |
-| Beams (look, damage numbers) | untested since the 0.8 change (copies keep their damage) |
-| Bombs | **untested** |
-| Missiles, flak, ion, chain / charge weapons | untested |
+| Hull, system health, system power | by log, every fight (delay 150-190 ms, nothing unmatched after the start-up lines) |
+| Delta-encoded frames (0.7.1) | **by log**: 41-48 bytes per frame against 680-920 for a whole frame (about 3 kB/s at 60 frames/s); `frame self-check ok` in every fight; one `can't decode a Frame delta` in the broken rematch of s2, none since |
+| Laser shots, burst lasers | **on screen** and by log on 0.8.2: 44 impacts, 0 replay problems |
+| Misses (evasion) | by log |
+| Shield hits on the guest's view | by log, 0.8.5: each player's own bubble is sent in `Loadout` and used for the opponent's copy (before that the two copies' bubbles were 20-93 px apart and 9 of ~20 shield contacts didn't draw on the guest; 0 since) |
+| Crew orders (guest -> host -> guest), two crew into one room | **on screen** and by log, 0.8.2 |
+| Guest's crew repairing on the host | by log, 0.8.2 (shields 0 -> 1 three times while under fire) |
+| Fires | by log (same number of burning squares at every step, s6) |
+| Artillery (flagship: laser, missile, beam, phase; Federation: laser) | by log, both as host and as guest: every volley fired on the guest, every impact paired. Needed 0.8.4 (one state slot per system instead of per system type) |
+| Bombs | by log on 0.8.4: fired and hit on both; the guest asked for the evasion result before the host had sent it (3 of 3). 0.8.5 sends the roll when the bomb arrives; **that fix is not re-tested** |
+| Drones: host's combat drones, their shots | **on screen** (two drones circling) and by log: 31 + 12 drone shots announced and copied, impacts paired |
+| Drones: guest launching one | by log, 0.8.5 (`guest drone 0 switched on`, state 3 on both, its 12 shots copied) |
+| Drones: second drone on the guest's copy | failed on 0.8.4 (`ours refuses to power up`), fixed in 0.8.5, **not re-tested** |
+| Teleporter / boarding, host boards guest | **on screen** (boarders in the guest's weapons room on both windows) and by log, 0.8.4: `boarders = 2` paired, the crew member they killed gone on both |
+| Teleporter from the guest's side (`SysCmd`) | **untested** (0.8.3 stopped it being sent every frame) |
+| Mind control | **untested** (one attempt: the target died first) |
+| Crew abilities | one automatic ability seen by log (`ability 3 power 0` paired); a guest's button press untested |
+| Missiles, flak, ion, chain / charge weapons from the weapon system | ion ("Energy") by log; missiles only as artillery; flak, chain, charge untested |
+| Beams | artillery beam fired on both (by log); look not checked on screen |
 | Doors, cloak, battery | unchanged from 0.6 (verified then) |
-| Crew death shown on the guest | untested |
-| Cloning with the animation | implemented 0.8, untested |
-| Every projectile outside a volley (drone shots, Lua, asteroids) | implemented 0.8, untested |
-| Artillery | implemented 0.8, untested |
-| Drones: guest launching, all drone kinds on both screens | implemented 0.8, untested |
-| Hacking | implemented 0.8, untested |
-| Teleporter / boarding / crew combat across ships | implemented 0.8, untested |
-| Mind control | implemented 0.8, untested |
-| Crew abilities, time dilation, stun | implemented 0.8, untested |
+| Crew death shown on the guest | by log (crew count paired), s1 and s6 |
+| Rematch without restarting the game | **on screen**, 0.8.4 (was broken: the second fight spawned the old ship; fixed in 0.8.3) |
+| Opponent's systems / levels / augments / weapons / drones changing mid-fight | implemented 0.8.6 (`Loadout` re-sent on change), **untested** |
+| Cloning, hacking, time dilation, stun, asteroids / Lua projectiles | implemented 0.8, **untested** (no ship with them was picked yet) |
 | Lockdown, room effects, Lua variables, other custom systems | **not done** |
-| Delta-encoded frames (0.7.1) | codec tested outside the game; **not run in a fight yet** |
 | Internet play | not done (direct TCP, needs port forwarding or a VPN) |
+
+Known oddities seen in these tests (not fixed):
+
+* A weapon depowered in the middle of its volley: the guest logs
+  `shot #N never left our copy of the weapon` for the shots the host also
+  dropped, and counts them as sync problems (s6).
+* `fire square x,y not found by position` once per fight on the guest: the
+  first fire is matched by room instead of by square.
+* The winner gets no "victory" window; the fight just stops and the host keeps
+  sending frames until someone leaves.
 
 ### What the log shows for each 0.8 mechanic
 
