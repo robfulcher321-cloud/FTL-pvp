@@ -24,7 +24,7 @@ HARD, SOFT = "hard", "soft"
 # not listed is info and is not compared.
 SHIP_FIELDS = {"blueprint": None, "hull": None, "hull_max": None, "destroyed": None, "missiles": None, "drone_parts": None}
 SHIELD_FIELDS = {"layers": None, "max": None, "super": None, "super_max": None, "charge": 0.35}
-REACTOR_FIELDS = {"max": None, "cap": None, "loss": None, "divide": None, "hacked": None, "battery": None, "battery_max": None}
+REACTOR_FIELDS = {"used": None, "max": None, "cap": None, "loss": None, "divide": None, "hacked": None, "battery": None, "battery_max": None}
 SYSTEM_FIELDS = {"type": None, "power": None, "power_max": None, "health": None, "health_max": None, "manned": None, "manned_level": None,
                  "hack": None, "ion": None, "bonus": None, "battery": None, "cap": None, "loss": None, "divide": None,
                  "ion_timer": 0.6, "repair": 0.25, "damage": 0.25}

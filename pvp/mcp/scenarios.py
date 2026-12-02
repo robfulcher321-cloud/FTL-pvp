@@ -315,10 +315,21 @@ class Ctx:
         me, them = self.own(c), self.other(c)
         ship = self.ship(c, me)
         # One weapon at a time, so the weapon system has the power for it.
-        for w in ship.get("weapons", []):
-            if not w.get("empty") and w.get("powered") and w["slot"] != slot:
-                self.try_act(c, "weapon", slot=w["slot"], on=False)
         w = [x for x in ship["weapons"] if x["slot"] == slot][0]
+        others = [x for x in ship.get("weapons", []) if not x.get("empty") and x["slot"] != slot]
+        # A weapon that needs no power (BIG_ION ...) only charges while the weapon
+        # system has at least one bar (FTL's rule; seen 2026-12-02: charge stayed
+        # 0 of 1 for 30 s with the system at 0, and ran once another weapon was
+        # on). So one other weapon, the cheapest, stays / goes on for it.
+        keep = None
+        if w.get("power_needed", 1) == 0 and others:
+            keep = min(others, key=lambda x: x.get("power_needed", 9))["slot"]
+        for x in others:
+            if x.get("powered") and x["slot"] != keep:
+                self.try_act(c, "weapon", slot=x["slot"], on=False)
+        if keep is not None and not [x for x in others if x["slot"] == keep][0].get("powered"):
+            self.try_act(c, "weapon", slot=keep, on=True)
+            self.wait(lambda: (self.system(self.ship(self.h, me), "weapons") or {}).get("power", 0) >= 1, 4.0)
         if not w.get("powered"):
             self.act(c, "weapon", slot=slot, on=True)
             if not self.wait(lambda: [x for x in self.ship(self.h, me)["weapons"] if x["slot"] == slot][0].get("powered"), 4.0):
@@ -863,7 +874,9 @@ def s_reaimed(c):
         c.step("%s's %s fired at room %d, the room it was aimed at (not re-aimed by the AI script)" % (c.name(cl), bp, room), bool(r))
         other_room = c.find_log(c.h, r"host: ship %s weapon %d \(%s\) fires .* at ship %s room (?!%d\b)\d+" % (me, slot, re.escape(bp), them, room), 0.3)
         c.step("no volley of it went to another room", not other_room, other_room)
-        c.try_act(cl, "weapon", slot=slot, on=False)
+        for x in c.ship(cl, me).get("weapons", []):
+            if not x.get("empty") and x.get("powered"):
+                c.try_act(cl, "weapon", slot=x["slot"], on=False)
     for cl in (c.h, c.g):
         got = cl.log(n=5000, contains="ai-system-target.lua on PROJECTILE_FIRE")["lines"]
         c.step("%s log: the AI re-aim script is skipped for this fight" % c.name(cl), any("host skips it, guest skips it" in l for l in got), got[-1:])
