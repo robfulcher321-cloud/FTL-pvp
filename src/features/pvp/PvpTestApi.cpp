@@ -310,6 +310,8 @@ namespace
         if (CommandGui *gui = Gui())
         {
             j.K("paused").B(gui->bPaused);
+            // A window is open (ship screens, store, Esc menu ...): FTL performs no teleporter order meanwhile.
+            j.K("window_open").B(gui->menu_pause).K("ship_screen_open").B(gui->shipScreens.bOpen || gui->equipScreen.bOpen);
             j.K("event_window").B(gui->choiceBox.bOpen);
             j.K("game_over").B(gui->gameover);
         }

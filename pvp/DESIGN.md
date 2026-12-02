@@ -181,11 +181,11 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 20)
+### Messages (protocol 22)
 
 | Message | Direction | Content |
 |---|---|---|
-| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, the number of the Intent it was taken from (0.9.3), the newest numbered guest order done and the fight's number (0.10), the arena's environment (0.10: hazard, flash timer, the `loc_environment_*` / `loc_hazard_*` variables), both ships' state, projectile positions, events |
+| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, the number of the Intent it was taken from (0.9.3), the newest numbered guest order done and the fight's number (0.10), the arena's environment (0.10: hazard, flash timer, the `loc_environment_*` / `loc_hazard_*` variables; protocol 22: the backdrop and planet the host picked), both ships' state, projectile positions, events |
 | `Intent` | guest → host, every 100 ms until the host has it | the guest's starting state: power per system, weapon power/autofire, doors, drone switches, the crew roster (race, name, looks, skills, room) |
 | `WeaponCmd` | guest → host | order number (0.10), weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | order number (0.10), crew number, ship it is aboard, room, slot |
@@ -226,7 +226,7 @@ tick to just before FTL's next update), and performed through that function
 `delay` later: `ShipSystem::IncreasePower` / `DecreasePower` (systems other
 than weapons / drones), `ShipManager::PowerWeapon` / `DePowerWeapon` /
 `PowerDrone` / `DePowerDrone`, `ProjectileFactory::SetAutoFire`,
-`Door::Open` / `Close`, `CloakingSystem::SetTurnedOn`. These are the same
+`Door::Open` / `Close`, `Door::Manipulate` (a click on one door; added after the first test-MCP run), `CloakingSystem::SetTurnedOn`. Weapons' and drones' *system boxes* are held too (a click on them powers the next weapon / drone through `ShipSystem::IncreasePower` -> `ForceIncreasePower`). These are the same
 functions the guest's clicks are performed with on the host. The battery's
 switch is not a function of its own, so it is found the way the guest's
 clicks are (on after the input phase, off before), put back as it was
@@ -240,7 +240,7 @@ A change of the host's own controls in the input phase that passed none of
 those functions is logged once per kind (`host: control changed without
 being held: ...`): that line means a UI path this list doesn't know.
 `fair_delay=0` in `pvp_config.txt` switches the whole thing off.
-**Untested in a fight.**
+**Run by the test MCP (2026-12-02, build 92e6599): `host_controls` passes with no such line** (power, weapon power, autofire, single door, all doors; the first run had `...: door` and `...: drone power`, both fixed). Cloak and battery were not on the test ship.
 
 ### When the connection drops (0.10)
 
@@ -683,7 +683,7 @@ delay and none are left over.
 | Boarding | guest: `teleporter (...) sent`; host: `guest teleporter: ... done`; guest: `crew: guest moves ...`; both: `sync: ... aboard 0 boarders = n` |
 | Mind control | `mind control (...) sent` / `guest mind control: ... queued` / `sync: ... aboard 0 mindcontrolled = n` |
 | Hacking | `hacking target (...) sent` / `guest hacking: target system N -> queued` / `sync: ... hack 0 active = 1`, `hack 0 hackedsystems`, `drone 90 state` |
-| Cloning | guest: `died on the host and waits for its clone bay`; both: `sync: ... clone 0 busy`, `aboard 0 crew = n`. Problem: `clone bay didn't bring back` |
+| Cloning | guest: `died on the host and waits for its clone bay`; both: `sync: ... clone 0 waiting = n` (crew dead and waiting for the bay; it was `clone 0 busy` until 0.10.0, a value that flipped for single frames), `aboard 0 crew = n`. Problems: `clone bay didn't bring back`, `guest added ... - the host has one` (the clone arrived as a new crew member: the guest's bay did not run) |
 | Crew abilities | `crew ability (...) sent` / `guest crew #N ability K -> started` / `sync: host|guest ship S ability N power K = 1` |
 | Stocks | `sync: ... stock 0 missiles / droneparts` |
 
@@ -796,7 +796,7 @@ values; not measured with Multiverse scripts running.
 
 1. *Jitter buffer* instead of a fixed 150 ms: see "Timeline".
 2. *Fairness*: the host's own orders are held for `ping + the guest's
-   buffer`: see "Fair orders". Level controls are not held.
+   buffer`: see "Fair orders" (level controls included since 0.10).
 3. *Reaching each other without port forwarding*, three ways
    (`pvp_config.example.txt` explains each):
    * **Steam** (`mode=steam`, `steam=<the other player's Steam friend name or
@@ -963,7 +963,7 @@ test interface first.
 Found while checking the click paths against the disassembly (not fixed
 here; the `host_controls` scenario will show the first):
 
-* **A click on a single door is not held on the host.** The click ends in
+* **(fixed, verified by `host_controls` on 92e6599) A click on a single door was not held on the host.** The click ends in
   `Door::Manipulate` (FTLGame.exe 0x4661f0, called from
   `CrewControl::RButton` 0x4f21c3 and `LButtonUp` 0x4f2434), which flips
   `bOpen` itself and never calls `Door::Open` / `Close`, the functions the
@@ -1064,7 +1064,7 @@ no `FAILED` / `drone: ... the host has N drone(s)` lines.
 |---|---|---|
 | 8 | **Hacking**, both directions: launch at shields, pulse, let it end; kill the hacking drone with a defense drone | guest `hacking target (...) sent`, host `guest hacking: target system N -> queued`; `hack 0 active`, `hack 0 hackedsystems`, `drone 90 state` paired |
 | 9 | **Mind control**, both directions, on crew that survive | `mind control (...) sent` / `guest mind control: ... queued`; `aboard 0 mindcontrolled = n` paired; the controlled crew fights on both screens |
-| 10 | **Clone bay**: let a crew member die on each side | guest `died on the host and waits for its clone bay`; `clone 0 busy`, `aboard 0 crew` paired; no `clone bay didn't bring back` |
+| 10 | **Clone bay**: let a crew member die on each side | guest `died on the host and waits for its clone bay`; `clone 0 waiting`, `aboard 0 crew` paired; no `clone bay didn't bring back`, no `guest added ... the host has one` |
 | 11 | **Guest-side teleporter**: send, fight, return | guest `teleporter (...) sent`, host `guest teleporter: ... done`, `aboard 0 boarders = n` paired |
 | 12 | **Crew abilities** pressed by the guest (and by the host) | `crew ability (...) sent` / `guest crew #N ability K -> started` / `ability N power K = 1` paired |
 | 13 | **Time dilation** (temporal system) from each side, fast and slow | `time dilation (...) sent` / `guest time dilation: ... queued`; `temporal 0 on` paired |

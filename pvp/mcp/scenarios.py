@@ -238,6 +238,9 @@ class Ctx:
         # The host must still be the host (roles are pinned for the fight).
         self.h, self.g = self.env.host(), self.env.guest()
         self.sleep(0.5)
+        for c in (self.h, self.g):
+            if c.info().get("window_open"):
+                self.note("%s: a window is open in the game (FTL ignores teleporter orders meanwhile)" % self.name(c), c.info().get("ship_screen_open"))
         return self.h.state(), self.g.state()
 
     def need_system(self, c, name, console_name=None):

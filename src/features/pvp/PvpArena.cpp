@@ -273,6 +273,24 @@ void PvpArenaTick()
     {
         PvpCombatReset();
         g_state = ArenaState::Fighting;
+        // A ship screen (upgrades / crew / equipment) left open by the run before
+        // stays "open" into this one, and while any window is open FTL performs no
+        // teleporter order (CommandGui::OnLoop, FTLGame.exe 0x522571-0x522581:
+        // bPaused / menu_pause; menu_pause is set at 0x522431 for any open window).
+        // Seen 2026-12-02: after a test had overfilled the cargo (FTL opens the
+        // equipment screen for that) every later fight ignored teleporter presses
+        // on both copies. A fight starts with them closed.
+        if (CommandGui *g = world->commandGui)
+        {
+            if (g->shipScreens.bOpen || g->equipScreen.bOpen || g->upgradeScreen.bOpen || g->crewScreen.bOpen)
+            {
+                g->shipScreens.Close();
+                g->equipScreen.bOpen = false;
+                g->upgradeScreen.bOpen = false;
+                g->crewScreen.bOpen = false;
+                PvpGetSession().Note("arena: a ship screen was still open from before - closed for the fight");
+            }
+        }
     }
     else
     {
