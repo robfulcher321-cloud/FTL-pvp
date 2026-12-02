@@ -11,7 +11,8 @@ the left, the opponent on the right. But only **one** copy runs the fight.
 
 > The **host** (the copy that accepted the connection) simulates everything for
 > both ships. The **guest** decides nothing: it sends its player's inputs and
-> plays the host's fight back, a fixed 150 ms late.
+> plays the host's fight back a little late (a jitter buffer: 40-400 ms,
+> measured; it was a fixed 150 ms until 0.9.2).
 
 Nothing is ever rolled or simulated twice, so the two screens cannot disagree
 about an outcome. What remains is making the guest *show* the same thing, and
@@ -101,10 +102,21 @@ engine**:
 
 ### Timeline
 
-Host frames are stamped with host time. The guest keeps the smallest
-`local - host` clock difference it has seen and shows the frame for
-`now - offset - 150 ms`. Measured on one PC: every audited change appears on
-the guest 150-180 ms after the host logged it (the delay plus one frame).
+Host frames are stamped with host time. Since 0.9.3 the guest runs a
+**jitter buffer** (`GuestSeeHostTime` / `GuestShowTime`): for every frame it
+notes `arrival - host time` (clock difference + that frame's trip), keeps the
+last 8 s of those, and shows the host moment `now - lag` where
+`lag = smallest + (98th percentile - smallest) + 22 ms`, the buffer part
+clamped to 40-400 ms. The smallest is taken over the window, not for ever, so
+a route that got slower or clocks drifting apart are followed. `lag` moves
+towards its target gently (the fight plays at most 5 % fast or 50 % slow
+meanwhile). The status line shows `N ms behind (buffer B, jitter J)`. Once a
+second the guest tells the host its buffer (`Timing`).
+
+Until 0.9.2: the smallest difference ever seen + a fixed 150 ms; measured on
+one PC then, every audited change appeared on the guest 150-180 ms after the
+host logged it. **The jitter buffer has not been run in a fight yet**; on
+one PC it should settle at about 40-60 ms.
 
 ### The guest's own controls
 
@@ -130,11 +142,21 @@ the guest 150-180 ms after the host logged it (the delay plus one frame).
   `SC_DRONE` = `PowerDrone` / `DePowerDrone`; `SC_DOOR`, `SC_AUTOFIRE`,
   `SC_CLOAK`, `SC_BATTERY`).
 
-  `Intent` now only carries the guest's *starting* state (roster, power as
+  `Intent` only carries the guest's *starting* state (roster, power as
   the ship left the hangar, weapon power, doors, drones) and is sent until
-  the host's frames say it has it. A click made in the fraction of a second
-  between the host taking it and the guest hearing so is dropped (the host's
-  state then shows).
+  the host's frames say it has it. 0.9.3: the host says *which* Intent it
+  took (its number, in every frame's header); the guest keeps a snapshot of
+  its controls per Intent and, the moment it hears (on arrival of the frame,
+  not when it is shown), sends everything that changed since that snapshot as
+  clicks (`guest: the host took our starting controls from Intent #N; K
+  click(s) made since then sent now`). Before that a click made in the ~0.3 s
+  in between was dropped. Untested.
+
+  Two clicks on the same control inside one frame arrive as their net
+  change. That is exact for everything that has a level (two bars of power
+  arrive as +2; on then off is nothing, as on the host); the one visible
+  difference would be a weapon switched off and on again within one frame
+  (16 ms), which loses its charge for a local player and not for the guest.
 * **Weapon aiming**: `WeaponCmd` to the host; the guest's copy only fires when
   the host's did.
 * **Crew orders**: `CrewOrder` to the host (caught at `CrewMember::MoveToRoom`
@@ -155,15 +177,16 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 17)
+### Messages (protocol 19)
 
 | Message | Direction | Content |
 |---|---|---|
-| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, both ships' state, projectile positions, events |
+| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, the number of the Intent it was taken from (0.9.3), both ships' state, projectile positions, events |
 | `Intent` | guest → host, every 100 ms until the host has it | the guest's starting state: power per system, weapon power/autofire, doors, drone switches, the crew roster (race, name, looks, skills, room) |
 | `WeaponCmd` | guest → host | weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | crew number, ship it is aboard, room, slot |
 | `SysCmd` | guest → host | sequence no. + a press: teleporter (room, send/return), mind control (room, ship), hacking target (system), hacking pulse, crew ability (crew, ability no.), time dilation (ship, room, fast/slow); since 0.9 also every click on a control: system power (+/- bars), weapon power, weapon autofire, drone, door, cloak, battery |
+| `Timing` | guest → host, once a second (0.9.3) | its jitter buffer and the jitter it measured, in ms; the host adds its ping to get how long its own orders are held |
 | `Loadout` | both, at fight start and again whenever the sender's ship changes | reactor, missiles, weapons per slot, drone parts, drones per slot, own shield bubble (centre, radii), augments, systems with levels. Stocks (missiles, drone parts) are only taken from the first one of a fight |
 
 Every `SysCmd` is caught at the FTL function the player's click ends in
@@ -172,7 +195,73 @@ Every `SysCmd` is caught at the FTL function the player's click ends in
 the temporal system's queue), is *not* performed on the guest, and is performed
 on the host by calling the same function on its copy of the guest's ship. The
 result comes back as state. New buttons should be added the same way: one more
-`SC_*` number, no new message.
+`SC_*` number, no new message. `SC_LUABOX` (0.9.3) is a script's system
+button: see the Lua rows of the coverage table.
+
+### Fair orders: the host waits as long as the guest (0.9.3)
+
+The guest sees the fight one trip + its buffer late and its orders take
+another trip to arrive, so reacting to the same moment its order lands
+`round trip + buffer` after the host player's would. The host therefore holds
+its *own* player's orders for exactly that long (`HostDefer` /
+`HostRunDeferred`; the delay is the host's ping + the buffer from the guest's
+`Timing`, shown in the host's status line as `own orders +N ms` and logged
+once). They are caught at the same FTL functions as the guest's and performed
+later through the same functions: weapon aim and un-aim
+(`ProjectileFactory::Fire` / `ClearAiming` when called from input, i.e. from
+`CombatControl::SelectTarget` / `WeaponControl::SelectArmament`, not from
+FTL's update), crew orders (`CrewMember::MoveToRoom`), teleporter, mind
+control, hacking target / pulse, crew abilities, time dilation.
+
+**Not delayed:** the level controls (power bars, weapon / drone switches,
+doors, cloak, battery). The guest also sees those answer at once on its own
+screen, but they take effect one trip earlier for the host. Delaying them
+needs the host's UI to show a wished-for state that differs from the real
+one (what the guest does), which isn't built.
+`fair_delay=0` in `pvp_config.txt` switches the whole thing off.
+**Untested in a fight.**
+
+### Manned stations on the guest (0.9.2: the sensors bug)
+
+Found by Robert on 0.8.6: same ship on both sides, a crew member put in the
+sensors room revealed the opponent's interior on one copy and not the other.
+
+FTL works manning out again in every update: `ShipManager::UpdateCrewmembers`
+(FTLGame.exe 0x49ee10) clears `bManned` / `iActiveManned` of every system and
+lets each crew member claim the station it stands on
+(`CrewMember::SetCurrentSystem`, 0x46e210), and later in the same update
+`ShipManager::CheckVision` (0x491620) asks the viewer's sensors for
+`GetEffectivePower` (0x615390: power + bonus + battery + 1 when manned and
+undamaged) to decide whether the other ship's rooms are blacked out. The
+guest wrote the host's manning over its systems *after* the update (for
+drawing), so it was gone again before FTL next looked; and its own crew often
+can't claim a station (`SetCurrentSystem` refuses a crew member with a repair
+target, or one that is fighting or "busy", none of which the guest's copy
+maintains, since its crew brain / walking / repairing are switched off). So
+level-1 sensors manned to level 2 stayed level 1 for `CheckVision` on the
+guest. On the host everything is FTL's own, for both ships (the log of
+Robert's fight shows the guest's crew member `manning=1 (system 7)` on the
+host). That it was the guest's copy that stayed dark follows from the code;
+the log of that fight (0.8.6) has no line that says which window it was.
+
+Fix: on the guest, a hook after `UpdateCrewmembers` writes the host's manning
+(from the frame on screen) into both ships' systems, so everything FTL does
+with manning later in that update gets the host's value
+(`GuestApplyManning`). It logs `manning: guest's own copy of ship S had
+system T manned at a, the host says b` whenever its own result differed
+(that line is the proof of the cause), `sync: ... system T manned = n` on
+both sides, and `view: host|guest sees N of M rooms of the other ship (own
+sensors: effective power P, manned L)` whenever what a player sees of the
+opponent changes.
+
+The other manned bonuses (piloting / engines evasion, weapons charge,
+shields recharge, doors) only ever matter on the host, where FTL computes
+them itself for both ships; on the guest they were at most cosmetic (the
+manned console graphic is drawn after the frame is written). Other values
+FTL derives locally each update from synced state (battery bonus power,
+`bBoostable` of piloting, rooms occupied / friendly) are computed from the
+host's state of the frame before. **Not verified on screen** (no screen
+access in this work session).
 
 Ship state per frame (0.8 additions in *italics*): hull; per system power,
 health, lock, repair/damage progress, manned, *hack effect*; shields; oxygen;
@@ -248,12 +337,12 @@ reaches the guest. What each category still needs is listed here.
 | Stun | crew state (`fStunTime`) | Yes (0.8). Untested. |
 | Lockdown crystals, crystal shards and other custom damage (`CustomDamage`) | effect arrives as state; lockdowns as an event (`EV_LOCK`, 0.8.7); the guest's copy has the random / crew parts stripped | Hull/system/ion/stun yes. Lockdown: written, untested. |
 | Shields, Zoltan / super shields, custom shield types | state (layers, super shield) + shield-contact event; the bubble's shape comes from its owner (`Loadout`) | State yes, bubble yes (0.8.5, by log). A shot dodged at the bubble (Hyperspace rolls evasion there) is replayed as a miss since 0.8.4, untested. Custom super shields (`CustomSuperShield.cpp`): their strength, colour and texture are worked out from the ship's augment list (`CustomAugmentManager::GetSuperShieldValue(shipId)`), and the opponent's augment list is the opponent's own since 0.8.5 (`Loadout`), so by reading they follow; the layer count is state. Not seen in a fight. |
-| Other Hyperspace custom systems / system buttons | input (`SysCmd`) + state from `ShipSystem` / `*_Extend` | Hyperspace 1.23.2 has one custom system in C++, the temporal system (done). Every other custom system button in Multiverse is **Lua**: a script listening to `SYSTEM_BOX_MOUSE_CLICK` / `SYSTEM_BOX_KEY_DOWN` (`lua/InternalEvents.cpp`), which gets the *player's UI box* and then does what it likes. **Not forwarded**: the host has no UI box for the guest's ship and the scripts are written for "the player" (see Lua row). Power / health / lock / hack effect of such systems are generic state and do sync. |
+| Other Hyperspace custom systems / system buttons | input (`SysCmd`) + state from `ShipSystem` / `*_Extend` | Hyperspace 1.23.2 has one custom system in C++, the temporal system (done). Any other custom system button is **Lua**: a script listening to `SYSTEM_BOX_MOUSE_CLICK` / `SYSTEM_BOX_KEY_DOWN` (`lua/InternalEvents.cpp`), which gets the *player's UI box*. 0.9.3: forwarded as `SC_LUABOX` (which system, click / key, shift, mouse position on the box) whenever a script listens to that event at all; the host keeps a hidden `SystemBox` per system of the guest's ship (built through FTL's constructor, so scripts get `CONSTRUCT_SYSTEM_BOX`) and runs the scripts' mouse-move and click / key handlers on it, with `Hyperspace.ships.player` meaning the guest's ship meanwhile. FTL's own click is not run there (power travels as `SC_POWER`). **Multiverse 5.5.1 has no such handler** (checked in its `data/mv_scripts`: one cosmetic `SYSTEM_BOX_MOUSE_MOVE`), so this only matters for addons and can't be tested with base Multiverse. Power / health / lock / hack effect of such systems are generic state and do sync. |
 | Augments, system levels, systems / weapons / drones added after the blueprint | `Loadout`, sent again whenever the sender's ship changes (0.8.6); the receiver rebuilds its copy (`AddSystem`, `UpgradeSystem`, weapons, drones, augment list) | Written, untested: arena fights start from the blueprint, so nothing differs yet. |
-| Erosion (`Room_Extend::erosion`) | state per room | Yes (0.9.1): timer, speed, repair multiplier, breach progress; the guest's copies of weapons never start one (their custom damage is stripped), so the host's state is the only source. The look is the *default* erosion animation: a weapon with its own erosion animation shows the default one on the guest (the running effect doesn't remember which definition started it). Untested. |
+| Erosion (`Room_Extend::erosion`) | state per room | Yes (0.9.1): timer, speed, repair multiplier, breach progress; the guest's copies of weapons never start one (their custom damage is stripped), so the host's state is the only source. The look (0.9.4): the host works out which weapon's erosion effect the running animation belongs to (`ErosionLook`: the effect doesn't remember, so the animation's layer and image strips are compared with what each weapon definition would build) and names that weapon blueprint; the guest builds its animation from the same definition. In Multiverse 5.5.1 the default effect has **no** animation and five weapons bring the same one, so before this the guest showed none. Untested. |
 | Other room effects (`Room_Extend`: sensor blind, damage resist chances, room stat boosts, room animations) | - | Not synced as such. They come from the ship's blueprint, augments and crew (all the same on both copies), so they should agree, and they only matter on the host. Not checked. |
 | Lua: what scripts keep per object | state (0.9.1) | Hyperspace gives scripts one table per game object (`obj.table`, in Lua's registry under the object's address; `userdata_table(obj, "mods.x")` is a table inside it). The host sends the plain values (boolean, integer, float, string, tables of those up to 3 deep, 400 values per ship) of the tables of each ship, system, room, weapon, space drone and crew member aboard; the guest writes them into the same objects' tables and removes plain values the host doesn't have. Functions, userdata and deeper tables stay local. Tested outside the game against Lua 5.3 (`pvp/tests/lua_state_test.sh`). **Not run in a fight.** |
-| Lua: everything else | - | **Not synced, and can't be generically**: script-local variables and upvalues (unreachable), and `Hyperspace.playerVariables` / `metaVariables` (one set per game, describing *that copy's player*; copying the host's over the guest's would overwrite the guest's own run). The host's scripts run for real, so whatever they do to synced state (hull, systems, crew, projectiles via the spawn event) reaches the guest. Two limits remain: (1) scripts that say `Hyperspace.ships.player` treat the host's ship as the player and the guest's ship as "the enemy", so a script-driven mechanic of the guest's ship may behave like its enemy-AI version; (2) a Lua button pressed by the guest runs on the guest's copy only. Plan for (2): forward the press and replay it on the host through a hidden `SystemBox` bound to the guest's system, which works only for scripts that act on `box.pSystem`'s ship. |
+| Lua: everything else | - | **Not synced, and can't be generically**: script-local variables and upvalues (unreachable), and `Hyperspace.playerVariables` / `metaVariables` (one set per game, describing *that copy's player*; copying the host's over the guest's would overwrite the guest's own run). The host's scripts run for real, so whatever they do to synced state (hull, systems, crew, projectiles via the spawn event) reaches the guest. What remains is scripts that tell "the player" from "the enemy" by ship number: on the host the guest's ship is ship 1. `Hyperspace.ships.player` / `.enemy` are turned round while a guest's script button runs (0.9.3), but explicit numbers (`iShipId == 0`, `ships(0)`) can't be from outside. In Multiverse 5.5.1 (`data/mv_scripts`, read 2026-12-02) that touches: `tags/ai-system-target.lua` and `tags/ai-crew-target.lua` (weapons tagged `mv-aiSystemTarget` / `mv-aiCrewTarget`: `BIG_ION`, `BIG_ION_CHAOS`, `ION_INSTANT`, `BOMB_HEAL_SYSTEM`, `BOMB_HEAL_SYSTEM_STRONG` are **re-aimed by the script when fired from ship 1**, so the guest's aim with those five is overridden on the host); `tags/resources.lua` (resource costs of tagged weapons are only charged to ship 0; no weapon in 5.5.1 carries the tag); `instant-clone-heal.lua`, `toggle-exploit-fix.lua`, `tp-spam-bandaid.lua` (player-only conveniences / fixes that the guest's ship doesn't get on the host). A fix for the five weapons would be to undo a script's re-aim for a human's weapon after `PROJECTILE_FIRE`; not done. |
 
 What is deliberately generic already: one event path for every ordinary
 projectile regardless of weapon blueprint; state is written by struct field, not
@@ -282,9 +371,11 @@ goes through them is covered without knowing about it.
    where games drift apart. *(Done — milestone 1.)*
 7. **Our code stays in our own folders** (`src/features/pvp/`, `pvp/`) so
    pulling upstream Hyperspace updates stays painless. Upstream files touched
-   so far: `CMakeLists.txt` (one line: link `ws2_32` on Windows) and
+   so far: `CMakeLists.txt` (one line: link `ws2_32` on Windows),
    `src/game/Gameplay/World/CrewAbilities.cpp` (one include and one line at
-   the top of `ActivatedPower::PreparePower`, calling `PvpInterceptPower`).
+   the top of `ActivatedPower::PreparePower`, calling `PvpInterceptPower`) and
+   `lua/LuaLibScript.h/.cpp` (0.9.3: `has_internal_event_callbacks`, a
+   read-only question).
    **We build on Hyperspace release tags, not upstream master** (branch `pvp`
    is based on `v1.23.2`), so the engine matches what Multiverse was made for.
    Move to a new tag deliberately when Hyperspace releases one.
@@ -300,12 +391,20 @@ Disabled for PvP. FTL also pauses on its own when menus, options or event
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.9.1, protocol 17)
+## Status (code as of 0.9.4, protocol 19)
 
-**Nothing added in 0.9.0 / 0.9.1 has been run in a fight** (no screen access in
-that work session). What exists for it: it compiles in the Windows CI build,
-the disassembly references given with each item, and the offline tests.
-Everything else in the table below is as it stood after the 0.8.5 tests.
+**Nothing added since 0.8.5 has been run in a fight by this project's tests**:
+not 0.9.0 / 0.9.1 (no screen access in that work session) and not 0.9.2 -
+0.9.4 (2026-12-02, second session: screen control of the test PC refused
+every attempt for over an hour with "windows hidden earlier are still being
+restored"; files on the PC could still be read, which is how Robert's own
+0.8.6 log and the Multiverse scripts were looked at). What exists for all of
+it: it compiles in the Windows CI build, the disassembly references given
+with each item, and the offline tests. Everything else in the table below is
+as it stood after the 0.8.5 tests. One fight on 0.8.6 was played by Robert
+himself (two Kestrels, 71 s; `pvp-logs/robert_086.txt`): hull, systems,
+shields, crew orders and repairs paired as before, and it is where the
+sensors bug was seen.
 
 Last in-game tests: 2026-12-02, builds 0.8.2 - 0.8.5, two copies on one PC,
 seven fights driven on screen (Kestrel v Kestrel; flagship v Engi both ways
@@ -349,8 +448,15 @@ round; Engi v stealth cruiser; flagship v Kestrel; Federation v Engi). Logs:
 | Erosion, crew transformation, beam-out, drone shot sounds (0.9.1) | **untested** |
 | Scripts' Lua tables as state (0.9.1) | offline test passes (round trip, removal, depth and size limits, 20,000 random inputs, sanitizers clean); **not run in a fight** |
 | Custom super shields | by reading only (see coverage table) |
-| Lua buttons of custom systems pressed by the guest; script-local Lua variables; `playerVariables` | **not done** (see coverage table) |
-| Internet play | not done (direct TCP, needs port forwarding or a VPN) |
+| Sensors / manned stations on the guest (0.9.2) | **untested**. Cause from the disassembly (see "Manned stations on the guest"); the log lines `manning: guest's own copy ... had system 7 manned at 0, the host says 1` and `view: guest sees N of M rooms` will confirm or refute it in the first fight |
+| No click lost at the start of a fight (0.9.3) | **untested** |
+| Jitter buffer, `Timing`, the host's own orders held (0.9.3) | **untested in a fight**. Watch the guest's status line (`buffer`, `jitter`) and the host's (`own orders +N ms`); every "by log" delay in this table was measured with the fixed 150 ms and will be smaller |
+| Connection through a relay server (0.9.3) | **tested offline** (`pvp/tests/run.sh`, tests 7-8: two sessions through `pvp/relay/relay.py` on one machine reach READY, the first in the room hosts, a 200 kB message arrives whole, leaving is noticed). Not tried between two PCs |
+| Connection through Steam (0.9.3) | **untested and can't be tested on one PC** (it needs two Steam accounts). Written against the flat API the installed `steam_api.dll` exports (checked: `SteamAPI_ISteamNetworking_SendP2PPacket` etc. are there; interface names `SteamUser020` / `SteamNetworking005` match that SDK generation) |
+| A script's system button pressed by the guest (0.9.3) | **untested**; nothing in Multiverse 5.5.1 uses one |
+| Erosion animation of the weapon that caused it (0.9.4), PDS shots (0.9.4) | **untested** |
+| Script-local Lua variables; `playerVariables`; scripts that go by ship number | **not done / can't be generic** (see coverage table, which lists the Multiverse scripts concerned) |
+| Release tooling (signed stable channel, installer) | written, **never run** (no PowerShell in the build environment; see "Releases for friends") |
 
 Known oddities seen in these tests (not fixed):
 
@@ -373,8 +479,13 @@ Known oddities seen in these tests (not fixed):
   extra ones are never drawn (removed as local-only), missing ones have no
   copy and their impacts are logged as lost. Not seen in s1-s7. A proper
   answer would create the missing copies from the host's projectile list.
-* **PDS shots** (`PDSFire`) have their own collision function, which the
-  replay doesn't go through; untested and probably wrong on the guest.
+* **PDS shots** (`PDSFire`): their own collision function is guarded on the
+  guest since 0.9.4 like every other projectile's (it only runs while the
+  host's impact is replayed). Untested; nothing in Multiverse 5.5.1's scripts
+  makes one outside the PDS sector hazard, which the arena doesn't have.
+* **Defence drones**: their shots are announced like any drone shot; what
+  they shoot down disappears on the guest when the host's frames stop
+  listing it (no impact event for projectile-on-projectile hits). Untested.
 
 ### What the log shows for each 0.8 mechanic
 
@@ -401,13 +512,13 @@ delay and none are left over.
 3. **No pause** - done.
 4. **Host-authoritative fight (0.6)** - done.
 5. **Frame stream: guest replays the host's fight (0.7)** - core fight done, see Status.
-6. **All systems through the three channels (0.8 - 0.9)** - weapons, artillery, drones, boarding tested 2026-12-02 (see Status); hacking, mind control, cloning, abilities, time dilation, lockdown and everything from 0.9.0 / 0.9.1 (click-only controls, last missile, crew drones, erosion, Lua tables) still untested: see the checklist. <- current.
-7. Internet play (see "Internet play: measurements and plan"), installer.
+6. **All systems through the three channels (0.8 - 0.9)** - weapons, artillery, drones, boarding tested 2026-12-02 (see Status); hacking, mind control, cloning, abilities, time dilation, lockdown and everything from 0.9.0 / 0.9.1 (click-only controls, last missile, crew drones, erosion, Lua tables) and everything from 0.9.2 - 0.9.4 still untested: see the checklist. <- current (it is testing that is missing, not code).
+7. Internet play and release tooling - written in 0.9.3 / 0.9.4 (see "Internet play" and "Releases for friends"), untested between two PCs.
 
 ## Testing
 
 What to test next, how to set each thing up and what the log should show:
-"Checklist for the next on-screen session" above.
+"Checklist for the next on-screen session" below.
 
 On one PC: each fight between starting ships is over in 1-3 minutes (the
 flagship's artillery kills an Engi in about 60 s), so switch artillery /
@@ -447,55 +558,127 @@ autofire off first when testing something slow.
 * **A click is the net change of one input phase** (one frame): two clicks on
   the same control inside one frame arrive as one.
 
-## Internet play: measurements and plan
+## Internet play (0.9.3)
 
 **Bandwidth, measured from the 2026-12-02 logs** (`host: N frames sent, B
 bytes per frame`, s3 / s5 / s6 / s7, 80-221 s each): the host sends 59.7-59.8
 frames a second of 40-52 bytes on average (peak average 63), a whole frame
 (635-970 bytes) once a second included: **2.3-3.3 kB/s of payload host →
-guest**. With TCP/IP headers (about 40 bytes x 60 packets) that is roughly
-5-6 kB/s, under 50 kbit/s. Guest → host was one ~60-byte `Intent` every
-100 ms (0.6 kB/s); since 0.9 it is 14 bytes per click and nothing in
-between. Bandwidth is not a constraint. The Lua tables (0.9.1) add to the
-frame only where scripts keep values, and only their changes after the first
-frame; a script that changes a number every frame costs about 10 bytes a
-frame per number. Not measured with Multiverse scripts running.
+guest**, roughly 5-6 kB/s with TCP/IP headers, under 50 kbit/s. Guest → host
+is 14 bytes per click and 5 bytes of `Timing` a second. Bandwidth is not a
+constraint. The Lua tables (0.9.1) add to the frame only where scripts keep
+values; not measured with Multiverse scripts running.
 
-**Latency, as the code stands.** The guest shows the host's fight
-`GUEST_DELAY_MS` (150) behind the host clock as estimated from the smallest
-`local - host` difference seen, so in real time it is one trip + 150 ms
-behind. A guest click reaches the host one trip later. So: controls the guest
-applies locally (power, weapons, doors, drones) answer at once and are
-confirmed a round trip + 150 ms later; crew orders, the teleporter and other
-presses *show* a round trip + 150 ms after the click. On one PC that is
-~170 ms; at an 80 ms round trip it would be ~230 ms. The host has no delay at
-all, which is the fairness problem.
+**What is built** (all of it untested between two PCs):
 
-**Plan (not built):**
+1. *Jitter buffer* instead of a fixed 150 ms: see "Timeline".
+2. *Fairness*: the host's own orders are held for `ping + the guest's
+   buffer`: see "Fair orders". Level controls are not held.
+3. *Reaching each other without port forwarding*, three ways
+   (`pvp_config.example.txt` explains each):
+   * **Steam** (`mode=steam`, `steam=<the other player's Steam friend name or
+     17-digit ID>`): Steam's own peer-to-peer networking (`ISteamNetworking`
+     reliable packets on a channel of our own), reached through the flat
+     functions of the `steam_api.dll` FTL already loads (`GetProcAddress`,
+     nothing linked). FTL runs under its own Steam app, so this needs no
+     server and no account beyond Steam; Steam punches through routers or
+     relays by itself. Both players do the same; the lower Steam ID hosts.
+     Each side keeps knocking twice a second until it hears the other (which
+     is also what accepts the session). Your own ID and name are logged as
+     `steam: you are ...`. One packet = one frame (Steam delivers reliable
+     packets whole and in order, up to 1 MB).
+   * **Relay** (`mode=relay`, `relay=<server>[:port]`, `room=<name>`): both
+     copies connect out to `pvp/relay/relay.py` (Python 3.8+, no packages;
+     pairs the two connections that name the same room and copies bytes; the
+     first in the room hosts). Needs somebody to run it on a machine with a
+     public address.
+   * **A virtual LAN** (Tailscale, ZeroTier, Radmin VPN) with the existing
+     `host` / `join` modes. No code; untested.
+4. The handshake, the frame stream and every message are the same over all
+   of them (`net/PvpTransport` is the only file that knows; decision 5).
 
-1. *Works today, untested:* a virtual LAN (Tailscale, ZeroTier, Radmin VPN)
-   gives both players an address the existing direct TCP connection can use.
-   This needs no code and is the first thing to try with a friend.
-2. *Jitter buffer instead of a fixed 150 ms:* measure the spread of frame
-   arrival times and set the delay to cover it (about 50 ms on a good line,
-   more on a bad one), re-estimating the clock offset over a sliding window
-   (the all-time minimum never recovers if the route gets slower). Show the
-   round trip and the chosen delay in the status line (`Ping` / `Pong` exist).
-3. *Fairness:* delay the host's own inputs by the same one trip + buffer the
-   guest lives with (hold `CommandGui` input for that long before FTL sees
-   it), so both players wait equally for a crew order.
-4. *Loss:* frames are deltas on one ordered TCP stream (`TCP_NODELAY` is on),
-   so a lost packet stalls everything behind it until it is resent. If that
-   shows up as freezes: state over UDP, each frame a delta against the last
-   frame the guest *acknowledged* (the codec already takes any base), with
-   events and commands staying reliable. `net/PvpTransport` is the only file
-   that changes, as decision 4 below intended.
-5. *Reaching each other without port forwarding:* a small relay both copies
-   connect out to (simplest, costs a server), or UDP hole punching with a
-   rendezvous server. Steam's networking needs the game's own Steam app
-   identity, which a mod doesn't have.
-6. *Reconnect:* the guest can already resync from any whole frame (one a
-   second); what is missing is the session surviving a dropped connection.
+**Not built:**
+
+* *Loss*: everything is still one ordered, reliable stream (TCP, or Steam's
+  reliable packets). A lost packet stalls what is behind it until it is
+  resent; the jitter buffer then grows (its 98th percentile ignores a single
+  hiccup, repeated ones raise it). If that shows up as freezes: state over an
+  unreliable channel, each frame a delta against the last frame the guest
+  *acknowledged* (the codec already takes any base), events and commands
+  staying reliable.
+* *Reconnect*: the guest can resync from any whole frame (one a second), but
+  the session doesn't survive a dropped connection.
+* *The level controls in the fairness delay* (see "Fair orders").
+
+## Releases for friends (written 2026-12-02, never run)
+
+Three pieces, all PowerShell 5.1 (what Windows ships), in `pvp/release`,
+`pvp/installer` and `pvp/launcher`. **None of them has been executed**: the
+build environment has no PowerShell. They were checked by reading only, so
+expect to fix small things on the first run.
+
+* **Signed stable channel.** `pvp-latest` (every push, unsigned) stays the
+  test channel. Players follow a second release, `pvp-stable`, that holds
+  `manifest.json` (the sha256 of every file of a correct install:
+  `Hyperspace.dll`, the 1.6.9 `FTLGame.exe`, `xinput1_4.dll`, `ftl.dat`,
+  `ftl.dat.vanilla`, each mod zip in patch order, plus a serial number that
+  only goes up), `manifest.sig` (RSA-3072 / SHA-256 signature of the
+  manifest's exact bytes) and the `Hyperspace.dll` it names. The private key
+  exists only on the publisher's PC (`Documents\FTL-PvP-signing`, encrypted
+  for that Windows account with DPAPI). The public key sits in
+  `pvp/release/pvp_common.ps1`, which the launcher and installer carry. They
+  install nothing a correctly signed manifest doesn't name and refuse a
+  manifest older than the one they have. Somebody who takes over the GitHub
+  account can therefore break updates but can't put code on players' PCs.
+  * `1 - Make signing key (once).bat` (`pvp_keygen.ps1`): makes the key
+    pair, writes the public key into `pvp_common.ps1` (commit and push that).
+    `-ExportBackup` / `-ImportBackup <file>` move the key to another PC.
+  * `2 - Sign and publish stable release.bat` (`pvp_publish_stable.ps1`):
+    takes the build and game files **installed on the publisher's PC** (so
+    what is published is what was played), writes and signs the manifest,
+    packs `FTL-PvP-Installer.zip`, and replaces the `pvp-stable` release
+    through the GitHub CLI (`gh`). The first run writes `pvp_mods.txt` in the
+    FTL folder (the mod zips in patch order, each with an optional direct
+    download link) and stops so it can be checked. `-DryRun` uploads nothing.
+* **Installer for players** (`Install FTL PvP.bat` + `pvp_install.ps1`, in
+  the zip): finds FTL through Steam's registry / library list, checks the
+  signed manifest, then brings the folder to exactly its files, skipping each
+  step whose result is already right: the 1.6.9 downgrade with the official
+  patches (`FTL-Hyperspace/FTL-Version-Rollback`, each tried with its
+  `bpsapply.exe` until one gives the manifest's hash), the Hyperspace loader
+  from the official Hyperspace release, the mod zips (downloaded from the
+  link in the manifest if there is one, else the player is asked to fetch the
+  file from its official page; either way only a file with the manifest's
+  hash is used), `ftl.dat` patched from the unmodded game with `ftlman patch`
+  (the mod manager the official Multiverse installer uses; fetched from its
+  GitHub release if missing), the PvP `Hyperspace.dll`, launcher, config and
+  a desktop shortcut.
+* **Launcher** (`pvp_launcher.ps1`): `-Channel stable|latest`, else
+  `pvp_channel.txt`, else stable when a key is built in. The two-copies test
+  batch file always uses `latest`.
+
+Open points, in the order they will bite:
+
+1. **Is `ftlman patch` byte-for-byte repeatable?** The installer compares
+   the patched `ftl.dat` with the manifest and says so if it differs; the
+   game's handshake (CRC of `ftl.dat`) is what finally decides. If two PCs
+   patching the same zips get different files, the handshake has to compare
+   something else (a hash of the unpacked contents). Needs one try on a
+   second PC.
+2. **Download links for Multiverse.** Its first forum post gives Mega links
+   and a "GitHub Mirror" under `github.com/FTL-Multiverse-Team/...` whose
+   full address couldn't be read from the build environment. Put the direct
+   links into `pvp_mods.txt`; without them the installer asks the player to
+   download the two zips by hand (and checks them).
+3. `ftlman`'s command line was read from the strings in `ftlman.exe`
+   (`patch`, `--data-dir`), not run.
+4. **GenGibs** ("Generated Gibs", an official Multiverse addon, v1.4.2 on the
+   Multiverse forums at the time of writing): to make it part of a stable
+   release, put its zip in `mods\`, add it to `pvp_mods.txt` after the two
+   Multiverse files, patch (ftlman) and publish; everyone on that release
+   then has it, and the handshake refuses a player who hasn't. "Optional per
+   player" isn't possible while the handshake compares the whole `ftl.dat`:
+   it would need the cosmetic addon left out of the comparison.
 
 ## Checklist for the next on-screen session
 
@@ -519,6 +702,16 @@ renames some. **That route is itself untested, so it is step 0.** If it
 fails, pick ships whose hangar page lists the system. Switch autofire and
 artillery off while testing slow things; a fight between starting ships
 lasts 1-3 minutes.
+
+**First of all (0.9.2 - 0.9.4, nothing of it seen yet):**
+
+| # | Do | Expect on screen | Expect in the log |
+|---|---|---|---|
+| S1 | Two Kestrels (sensors level 1). Each player sends a crew member to the sensors room | **both** windows show the other ship's interior once the crew member stands at the console, and lose it when it leaves | `sync: ... system 7 manned = 1` paired for both ships; `view: host sees 17 of 17 rooms`, `view: guest sees 17 of 17 rooms`; on the guest `manning: guest's own copy of ship 1 had system 7 manned at 0, the host says 1` (the cause; if that line never appears the guest's own manning was right and the cause is elsewhere) |
+| S2 | Same with piloting, engines, weapons, shields, doors manned / unmanned | manned console graphic the same on both | `system N manned` paired |
+| S3 | Guest: click power / a door in the first second of the fight | the click stays | `guest: the host took our starting controls from Intent #N; K click(s) made since then sent now` |
+| S4 | Any fight | guest's status line: `buffer` about 40-60, `jitter` under 35 on one PC; nothing jerky; host's: `own orders +N ms` | host `own orders are held N ms`; all `sync:` delays about buffer + 20 ms instead of 150-180 |
+| S5 | Host: aim a weapon, order crew, teleport, hack | each happens N ms after the click (aim marker appears late by that much) | - |
 
 **0. Console route.** On two Kestrels: `SYS hacking` on the host's, then on
 the guest's. Expect the two loadout lines, the system on both screens, and

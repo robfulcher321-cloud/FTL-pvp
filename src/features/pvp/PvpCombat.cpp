@@ -43,6 +43,7 @@
 #include "CustomAugments.h"
 #include "CustomLockdowns.h"
 #include "Room_Extend.h"
+#include "CustomWeapons.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
 
@@ -620,7 +621,7 @@ namespace
     };
     struct WeaponState { bool powered, autofire; float cd, cdMax; };
     struct FireSq { int x, y, strength; };
-    struct ErosionState { int room; float timer, speed, repairMult, amount; bool anim; };
+    struct ErosionState { int room; float timer, speed, repairMult, amount; bool anim; std::string look; }; // look: a weapon blueprint whose erosion effect has this room's animation
 
     struct ShipStateData
     {
@@ -711,6 +712,50 @@ namespace
         d.aim = RF32(r); d.angle = RF32(r);
         d.cd = r.U16() / 100.f; d.stun = r.U16() / 100.f;
         d.heading = RF32(r);
+    }
+
+    // Host: which erosion effect's animation is this? The running effect
+    // doesn't remember the weapon that started it (Room_Extend::StartErosion
+    // copies numbers and builds the animation), and weapons can each bring
+    // their own (in Multiverse the default effect has none and five weapons
+    // define theirs). So the animation itself is compared - layer, and the
+    // image strips of its room / wall / tile parts - with what every weapon
+    // definition's erosion effect would build for this room. The answer (a
+    // weapon blueprint name, the same data on both copies) is what the guest
+    // builds its animation from.
+    std::string AnimSig(const Animation *a)
+    {
+        if (!a) return "-";
+        char b[96];
+        snprintf(b, sizeof(b), "%p:%d:%d:%d:%d", (void*)a->animationStrip, a->info.stripStartX, a->info.stripStartY, a->info.numFrames, a->info.frameWidth);
+        return b;
+    }
+    std::string RoomAnimSig(RoomAnim &ra)
+    {
+        return std::to_string(ra.renderLayer) + "|" + AnimSig(ra.anim.get()) + "|" + AnimSig(ra.wallAnim.get()) + "|" + AnimSig(ra.tileAnims.empty() ? nullptr : &ra.tileAnims[0]);
+    }
+    std::string ErosionLook(RoomAnim *running, Room *room)
+    {
+        static std::map<std::string, std::string> known; // signature -> weapon blueprint ("" = no weapon has it)
+        std::string sig = RoomAnimSig(*running);
+        auto it = known.find(sig);
+        if (it != known.end()) return it->second;
+        std::string found;
+        if (CustomWeaponManager::instance)
+        {
+            std::vector<std::string> names; // sorted: the same answer every time
+            for (auto &kv : CustomWeaponManager::instance->weaponDefs)
+                if (kv.second.customDamage && kv.second.customDamage->erosionEffect.animation) names.push_back(kv.first);
+            std::sort(names.begin(), names.end());
+            for (const std::string &n : names)
+            {
+                RoomAnim probe(*CustomWeaponManager::instance->weaponDefs[n].customDamage->erosionEffect.animation, room);
+                if (RoomAnimSig(probe) == sig) { found = n; break; }
+            }
+        }
+        known[sig] = found;
+        Net().Note("room: erosion animation " + (found.empty() ? std::string("not found in any weapon's erosion effect (the guest shows the default one)") : "is the one of weapon " + found));
+        return found;
     }
 
     TemporalSystem_Wrapper *TemporalOf(ShipManager *ship)
@@ -900,11 +945,12 @@ namespace
         {
             Room_Extend *rx = me->ship.vRoomList[i] ? RM_EX(me->ship.vRoomList[i]) : nullptr;
             if (rx && rx->erosion.timer > 0.f)
-                er.push_back(ErosionState{(int)i, rx->erosion.timer, rx->erosion.speed, rx->erosion.systemRepairMultiplier, rx->erosion.amount, rx->erosion.anim != nullptr});
+                er.push_back(ErosionState{(int)i, rx->erosion.timer, rx->erosion.speed, rx->erosion.systemRepairMultiplier, rx->erosion.amount, rx->erosion.anim != nullptr,
+                                          rx->erosion.anim ? ErosionLook(rx->erosion.anim, me->ship.vRoomList[i]) : std::string()});
         }
         w.U8((uint8_t)er.size());
         for (const ErosionState &e : er)
-            w.U8((uint8_t)e.room).U16(U16x(e.timer, 100.f)).U16(U16x(e.speed, 1000.f)).U8(Clamp8((int)std::lround(e.repairMult * 100.f))).U16(U16x(e.amount, 10.f)).U8(e.anim ? 1 : 0);
+            w.U8((uint8_t)e.room).U16(U16x(e.timer, 100.f)).U16(U16x(e.speed, 1000.f)).U8(Clamp8((int)std::lround(e.repairMult * 100.f))).U16(U16x(e.amount, 10.f)).U8(e.anim ? 1 : 0).Str(e.look);
 
         // Scripts' state: the Lua table of the ship, each system, room, weapon,
         // space drone and crew member aboard, where it holds anything plain.
@@ -1029,7 +1075,7 @@ namespace
         s.erosion.resize(r.U8());
         for (ErosionState &e : s.erosion)
         {
-            e.room = r.U8(); e.timer = r.U16() / 100.f; e.speed = r.U16() / 1000.f; e.repairMult = r.U8() / 100.f; e.amount = r.U16() / 10.f; e.anim = r.U8() != 0;
+            e.room = r.U8(); e.timer = r.U16() / 100.f; e.speed = r.U16() / 1000.f; e.repairMult = r.U8() / 100.f; e.amount = r.U16() / 10.f; e.anim = r.U8() != 0; e.look = r.Str();
         }
         s.lua.resize(r.U8());
         for (LuaObj &o : s.lua)
@@ -1097,10 +1143,16 @@ namespace
             rx->erosion.speed = e->speed;
             rx->erosion.systemRepairMultiplier = e->repairMult;
             rx->erosion.amount = e->amount;
-            // The look: the animation of the default erosion effect (a weapon's
-            // own erosion animation isn't known here; see DESIGN.md).
-            if (e->anim && !rx->erosion.anim && ErosionEffect::defaultErosionEffect.animation)
-                rx->erosion.anim = new RoomAnim(*ErosionEffect::defaultErosionEffect.animation, room);
+            // The look: the erosion animation of the weapon the host names
+            // (see ErosionLook), else the default erosion effect's.
+            if (e->anim && !rx->erosion.anim)
+            {
+                RoomAnimDef *def = nullptr;
+                CustomWeaponDefinition *wd = !e->look.empty() && CustomWeaponManager::instance ? CustomWeaponManager::instance->GetWeaponDefinition(e->look) : nullptr;
+                if (wd && wd->customDamage) def = wd->customDamage->erosionEffect.animation;
+                if (!def) def = ErosionEffect::defaultErosionEffect.animation;
+                if (def) rx->erosion.anim = new RoomAnim(*def, room);
+            }
             if (starting && g_erosionNoted.insert(shipId * 1000 + (int)i).second)
                 Net().Note("room: guest ship " + std::to_string(shipId) + " room " + std::to_string(i) + " erodes on the host - same here");
         }
@@ -4358,6 +4410,21 @@ HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
     pvp::Writer w(MsgType::WeaponCmd);
     w.U8((uint8_t)idx).U8(1).U8(0);
     Net().SendGame(w.Data());
+}
+
+// The same for PDS shots (0.9.4): PDSFire has its own CollisionCheck
+// (FTLGame.exe 0x44f6a0: when the shot is at its target point it calls the
+// ship's DamageArea itself), which the hook below never saw, so a copy of a
+// PDS shot decided its own hit on the guest.
+HOOK_METHOD_PRIORITY(PDSFire, CollisionCheck, -1000, (Collideable *other) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> PDSFire::CollisionCheck -> Begin (PvpCombat.cpp)\n")
+    if (IsGuestFight())
+    {
+        Ghost *g = FindGhost(this);
+        if (!g || g_replay.ghost != g) return;
+    }
+    super(other);
 }
 
 // Guest: a copy of a host projectile touches nothing on its own. Its
