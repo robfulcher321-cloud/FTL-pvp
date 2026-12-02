@@ -937,6 +937,40 @@ with its own and switches when the first Frame is there. It can change in
 the middle of a fight (the test interface's `act mirror` does that on the
 host).
 
+**Seen on the test PC** (build fcaa162, both copies, 2026-12-02; pictures in
+`pvp-logs/shots/fcaa162_*`, details in `pvp-logs/fable_run10_progress.md`):
+
+* MV Kestrel against MV Kestrel (drawn at 0.89), flagship against pleasure
+  flagship (0.84), and the two least symmetric layouts in Multiverse
+  (`PLAYER_SHIP_SSLG_3` against `PLAYER_SHIP_CRYSTALLINE`, 0.81): the
+  opponent faces left on both screens, top stays top. The same matches with
+  the mirror switched off in the middle of the fight (`act mirror`) are the
+  0.12 picture; the guest follows the host's switch by itself.
+* Readable on the mirrored ship: room icons, MISS, the hacking tooltip;
+  mirrored with it: interiors, doors, crew, weapons, the hacking drone on
+  the hull.
+* Real mouse clicks at positions worked out from the formula above: weapon
+  aim (host: the room under the cursor lights up, the aim is that room's
+  centre; the same room with the mirror on and off, each at its own place),
+  a beam's two points (guest; the aim line runs from the first click to the
+  cursor; on the flagship too), hacking target, mind control target, a
+  boarder selected on the opponent's ship and sent to another room (green
+  square under the cursor), own crew sent (guest, the pilot from the bow
+  room).
+* Films of a laser, a beam and a flak volley from the host at the guest and
+  of a beam and a flak volley the other way: the same positions in both
+  copies' frame lists, and on the other player's screen the shots leave the
+  mirrored weapon to the left.
+* `run_scenario all` with the mirror on (the test config has no
+  `mirror_opponent` line, so it is the default): 19 of 19 pass. The
+  scenarios press controls through FTL's functions, not through screen
+  positions; the mirrored mouse path is what the real clicks above test.
+* A combat drone from each side for 96 s: at the ship that is mirrored on
+  the host's screen 32 of 32 shots met the shield; the drones keep the same
+  distances from the bubble on both copies and for both ships (0.06 - 1.23
+  of the bubble's radius, as before the mirror).
+* compare: 0 hard differences after the clicks.
+
 **Not done:** text a script prints inside a ship's view would be mirrored
 (FTL prints none there, nor does Multiverse 5.5.1: its scripts draw into
 ship space in `hull-anims.lua` and `core.lua`, pictures only). Letters that
