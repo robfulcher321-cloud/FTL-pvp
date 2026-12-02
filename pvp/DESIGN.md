@@ -742,7 +742,7 @@ checks). Milestone 3.
 
 ## Status (code as of 0.12.0, protocol 24; test PC sessions of 2026-12-02)
 
-### After the first real game (0.11.0, Robert host, a friend guest, over ZeroTier): builds 3f4202e -> ca6f97f
+### After the first real game (0.11.0, Robert host, a friend guest, over ZeroTier): builds 3f4202e -> 846a5a4
 
 The lobby, the shop, READY and the fight worked and every outcome was the
 same on both screens. What was wrong was on the guest's screen (and one thing
@@ -754,7 +754,7 @@ copies, each frame with every projectile's state. Evidence per item:
 |---|---|---|---|
 | Beams show only briefly on the guest, without their trace (own and enemy beams) | A beam sweeps from `target1` towards `target2`; the point it has reached is `Projectile::target` / `final_end`, moved by `BeamWeapon::OnUpdate` (FTLGame.exe 0x435ec1) until it is a beam length from `target1` (0x435f33). The guest fires its copy of the weapon with the aim points as the host's weapon had them stored, and FTL's `Fire` turns a beam's two points round, so the copy was built from the far end. `target1` / `target2` were corrected when the copy was bound to the host's beam, the reached point was not: a whole beam length from `target1` in its first frame, so it was over | The sweep of a bound beam starts at the host's first point (`GuestBindVolley`) | Before (3f4202e): host `final_end` 105 -> 275 over 18 frames (1.2 s), guest one frame at 275, gone in the next. After (3d288cb): 18 frames on both, the same point in each, for the host's beam and for the guest's own; the same picture on both copies |
 | Flak pieces don't show on the guest | **A flak drone's:** a drone's flak piece is a `LaserBlast` whose picture is one of the weapon's `<projectiles>` images (`CustomDrones.cpp`); the guest made its copy of a drone's shot from the weapon blueprint (`CreateLaserBlast`), which has no such picture. The guest's log says it for every shot: `projectile #25 looks like 'debris_med' on the host (frame 0), our copy was made as ''`. **A flak weapon's:** not reproduced - see below | Protocol 24: every projectile's picture travels with it (flight animation by name, the frame it stands on, the "fake piece" flag), for volleys and for projectiles announced outside a volley | The drone's pieces are drawn on the guest, same picture and place as on the host. Flak weapons (Flak I from each side, Chain Flak): all pieces (real and fake) had the same picture, frame and positions on both copies through the whole flight and are drawn on the guest - **and already had the right picture before the change** (no log line says otherwise). So "weapon flak invisible" was not seen on one PC; the pieces are small and dark grey on a dark hull |
-| A flak drone's shot went through the shield | **Real, on both copies, and FTL's own rule.** `ShipManager::CollisionShield` (0x498830) tests the shot's START point first (`Shields::CollisionTest`, 0x498943) and reports no collision when it is already inside the bubble (0x4989d6): a shot meets the shield only when it crosses its edge from outside. A combat drone flies over the ship, inside the bubble (350 x 220 around 251,175 on the Kestrel), and a shot fired from there starts inside. The same code runs for the player's ship in a normal game | None (no desync). Whether PvP should change FTL's rule is a design decision | Host log: `shot 10 hit = 1`, hull 28 -> 27, with one shield layer up and no `shield` line; `shot 11 shield = 2` (blocked). Film: shot 10 started at (485,183), where the drone was, inside the bubble; shot 11 started at (664,266) outside and stopped on the edge at (587,233). The guest's copies ended at the same points |
+| A flak drone's shot went through the shield | **Real, on both copies - and the arena's doing.** A shot only meets a shield when it crosses the bubble's edge from outside (`ShipManager::CollisionShield` 0x498830 tests the START point first, 0x498943, and reports nothing when it is inside). A combat drone flies between points on an ellipse 15 % outside its target's "shield shape" and fires at those points. That shape is `Ship::GetBaseEllipse` (`ShipManager::GetShieldShape` 0x724250), which for a ship that isn't ship 0 is placed for an enemy layout; the arena re-centres the opponent's bubble on its rooms, but did so in the shield system only. On the host (which runs the fight) the guest's ship is ship 1: orbit round 251,285, bubble round 251,175 (MV Kestrel, both 350 x 220), so half the orbit points lay inside the bubble | (1) In the arena a ship's shield shape is its shield system's bubble, for everything that asks (and a destination FTL picked from another ellipse is moved). (2) FTL itself fires about one shot in ten while the drone is crossing the ship, from inside (seen on ship 0, whose geometry was never touched): in a PvP fight a combat drone now holds its shot until it is outside the bubble. That is a rule of ours on top of FTL's, the same for both ships; beam drones are unchanged | 3d288cb: guest's drone at ship 0: 12 of 12 shots met the shield; host's drone at ship 1: about half did not. 8bc8f50 (fix 1): the drones' positions against the bubble have the same spread for both ships (0.03 .. 1.44 / 1.43); at ship 1 32 of 33 met the shield, at ship 0 32 of 36. Fix 2 (846a5a4): see the last run below |
 | No laser when crew attack a system or a door on the guest (fine against crew) | A crew member's shots are made by `CrewAnimation::UpdateShooting` (0x47d030), aimed at `CrewAnimation::target`; FTL sets that in `SetDirection(position, goal)` (0x473c50) from `CrewMember::UpdateRepair` (sabotage) and `UpdateMovement` (a door in the way), both switched off on the guest, so the target stayed where it was and UpdateShooting found it "too far, in another room". Against crew it worked because `CheckFighting` still runs there | Protocol 24: the shooting target and `bExactShooting` travel with every crew member's animation state | Boarders at the shields system and at a level-2 door: the guest's copy has the host's target (the room's centre / the door), `anim_shots` 1, and the red shots are in the guest's frames where they are in the host's |
 | The opponent's rooms show no interior art (med unit, consoles ...) | FTL loads a system room's interior picture for every ship (`ShipManager::AddSystem` 0x49d0aa -> `ShipSystem::SetFloorImage`) but draws it for ship 0 only: `ShipSystem::OnRenderFloor` (0x6156d0) tests `iShipId` at 0x615713, `CloakingSystem::OnRenderFloor` (0x609680) returns at once. So it was missing on **both** copies (each copy's ship 1 is the opponent) | The test is passed for the opponent's systems for the length of FTL's own drawing call (`PvpArena.cpp`); the stand-in console FTL draws in an enemy's system room (`Room::OnRenderSystem` 0x46a9ce) is left out where an interior picture is drawn. `ShipManager::OnRender` (0x49adcf) already skips rooms the sensors don't show | Both copies, both seeing all 21 rooms: the opponent's ship has the same interiors as the own ship |
 | The guest's green destination square is on the wrong square when crew walk to another room | The wire had the room a crew member is IN and the number of the square it is going TO; the guest put that square into the room it was in. FTL draws the green square at `currentSlot.worldLocation` (`CrewMember::OnRenderPath` 0x470c70) | Protocol 24: the destination room travels too | Real clicks on the guest (select, right-click a room four rooms away): the green square is in the destination room while the crew member is still walking through the rooms between |
@@ -762,8 +762,54 @@ copies, each frame with every projectile's state. Evidence per item:
 | PvP or Solo at the start | (feature) | see "PvP or Solo" | Test hook `pvp`: dialog shown before the window on both copies (picture), PvP pressed, both connect. `solo`: `PvP is off for this run`, Hyperspace + Multiverse load, no test interface although the config asks for one, no session, `pvp_netlog.txt` untouched. `close`: `quitting`, the log ends there. Last answer `solo` in `pvp_last_mode.txt`: Solo is the default button. **Not run:** `ask_mode=0`, `FTL_PVP_MODE`, a human's click (the harness never gets the dialog without the hook) |
 | GOG: the installer refuses an unmodded ftl.dat | The installer knew "unmodded" only as the Steam file's hash | An ftl.dat is unmodded when it is FTL's archive and holds no file a mod install leaves (`data/hyperspace.xml`, `mod-appendix/`); its 189 `data/` files are then compared with the Steam copy's (`pvp_steam_vanilla_data.txt`, names and checksums) and the differences written to `pvp_vanilla_data_diff.txt` | **Not executed** (no PowerShell in the build environment, no GOG copy). Whether a GOG copy can play a Steam copy is **not known**: of the 189 vanilla data files Multiverse replaces 15, appends to 22 and leaves 152, so 174 of them are part of the modded game's content hash; one differing file there and the handshake says the mods differ. The installer on a GOG PC says which |
 
-Still open from this list: a flak weapon's pieces invisible on the guest in
-a real game (not reproduced on one PC).
+**The flak weapon in the real game** (its log is in the installer-test copy,
+`pvp\install-test\test-ftl\pvp_netlog.txt`): MV Kestrel against MV Kestrel,
+`SHOTGUN_1` in slot 1 aimed at room 11 (4 volleys), a `FLAK_1_AMP2` drone
+(29 shots) and a `GUARDIAN_1_MISSILE` out, ping 18 ms, guest buffer 100 ms.
+The guest's player saw none of the flak, gun or drone. On the test PC the
+same weapon's pieces are drawn on the guest: alone, with the flak drone out
+at the same time, through a relay that holds every chunk 60 ms + up to 50 ms
+(new: `relay.py --delay-ms / --jitter-ms`), and on the old build a0654b0
+itself with a flak drone out (screenshot: the pieces leaving the host's
+weapon in the guest's target window). So what hid the GUN's pieces on the
+friend's PC is **not found**; only the drone's is. What is different there
+and can't be tested here: another PC, an install made by the installer. If
+it happens again on 0.12: the guest's `pvp_netlog.txt` says whether its
+copies were made (`shot #N never left our copy`, `impact of shot #N but we
+have no copy of it`, `SYNC PROBLEMS` in its status line).
+
+### Asked for and not built: the opponent upright, both ships scaled to fit
+
+Robert's decision after the first game (two flagship-size ships overlap; the
+opponent should be shown like a normal FTL enemy, bow up). Looked into, not
+built:
+
+* **FTL does not turn enemy ships when it draws them.** `CombatControl::
+  RenderTarget` (0x55ff00) translates to `targetPosition` and draws; there is
+  no rotation in it. A normal enemy faces up because its layout and hull art
+  are authored that way. `ShipGraph` does have a world position, rotation and
+  scale (`ConvertToWorldPosition` 0x45ab00, `ConvertToLocalPosition`
+  0x45abc0), but the whole exe calls them once (`ShipManager::ContainsPoint`):
+  nothing is drawn or clicked through them.
+* So a player-ship blueprint can only be shown upright by turning it
+  ourselves, and a quarter turn of the drawing lays everything in it on its
+  side: crew sprites, room icons, damage numbers, health bars, text. Each
+  would have to be turned back one by one, and every click path given the
+  inverse.
+* **Scale to fit without the turn** is the workable half: one uniform scale
+  per ship around FTL's own translate (render), and its inverse where the
+  mouse is mapped onto a ship. The places are known (they all go through
+  `combatControl.targetPosition` for the opponent and `shipPosition` for the
+  own ship): `CombatControl::MouseMove / MouseClick / MouseRClick / MouseUp`,
+  the weapon aiming and beam aiming, `CrewControl`, the door clicks, the
+  hacking / mind / teleporter / temporal targeting, the tooltips, plus the
+  drawing passes that use those positions outside `ShipManager::OnRender`
+  (projectiles and drones in a ship's space, the name tags, our own shield
+  re-centring). It is a change of its own size and needs its own test round
+  (real clicks on a scaled ship for every one of those paths).
+* The overlap itself: `shots/3d288cb_BEFORE_flagship_vs_pleasureflag_host_
+  overlap.png` (the wide opponent window covers the right part of the own
+  flagship).
 
 ### The lobby and shop on the test PC (builds 1eeaa9c -> 40265f0)
 
