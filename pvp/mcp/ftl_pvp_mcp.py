@@ -481,8 +481,17 @@ def text(obj):
        "relay": {"type": "boolean", "description": "Connect the two through a local relay.py (needed for the connection-loss scenarios)."},
        "hazard": {"type": "string", "description": "The arena's environment: none (default), asteroids, sun, pulsar, nebula, storm."},
        "via_steam": {"type": "boolean", "description": "Start the first copy through Steam (steam://rungameid) instead of running FTLGame.exe directly."},
-       "wait_s": {"type": "number", "description": "How long to wait in this call (default 40; the work goes on in the background)."}})
+       "wait_s": {"type": "number", "description": "How long to wait in this call (default 40; the work goes on in the background)."},
+       "ftl_dir": {"type": "string", "description": "Use another FTL folder from now on (e.g. a test install made by the player installer); running copies are closed and their config put back first. Omit to keep the current one (status shows it)."}})
 def t_launch_pair(a):
+    new_dir = (a.get("ftl_dir") or "").strip().strip('"')
+    if new_dir and os.path.abspath(new_dir) != SESSION.ftl_dir:
+        if not os.path.isfile(os.path.join(new_dir, "FTLGame.exe")):
+            raise ToolError("no FTLGame.exe in %s" % new_dir)
+        SESSION.close_all(restore=True)
+        SESSION.ftl_dir = os.path.abspath(new_dir)
+        SESSION.config_backup_made = False
+        log("FTL folder is now", SESSION.ftl_dir)
     extra = {"hazard": a["hazard"]} if a.get("hazard") and a["hazard"] != "none" else None
     rid = RUNS.start("launch", lambda progress: SESSION.launch_pair(bool(a.get("restart")), bool(a.get("relay")), extra, bool(a.get("via_steam")), START_WAIT_S, progress))
     return text(RUNS.wait(rid, a.get("wait_s", 40)))
