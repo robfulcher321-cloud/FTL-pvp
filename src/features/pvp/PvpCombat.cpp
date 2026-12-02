@@ -215,6 +215,40 @@ namespace
         return out;
     }
 
+    // Which way a weapon's shots leave its ship. FTL decides that by ship
+    // number alone: ProjectileFactory::Fire (FTLGame.exe 0x40cc3f-0x40cc57)
+    // sets currentFiringAngle to 0 (right) for ship 0 and to 270 (up, the
+    // constant at 0x82a838) for any other ship, because an enemy ship's layout
+    // has its bow up. Every projectile a weapon makes takes its heading from
+    // that angle (laser 0x40dac2, missile 0x40da1d, beam 0x40d662, bomb), and
+    // the muzzle offset of a missile goes by it too (0x40d4a9 / 0x40e537). It
+    // then flies straight until it is 800 px from the ship's origin on either
+    // axis (SpaceManager::OnLoop 0x41caca: +-800, any direction) and enters the
+    // target's space. In the arena the opponent is a player ship drawn bow to
+    // the right, so its shots left through the top of its box (Robert,
+    // 2026-12-02). Here the angle is the way the weapon is drawn on its mount,
+    // for both ships and on both copies: weapon art points up, and a mount with
+    // rotate="true" turns it a quarter clockwise, to the right
+    // (WeaponAnimation::OnRender 0x458506: GL_Rotate(90) when bRotation).
+    // ShipManager::RenderWeapons (0x49aaf2) hands the mount to the weapon every
+    // frame; a weapon that was never drawn fires to the right like a player's.
+    std::set<std::pair<int, std::string>> g_angleNoted;
+    void ArenaFiringAngle(ProjectileFactory *pf)
+    {
+        if (!PvpArenaFighting() || !pf || (pf->iShipId != 0 && pf->iShipId != 1)) return;
+        bool seen = pf->mount.position.x != 0 || pf->mount.position.y != 0;
+        float was = pf->currentFiringAngle;
+        pf->currentFiringAngle = (!seen || pf->mount.rotate) ? 0.f : 270.f;
+        std::string name = pf->blueprint ? pf->blueprint->name : std::string("?");
+        if (g_angleNoted.insert(std::make_pair(pf->iShipId * 2 + (pf->mount.rotate ? 1 : 0) + (seen ? 0 : 4), name)).second)
+        {
+            char b[220];
+            snprintf(b, sizeof(b), "arena: ship %d weapon %s fires along %.0f degrees (mount at %d,%d rotate=%d mirror=%d%s; FTL's own: %.0f)", PvpArenaFighting() && IsGuestFight() ? Mirror(pf->iShipId) : pf->iShipId,
+                     name.c_str(), pf->currentFiringAngle, pf->mount.position.x, pf->mount.position.y, pf->mount.rotate ? 1 : 0, pf->mount.mirror ? 1 : 0, seen ? "" : ", not drawn yet", was);
+            Net().Note(b);
+        }
+    }
+
     int CrewDestRoom(CrewMember *c) { return c->currentSlot.roomId >= 0 ? c->currentSlot.roomId : c->iRoomId; }
 
     // The square a crew member is standing on / walking to, as a slot number
@@ -4992,6 +5026,7 @@ void PvpCombatReset()
     g_cloneDying.clear();
     g_cloneNoted.clear();
     g_cloneLate[0].clear();
+    g_angleNoted.clear();
     g_cloneLate[1].clear();
     g_droneCrewLate[0].clear();
     g_droneCrewLate[1].clear();
@@ -5223,6 +5258,7 @@ HOOK_METHOD(ProjectileFactory, Fire, (std::vector<Pointf> &points, int target) -
             })) return;
     }
     super(points, target);
+    ArenaFiringAngle(this);
     if (!IsGuestFight() || g_applyingShot || iShipId != 0) return;
     ShipManager *me = G_->GetShipManager(0);
     ShipManager *targetShip = G_->GetShipManager(target);

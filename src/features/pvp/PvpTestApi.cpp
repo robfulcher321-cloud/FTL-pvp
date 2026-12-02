@@ -335,6 +335,8 @@ namespace
         j.K("ammo").I(pf->iAmmo);
         j.K("queued_shots").I((long long)pf->queuedProjectiles.size());
         j.K("fire_when_ready").B(pf->fireWhenReady);
+        // Which way its shots leave the ship (0 = right, 270 = up) and how it sits on its mount.
+        j.K("firing_angle").F(pf->currentFiringAngle).K("mount_x").I(pf->mount.position.x).K("mount_y").I(pf->mount.position.y).K("mount_rotate").B(pf->mount.rotate).K("mount_mirror").B(pf->mount.mirror);
         j.K("armed").B(armed != nullptr && armed == pf);
         // Where it is aimed (the player's own copy knows; the copy of the
         // opponent's weapon only while it fires).
