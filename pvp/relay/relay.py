@@ -29,23 +29,65 @@ WAIT_TIMEOUT = 3600     # a lone player is dropped after an hour
 MAX_ROOMS = 500
 
 waiting = {}            # room -> (reader, writer)
+ARGS_DELAY = False
 
 
 def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
 
 
+# Testing only: hold every chunk back for DELAY_MS plus up to JITTER_MS (a
+# different amount for every chunk, order kept, as a slow uneven line does).
+# Set with --delay-ms / --jitter-ms, or - for the test harness, which starts
+# the relay with fixed arguments - by a file relay_test_delay.txt next to this
+# program holding "<delay ms> <jitter ms>" (read when two players are paired).
+DELAY_MS = 0
+JITTER_MS = 0
+
+
+def read_delay_file():
+    global DELAY_MS, JITTER_MS
+    import os
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay_test_delay.txt")) as f:
+            parts = f.read().split()
+        DELAY_MS, JITTER_MS = max(0, int(parts[0])), max(0, int(parts[1])) if len(parts) > 1 else 0
+        log("test delay from relay_test_delay.txt:", DELAY_MS, "ms +", JITTER_MS, "ms jitter, each way")
+    except (OSError, ValueError, IndexError):
+        pass
+
+
 async def pump(reader, writer):
+    import random
+    queue = asyncio.Queue()
+
+    async def sender():
+        while True:
+            due, data = await queue.get()
+            if data is None:
+                break
+            wait = due - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            writer.write(data)
+            await writer.drain()
+
+    send_task = asyncio.ensure_future(sender()) if (DELAY_MS or JITTER_MS) else None
     try:
         while True:
             data = await reader.read(65536)
             if not data:
                 break
-            writer.write(data)
-            await writer.drain()
+            if send_task is None:
+                writer.write(data)
+                await writer.drain()
+            else:
+                queue.put_nowait((time.monotonic() + (DELAY_MS + random.uniform(0, JITTER_MS)) / 1000.0, data))
     except (ConnectionError, asyncio.CancelledError, OSError):
         pass
     finally:
+        if send_task is not None:
+            send_task.cancel()
         try:
             writer.close()
         except Exception:
@@ -110,6 +152,8 @@ async def handle(reader, writer):
         return
 
     r1, w1 = other
+    if not ARGS_DELAY:
+        read_delay_file()
     log("room", repr(room), "paired:", w1.get_extra_info("peername"), "<->", peer)
     try:
         w1.write(b"PEER H\n")
@@ -137,7 +181,12 @@ async def main():
     ap = argparse.ArgumentParser(description="FTL PvP relay")
     ap.add_argument("--port", type=int, default=27016)
     ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--delay-ms", type=int, default=0, help="testing: hold every chunk back this long, each way")
+    ap.add_argument("--jitter-ms", type=int, default=0, help="testing: plus up to this much, different for every chunk")
     args = ap.parse_args()
+    global DELAY_MS, JITTER_MS, ARGS_DELAY
+    DELAY_MS, JITTER_MS = max(0, args.delay_ms), max(0, args.jitter_ms)
+    ARGS_DELAY = bool(DELAY_MS or JITTER_MS)
     server = await asyncio.start_server(handle, args.bind, args.port)
     log("FTL PvP relay listening on", args.bind, "port", args.port)
     async with server:

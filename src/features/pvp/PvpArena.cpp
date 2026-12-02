@@ -12,6 +12,7 @@
 #include "Global.h"
 #include "CustomBackgroundObject.h"
 #include <algorithm>
+#include <cmath>
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 
@@ -648,4 +649,73 @@ HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
     _shipObject.iShipId = 0;
     super(glowLevel);
     _shipObject.iShipId = 1;
+}
+
+// ---- Drones orbit the shield bubble shots are tested against.
+// A combat drone flies from point to point on an ellipse 15 % outside its
+// target's "shield shape" and fires from those points, so its shots start
+// outside the bubble and meet the shield (ShipManager::CollisionShield,
+// FTLGame.exe 0x498830, only reports a shield hit for a shot that crosses the
+// bubble's edge: a shot that starts inside goes through). The shield shape a
+// drone asks for is Ship::GetBaseEllipse (ShipManager::GetShieldShape
+// 0x724250), which for a ship that isn't ship 0 is placed for an enemy
+// layout; the arena centres the opponent's bubble on its rooms instead
+// (above, and the Loadout's bubble), but only in the shield system. So for
+// the opponent's ship the orbit was centred 110 px below the bubble (MV
+// Kestrel: orbit round 251,285, bubble round 251,175, both 350 x 220), half
+// of its points lay inside the bubble, and a drone's shots fired from there
+// went straight through the shield - for the host's drones only, since the
+// host's own ship is ship 0 on the copy that runs the fight (Robert, 0.11.0;
+// measured on 3d288cb: 12 of 12 shots at ship 0 met the shield, about half
+// of the shots at ship 1 did not). In the arena a ship's shield shape is its
+// shield system's bubble, for everything that asks.
+HOOK_METHOD_PRIORITY(ShipManager, GetShieldShape, -1000, () -> Globals::Ellipse)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::GetShieldShape -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::Inactive || !shieldSystem) return super();
+    return shieldSystem->baseShield;
+}
+
+// The same for a destination FTL has just picked, should the call above not
+// be the one a drone's request reaches (it asks through its target's
+// Targetable interface): the point is moved from the ellipse FTL used to the
+// shield system's.
+namespace
+{
+    void ArenaFixDroneDestination(SpaceDrone *d)
+    {
+        if (g_state == ArenaState::Inactive || !d || !d->movementTarget) return;
+        ShipManager *ship = (d->currentSpace == 0 || d->currentSpace == 1) ? G_->GetShipManager(d->currentSpace) : nullptr;
+        if (!ship || !ship->shieldSystem || d->movementTarget != &ship->_targetable) return;
+        Globals::Ellipse used = d->movementTarget->GetShieldShape();
+        const Globals::Ellipse &real = ship->shieldSystem->baseShield;
+        if (used.center.x == real.center.x && used.center.y == real.center.y && used.a == real.a && used.b == real.b) return;
+        if (used.a < 1.f || used.b < 1.f) return;
+        Pointf was = d->destinationLocation;
+        d->destinationLocation.x = real.center.x + (was.x - used.center.x) * real.a / used.a;
+        d->destinationLocation.y = real.center.y + (was.y - used.center.y) * real.b / used.b;
+        static int noted = 0;
+        if (noted < 3)
+        {
+            ++noted;
+            char b[220];
+            snprintf(b, sizeof(b), "arena: drone destination moved from FTL's ellipse (%d,%d) to the shield bubble (%d,%d): %.0f,%.0f -> %.0f,%.0f", used.center.x, used.center.y,
+                     real.center.x, real.center.y, was.x, was.y, d->destinationLocation.x, d->destinationLocation.y);
+            PvpGetSession().Note(b);
+        }
+    }
+}
+
+HOOK_METHOD_PRIORITY(CombatDrone, PickDestination, -1000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CombatDrone::PickDestination -> Begin (PvpArena.cpp)\n")
+    super();
+    Pointf picked = destinationLocation;
+    ArenaFixDroneDestination(this);
+    if (picked.x != destinationLocation.x || picked.y != destinationLocation.y)
+    {
+        // (the way it flies there, as Hyperspace's own PickDestination works it out)
+        float h = std::atan2(destinationLocation.y - lastDestination.y, destinationLocation.x - lastDestination.x) * 180.f / 3.141592654f;
+        heading = h < 0.f ? h + 360.f : h;
+    }
 }
