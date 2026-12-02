@@ -9,6 +9,7 @@
 
 #include "net/PvpProtocol.h"
 #include "net/PvpTransport.h"
+#include "net/PvpDataHash.h"
 
 #include <cstdio>
 #include <memory>
@@ -35,6 +36,9 @@ struct Config
     std::string logFile = "pvp_netlog.txt";
     bool logPings = false;
     bool fairDelay = true; // host: hold its own orders as long as the guest's take (fair_delay=0 switches it off)
+    int reconnectSeconds = 60;      // a fight waits this long, paused, for a lost connection to come back (reconnect_s=)
+    int stallPauseMs = 1500;        // nothing heard for this long in a fight: both games pause until the line is back (stall_pause_ms=, 0 = never)
+    std::string hazard = "none";    // host: the arena's environment (hazard=none|asteroids|sun|pulsar|nebula|storm)
 
     // Reads "key=value" lines. Missing file => PvP stays off, so a normal
     // Hyperspace/Multiverse install is untouched unless the player opts in.
@@ -82,6 +86,30 @@ public:
     void SendGame(const std::vector<uint8_t> &frame);
     bool PopGame(std::vector<uint8_t> &out);
 
+    // ---- A fight and the connection under it (0.10).
+    // The game says which fight it is in and as what (role 1 host, 2 guest;
+    // 0 = none). While one is set, a lost connection is looked for again
+    // with the parts kept (the host only listens, the guest only connects)
+    // and the handshake carries the fight's number, so both sides know
+    // whether the new connection continues it.
+    void SetFight(uint8_t role, uint32_t fightId);
+    // Counts connections that reached READY; the game notices a new one by it.
+    uint32_t ConnectionNo() const { return connectionNo; }
+    // The connection we have now continues the fight named in SetFight.
+    bool Resumed() const { return resumed; }
+    // The opponent said goodbye (closed the game / left the arena): not a line problem.
+    bool PeerLeft() const { return peerLeft; }
+    const std::string &PeerLeftWhy() const { return peerLeftWhy; }
+    // Milliseconds since anything arrived from the opponent (0 when not connected).
+    uint64_t MsSinceHeard() const;
+    // Bytes queued for sending that the line hasn't taken yet.
+    size_t SendBacklog() const { return transport.PendingBytes(); }
+    // Worth showing after a handshake that passed (art / sound differ). Empty otherwise.
+    const std::string &DataNote() const { return dataNote; }
+
+    // Tests: cut the connection without saying goodbye, as a dead line would.
+    void DebugCutLine() { Drop(Phase::Lost, "line cut (test)"); }
+
     // Write a line to the PvP log (for game-side diagnostics).
     void Note(const std::string &line) { LogLine(line); }
 
@@ -117,12 +145,14 @@ private:
     bool theirHelloOk = false;   // we accepted their Hello
     bool ourHelloAccepted = false; // they accepted ours
 
-    // ftl.dat checksum, computed a slice per frame (no threads needed).
-    std::ifstream hashFile;
-    std::vector<char> hashBuf;
-    uint32_t hashCrc = 0;
-    uint64_t hashSize = 0;
+    // What is installed, worked out a slice per frame (no threads needed).
+    DataHasher hasher;
     bool hashOk = false;
+    uint32_t connectionNo = 0;
+    bool resumed = false;
+    bool peerLeft = false;
+    std::string peerLeftWhy;
+    std::string dataNote;
 
     uint64_t phaseStartMs = 0;
     uint64_t lastPingSentMs = 0;
@@ -133,6 +163,7 @@ private:
     std::deque<std::vector<uint8_t>> gameInbox;
     std::string myArenaShip;
     std::string opponentArenaShip;
+    std::string lastOpponentShip;
     uint32_t opponentArenaEntries = 0;
 
     FILE *logHandle = nullptr;

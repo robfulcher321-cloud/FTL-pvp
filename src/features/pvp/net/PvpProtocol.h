@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 19;
-static const char *const PVP_MOD_VERSION = "0.9.4";
+static const uint16_t PROTOCOL_VERSION = 20;
+static const char *const PVP_MOD_VERSION = "0.10.0";
 
 enum class MsgType : uint8_t
 {
@@ -57,6 +57,7 @@ enum class MsgType : uint8_t
     SysCmd = 19,     // command: guest -> host: one press / click with a sequence number: teleport, mind control, hacking, crew ability, time dilation,
                      //          and (0.9) system power, weapon power / autofire, drone, door, cloak, battery
     Timing = 20,     // state:   guest -> host, once a second: its jitter buffer (ms) and the jitter it measured (ms)
+    Resume = 21,     // command: both ways after a reconnect in the middle of a fight: which fight, and (guest) the last host frame it has
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;
@@ -125,8 +126,19 @@ struct HelloInfo
     uint16_t protocolVersion = PROTOCOL_VERSION;
     std::string pvpVersion = PVP_MOD_VERSION;
     std::string hyperspaceVersion;
-    uint32_t dataChecksum = 0; // CRC32 of ftl.dat (all mod content); 0 = unknown
-    uint64_t dataSize = 0;
+    // What is installed (0.10, see PvpDataHash.h): the files under data/ by
+    // content, everything else by path and size.
+    uint8_t dataKind = 0;      // 0 unknown, 1 CRC of the whole ftl.dat, 2 contents of the package
+    uint64_t dataHash = 0;
+    uint32_t dataFiles = 0;
+    uint64_t otherHash = 0;
+    uint64_t dataSize = 0;     // size of ftl.dat (only compared for kind 1)
+    // Reconnecting in the middle of a fight (0.10): the part we had in it
+    // (0 none, 1 host, 2 guest) and the fight's number. When both sides name
+    // the same fight and opposite parts, they keep those parts whichever of
+    // them happened to connect / listen this time.
+    uint8_t resumeRole = 0;
+    uint32_t resumeFight = 0;
 };
 
 std::vector<uint8_t> EncodeHello(const HelloInfo &h);
@@ -134,5 +146,7 @@ bool DecodeHello(Reader &r, HelloInfo &out);
 
 // Returns an empty string when compatible, otherwise a human-readable reason.
 std::string CheckCompatible(const HelloInfo &mine, const HelloInfo &theirs);
+// Compatible, but worth telling the players (art / sound files differ). Empty when there is nothing to say.
+std::string CompatibilityNote(const HelloInfo &mine, const HelloInfo &theirs);
 
 } // namespace pvp

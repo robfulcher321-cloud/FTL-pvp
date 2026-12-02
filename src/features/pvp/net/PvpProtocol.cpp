@@ -46,6 +46,7 @@ const char *NameOf(MsgType t)
     case MsgType::CrewOrder: return "CrewOrder";
     case MsgType::SysCmd: return "SysCmd";
     case MsgType::Timing: return "Timing";
+    case MsgType::Resume: return "Resume";
     }
     return "Unknown";
 }
@@ -130,7 +131,7 @@ std::string Reader::Str()
 std::vector<uint8_t> EncodeHello(const HelloInfo &h)
 {
     Writer w(MsgType::Hello);
-    w.U32(h.magic).U16(h.protocolVersion).Str(h.pvpVersion).Str(h.hyperspaceVersion).U32(h.dataChecksum).U64(h.dataSize);
+    w.U32(h.magic).U16(h.protocolVersion).Str(h.pvpVersion).Str(h.hyperspaceVersion).U8(h.dataKind).U64(h.dataHash).U32(h.dataFiles).U64(h.otherHash).U64(h.dataSize).U8(h.resumeRole).U32(h.resumeFight);
     return w.Data();
 }
 
@@ -140,15 +141,20 @@ bool DecodeHello(Reader &r, HelloInfo &out)
     out.protocolVersion = r.U16();
     out.pvpVersion = r.Str();
     out.hyperspaceVersion = r.Str();
-    out.dataChecksum = r.U32();
+    out.dataKind = r.U8();
+    out.dataHash = r.U64();
+    out.dataFiles = r.U32();
+    out.otherHash = r.U64();
     out.dataSize = r.U64();
+    out.resumeRole = r.U8();
+    out.resumeFight = r.U32();
     return r.Ok();
 }
 
-static std::string Hex(uint32_t v)
+static std::string Hex(uint64_t v)
 {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%08X", v);
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%016llX", (unsigned long long)v);
     return buf;
 }
 
@@ -161,10 +167,22 @@ std::string CheckCompatible(const HelloInfo &mine, const HelloInfo &theirs)
         return "PvP version mismatch (you " + mine.pvpVersion + ", them " + theirs.pvpVersion + ")";
     if (theirs.hyperspaceVersion != mine.hyperspaceVersion)
         return "Hyperspace version mismatch (you " + mine.hyperspaceVersion + ", them " + theirs.hyperspaceVersion + ")";
-    if (mine.dataChecksum == 0 || theirs.dataChecksum == 0)
+    if (mine.dataKind == 0 || theirs.dataKind == 0)
         return "could not verify game data (ftl.dat unreadable on one side)";
-    if (theirs.dataChecksum != mine.dataChecksum || theirs.dataSize != mine.dataSize)
-        return "installed mods differ (data " + Hex(mine.dataChecksum) + " vs " + Hex(theirs.dataChecksum) + ") - both players need identical mods";
+    if (mine.dataKind != theirs.dataKind)
+        return "game data can't be compared (one ftl.dat is a normal package, the other isn't) - both players need the same install";
+    if (mine.dataKind == 1 && (theirs.dataHash != mine.dataHash || theirs.dataSize != mine.dataSize))
+        return "installed mods differ (ftl.dat " + Hex(mine.dataHash) + " vs " + Hex(theirs.dataHash) + ") - both players need identical mods";
+    if (mine.dataKind == 2 && (theirs.dataHash != mine.dataHash || theirs.dataFiles != mine.dataFiles))
+        return "installed mods differ (game data " + Hex(mine.dataHash) + " / " + std::to_string(mine.dataFiles) + " files vs " + Hex(theirs.dataHash) + " / " +
+               std::to_string(theirs.dataFiles) + ") - both players need the same mods in the same order";
+    return std::string();
+}
+
+std::string CompatibilityNote(const HelloInfo &mine, const HelloInfo &theirs)
+{
+    if (mine.dataKind == 2 && theirs.dataKind == 2 && mine.otherHash != theirs.otherHash)
+        return "images / sounds differ between the two installs (" + Hex(mine.otherHash) + " vs " + Hex(theirs.otherHash) + "): the game data is the same, so the fight is; it may look or sound different";
     return std::string();
 }
 

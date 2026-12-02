@@ -8,7 +8,8 @@ g++ -std=c++17 -Wall -Wextra -O1 -pthread -I "$ROOT/src" \
     "$ROOT/src/features/pvp/PvpSession.cpp" \
     "$ROOT/src/features/pvp/net/PvpProtocol.cpp" \
     "$ROOT/src/features/pvp/net/PvpTransport.cpp" \
-    -o /tmp/pvp_session_test
+    "$ROOT/src/features/pvp/net/PvpDataHash.cpp" \
+    -o /tmp/pvp_session_test -lz
 # Tests write scratch files to the current folder.
 cd "$(mktemp -d)"
 # The relay (pvp/relay/relay.py) for the relay tests, if Python is there.

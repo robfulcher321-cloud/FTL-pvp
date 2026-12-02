@@ -72,6 +72,9 @@ public:
     bool PopFrame(std::vector<uint8_t> &out);
 
     void Close();
+    // Bytes queued by SendFrame that the connection hasn't taken yet (a
+    // stalled line shows up here first).
+    size_t PendingBytes() const { return sendBuf.size(); }
 
     State GetState() const { return state; }
     const std::string &LastError() const { return lastError; }

@@ -1,4 +1,5 @@
 #include "PvpSession.h"
+#include <algorithm>
 
 #include <cstdlib>
 #include <cstring>
@@ -73,6 +74,14 @@ Config Config::Load(const std::string &path, std::string *problem)
         else if (key == "log_file") c.logFile = val;
         else if (key == "log_pings") c.logPings = (val == "1" || Lower(val) == "true");
         else if (key == "fair_delay") c.fairDelay = !(val == "0" || Lower(val) == "false" || Lower(val) == "off");
+        else if (key == "reconnect_s") c.reconnectSeconds = std::max(0, std::min(600, std::atoi(val.c_str())));
+        else if (key == "stall_pause_ms") c.stallPauseMs = std::max(0, std::min(9000, std::atoi(val.c_str())));
+        else if (key == "hazard" || key == "arena_hazard")
+        {
+            std::string v = Lower(val);
+            if (v == "none" || v == "asteroids" || v == "sun" || v == "pulsar" || v == "nebula" || v == "storm") c.hazard = v;
+            else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": unknown hazard '" + val + "' (none, asteroids, sun, pulsar, nebula, storm)";
+        }
     }
     if (problem && problem->empty())
     {
@@ -158,13 +167,11 @@ void Session::Start(const Config &config, const std::string &hyperspaceVersion)
 
     phase = Phase::HashingData;
     phaseStartMs = NowMs();
-    hashFile.close();
-    hashFile.clear();
-    hashFile.open(cfg.dataFile, std::ios::binary);
-    hashOk = (bool)hashFile;
-    hashCrc = 0xFFFFFFFFu;
-    hashSize = 0;
-    hashBuf.assign(1 << 20, 0);
+    hashOk = hasher.Open(cfg.dataFile);
+    connectionNo = 0;
+    resumed = peerLeft = false;
+    peerLeftWhy.clear();
+    dataNote.clear();
 }
 
 void Session::Stop(const std::string &reason)
@@ -190,7 +197,9 @@ void Session::BeginSearch()
     lastPingMs = -1;
     phaseStartMs = NowMs();
 
-    if (cfg.mode == Config::Mode::Host)
+    // In the middle of a fight the parts are kept: its host waits to be
+    // called, its guest calls.
+    if (cfg.mode == Config::Mode::Host || (cfg.mode == Config::Mode::Auto && mine.resumeRole == 1))
     {
         if (transport.Listen(cfg.port))
         {
@@ -237,27 +246,25 @@ void Session::Tick()
 
     case Phase::HashingData:
     {
-        // ~4 MB per frame: a ~1 GB Multiverse ftl.dat takes a few seconds at
-        // the main menu without stalling the game.
-        bool finished = !hashOk;
-        for (int i = 0; i < 4 && !finished; ++i)
-        {
-            hashFile.read(hashBuf.data(), (std::streamsize)hashBuf.size());
-            std::streamsize n = hashFile.gcount();
-            hashCrc = Crc32Update(hashCrc, hashBuf.data(), (size_t)n);
-            hashSize += (uint64_t)n;
-            if (!hashFile) finished = true;
-        }
-        if (!finished) return;
-
-        hashFile.close();
-        hashBuf.clear();
-        hashBuf.shrink_to_fit();
-        mine.dataChecksum = (hashOk && hashSize > 0) ? (hashCrc ^ 0xFFFFFFFFu) : 0;
-        mine.dataSize = hashSize;
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%08X (%llu bytes)", mine.dataChecksum, (unsigned long long)hashSize);
-        LogLine(std::string(hashOk ? "data checksum " : "COULD NOT READ data file, checksum ") + buf + " from " + cfg.dataFile);
+        // ~4 MB per frame. The files under data/ are a few tens of MB, so
+        // this is over in a moment; only a file that isn't a package is read
+        // whole (a ~1 GB Multiverse ftl.dat then takes a few seconds).
+        if (hashOk && !hasher.Step(4u << 20)) return;
+        const DataHash &dh = hasher.Result();
+        mine.dataKind = hashOk ? dh.kind : 0;
+        mine.dataHash = dh.dataHash;
+        mine.dataFiles = dh.dataFiles;
+        mine.otherHash = dh.otherHash;
+        mine.dataSize = dh.fileSize;
+        char buf[300];
+        if (mine.dataKind == 2)
+            std::snprintf(buf, sizeof(buf), "game data %016llX (%u files under data/, by content), art and sound %016llX (%u files, by name and size), from %s",
+                          (unsigned long long)dh.dataHash, dh.dataFiles, (unsigned long long)dh.otherHash, dh.otherFiles, cfg.dataFile.c_str());
+        else if (mine.dataKind == 1)
+            std::snprintf(buf, sizeof(buf), "%s is not read as a package (%s): CRC of the whole file %08llX (%llu bytes)", cfg.dataFile.c_str(), dh.problem.c_str(),
+                          (unsigned long long)dh.dataHash, (unsigned long long)dh.fileSize);
+        else std::snprintf(buf, sizeof(buf), "COULD NOT READ %s (%s)", cfg.dataFile.c_str(), dh.problem.c_str());
+        LogLine(buf);
         BeginSearch();
         return;
     }
@@ -273,7 +280,7 @@ void Session::Tick()
         }
         if (transport.GetState() == Transport::State::Failed || now - phaseStartMs > CONNECT_TRY_MS)
         {
-            if (cfg.mode == Config::Mode::Auto)
+            if (cfg.mode == Config::Mode::Auto && mine.resumeRole != 2)
             {
                 // Nobody hosting: become the host.
                 if (transport.Listen(cfg.port))
@@ -307,7 +314,7 @@ void Session::Tick()
             Drop(Phase::Lost, transport.LastError());
             return;
         }
-        if (cfg.mode == Config::Mode::Auto && now > phaseStartMs && now - phaseStartMs > 6000)
+        if (cfg.mode == Config::Mode::Auto && mine.resumeRole != 1 && now > phaseStartMs && now - phaseStartMs > 6000)
         {
             transport.Close();
             BeginSearch();
@@ -315,7 +322,7 @@ void Session::Tick()
         return;
 
     case Phase::Lost:
-        if (now - phaseStartMs > RESEARCH_AFTER_LOST_MS) BeginSearch();
+        if (now - phaseStartMs > (mine.resumeRole ? (uint64_t)500 : RESEARCH_AFTER_LOST_MS)) BeginSearch();
         return;
 
     case Phase::Handshaking:
@@ -391,6 +398,19 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
             return;
         }
         theirHelloOk = true;
+        dataNote = CompatibilityNote(mine, theirs);
+        if (!dataNote.empty()) LogLine("note: " + dataNote);
+        // The same fight, the opposite parts: carry on as before, whoever
+        // called whom this time.
+        resumed = mine.resumeRole != 0 && theirs.resumeRole != 0 && mine.resumeFight == theirs.resumeFight && mine.resumeRole != theirs.resumeRole;
+        if (resumed)
+        {
+            bool was = isHost;
+            isHost = mine.resumeRole == 1;
+            LogLine(std::string("reconnected into fight #") + std::to_string(mine.resumeFight) + " as " + (isHost ? "HOST" : "GUEST") + (was != isHost ? " (parts kept, the connection came up the other way round)" : ""));
+        }
+        else if (mine.resumeRole != 0)
+            LogLine("connected, but the opponent isn't in our fight #" + std::to_string(mine.resumeFight) + " any more (theirs: #" + std::to_string(theirs.resumeFight) + " part " + std::to_string(theirs.resumeRole) + ")");
         break;
     }
     case MsgType::HelloResult:
@@ -428,11 +448,16 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         break;
     case MsgType::ArenaShip:
         opponentArenaShip = r.Str();
-        ++opponentArenaEntries;
+        peerLeft = false;
+        // (a re-announcement after a reconnect into the same fight is not a new entry)
+        if (!(resumed && opponentArenaShip == lastOpponentShip)) ++opponentArenaEntries;
+        lastOpponentShip = opponentArenaShip;
         Log("RECV", frame, opponentArenaShip);
         break;
     case MsgType::ArenaLeave:
         opponentArenaShip.clear();
+        peerLeft = true;
+        peerLeftWhy = "left the arena";
         Log("RECV", frame);
         break;
     case MsgType::Bye:
@@ -440,6 +465,8 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         std::string reason = r.Str();
         Log("RECV", frame, reason);
         Drop(Phase::Lost, "opponent left (" + reason + ")");
+        peerLeft = true;
+        peerLeftWhy = reason;
         return;
     }
     default:
@@ -460,10 +487,27 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
     {
         phase = Phase::Ready;
         detail.clear();
+        ++connectionNo;
+        peerLeft = false;
         LogLine("handshake complete - ready");
         // Reconnected while already in an arena run: tell them again.
         if (!myArenaShip.empty()) Send(Writer(MsgType::ArenaShip).Str(myArenaShip).Data());
     }
+}
+
+void Session::SetFight(uint8_t role, uint32_t fightId)
+{
+    if (mine.resumeRole == role && mine.resumeFight == fightId) return;
+    mine.resumeRole = role;
+    mine.resumeFight = fightId;
+    if (role == 0) resumed = false;
+}
+
+uint64_t Session::MsSinceHeard() const
+{
+    if (phase != Phase::Ready) return 0;
+    uint64_t now = NowMs();
+    return now > lastHeardMs ? now - lastHeardMs : 0;
 }
 
 void Session::SendText(const std::string &text)

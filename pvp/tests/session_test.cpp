@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <fstream>
 #include <thread>
+#include <cstring>
+#include <zlib.h>
 
 using namespace pvp;
 
@@ -17,6 +19,45 @@ static void WriteFile(const char *path, const std::string &content)
 {
     std::ofstream f(path, std::ios::binary);
     f << content;
+}
+
+// A PKG archive (FTL's ftl.dat format) with the given files, in the given
+// order, each stored plain or deflated.
+struct PkgFile { std::string path, content; bool deflate; };
+static void Be(std::string &o, uint32_t v, int bytes) { for (int i = bytes - 1; i >= 0; --i) o.push_back((char)(v >> (8 * i))); }
+static void WritePkg(const char *path, const std::vector<PkgFile> &files)
+{
+    std::string index, paths, data;
+    std::vector<std::string> blobs;
+    for (const PkgFile &f : files)
+    {
+        std::string b = f.content;
+        if (f.deflate)
+        {
+            uLongf n = compressBound((uLong)f.content.size());
+            b.assign(n, 0);
+            compress((Bytef *)&b[0], &n, (const Bytef *)f.content.data(), (uLong)f.content.size());
+            b.resize(n);
+        }
+        blobs.push_back(b);
+    }
+    size_t pathBytes = 0;
+    for (const PkgFile &f : files) pathBytes += f.path.size() + 1;
+    uint32_t dataStart = 16 + 20 * (uint32_t)files.size() + (uint32_t)pathBytes;
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        Be(index, 0x12345678u + (uint32_t)i, 4);
+        Be(index, (files[i].deflate ? 1u << 24 : 0u) | (uint32_t)paths.size(), 4);
+        Be(index, dataStart + (uint32_t)data.size(), 4);
+        Be(index, (uint32_t)blobs[i].size(), 4);
+        Be(index, (uint32_t)files[i].content.size(), 4);
+        paths += files[i].path;
+        paths.push_back('\0');
+        data += blobs[i];
+    }
+    std::string out = "PKG\n";
+    Be(out, 16, 2); Be(out, 20, 2); Be(out, (uint32_t)files.size(), 4); Be(out, (uint32_t)paths.size(), 4);
+    WriteFile(path, out + index + paths + data);
 }
 
 static bool RunUntil(Session &a, Session &b, int ms, bool (*done)(Session &, Session &))
@@ -176,6 +217,115 @@ int main()
         RunUntil(s, c, 500, [](Session &, Session &) { return false; });
         CHECK(s.GetPhase() == Session::Phase::Lost, "no Steam here -> not connected, with the reason");
         std::printf("     S: %s\n", s.StatusText().c_str());
+    }
+
+    std::printf("9) ftl.dat as a package: compared by what is in it, not by its bytes\n");
+    {
+        std::string blue(5000, 'b'), lua = "script.on_load(function() end)\n", img(3000, 'i'), img2(3000, 'j');
+        WritePkg("pkg_a.dat", { {"data/blueprints.xml", blue, false}, {"data/mv_scripts/core.lua", lua, false}, {"img/ship/a.png", img, false} });
+        // the same files in another order, one deflated, a path spelled with other case / slashes
+        WritePkg("pkg_b.dat", { {"img/ship/a.png", img, false}, {"Data\\mv_scripts\\core.lua", lua, true}, {"data/blueprints.xml", blue, true} });
+        // one data file differs by one byte
+        std::string blue2 = blue; blue2[2500] = 'c';
+        WritePkg("pkg_c.dat", { {"data/blueprints.xml", blue2, false}, {"data/mv_scripts/core.lua", lua, false}, {"img/ship/a.png", img, false} });
+        // an extra image: allowed, with a note
+        WritePkg("pkg_d.dat", { {"data/blueprints.xml", blue, false}, {"data/mv_scripts/core.lua", lua, false}, {"img/ship/a.png", img2, false}, {"img/ship/extra.png", img, false} });
+        DataHasher ha, hb, hc, hd;
+        ha.Open("pkg_a.dat"); while (!ha.Step(1000)) {}
+        hb.Open("pkg_b.dat"); while (!hb.Step(1000)) {}
+        hc.Open("pkg_c.dat"); while (!hc.Step(1 << 20)) {}
+        hd.Open("pkg_d.dat"); while (!hd.Step(1 << 20)) {}
+        CHECK(ha.Result().kind == 2 && ha.Result().dataFiles == 2 && ha.Result().otherFiles == 1, "package read: 2 data files, 1 other");
+        CHECK(ha.Result().dataHash == hb.Result().dataHash && ha.Result().otherHash == hb.Result().otherHash, "other order / deflated / other spelling of the path -> same hashes");
+        CHECK(ha.Result().dataHash != hc.Result().dataHash, "one byte of a data file changed -> different data hash");
+        CHECK(ha.Result().dataHash == hd.Result().dataHash && ha.Result().otherHash != hd.Result().otherHash, "an extra image -> same data hash, different art hash");
+        {
+            Session a, b;
+            a.Start(MakeCfg(Config::Mode::Host, 27141, "pkg_a.dat", "pvp_test_log_a.txt"), "1.23.2");
+            b.Start(MakeCfg(Config::Mode::Join, 27141, "pkg_b.dat", "pvp_test_log_b.txt"), "1.23.2");
+            bool ok = RunUntil(a, b, 6000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+            CHECK(ok && a.DataNote().empty(), "byte-different packages with the same contents -> READY");
+        }
+        {
+            Session a, b;
+            a.Start(MakeCfg(Config::Mode::Host, 27142, "pkg_a.dat", "pvp_test_log_a.txt"), "1.23.2");
+            b.Start(MakeCfg(Config::Mode::Join, 27142, "pkg_c.dat", "pvp_test_log_b.txt"), "1.23.2");
+            RunUntil(a, b, 6000, [](Session &x, Session &y) { return x.GetPhase() == Session::Phase::Rejected && y.GetPhase() == Session::Phase::Rejected; });
+            CHECK(a.GetPhase() == Session::Phase::Rejected && a.StatusText().find("installed mods differ") != std::string::npos, "different game data -> REJECTED");
+            std::printf("     A: %s\n", a.StatusText().c_str());
+        }
+        {
+            Session a, b;
+            a.Start(MakeCfg(Config::Mode::Host, 27143, "pkg_a.dat", "pvp_test_log_a.txt"), "1.23.2");
+            b.Start(MakeCfg(Config::Mode::Join, 27143, "pkg_d.dat", "pvp_test_log_b.txt"), "1.23.2");
+            bool ok = RunUntil(a, b, 6000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+            CHECK(ok && !a.DataNote().empty() && !b.DataNote().empty(), "only art differs -> READY, with a note on both sides");
+            std::printf("     note: %s\n", a.DataNote().c_str());
+        }
+        {
+            Session a, b; // a package against a file that isn't one
+            a.Start(MakeCfg(Config::Mode::Host, 27144, "pkg_a.dat", "pvp_test_log_a.txt"), "1.23.2");
+            b.Start(MakeCfg(Config::Mode::Join, 27144, "pvp_test_data_a.dat", "pvp_test_log_b.txt"), "1.23.2");
+            RunUntil(a, b, 6000, [](Session &x, Session &y) { return x.GetPhase() == Session::Phase::Rejected && y.GetPhase() == Session::Phase::Rejected; });
+            CHECK(a.GetPhase() == Session::Phase::Rejected, "a package against a file that isn't one -> REJECTED");
+        }
+        if (const char *real = std::getenv("PVP_TEST_FTLDAT"))
+        {
+            DataHasher h;
+            bool opened = h.Open(real);
+            int steps = 0;
+            while (opened && !h.Step(4u << 20)) ++steps;
+            std::printf("     %s: kind %d, %u data files, %u others, data %016llX, art %016llX, %d slices%s%s\n", real, h.Result().kind, h.Result().dataFiles, h.Result().otherFiles,
+                        (unsigned long long)h.Result().dataHash, (unsigned long long)h.Result().otherHash, steps, h.Result().problem.empty() ? "" : " - ", h.Result().problem.c_str());
+            CHECK(opened && h.Result().kind == 2 && h.Result().dataFiles > 10, "a real ftl.dat is read as a package");
+        }
+    }
+
+    std::printf("10) a fight and the connection under it: line cut -> found again, parts kept\n");
+    {
+        Session a, b;
+        a.Start(MakeCfg(Config::Mode::Auto, 27151, "pkg_a.dat", "pvp_test_log_a.txt"), "1.23.2");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        b.Start(MakeCfg(Config::Mode::Auto, 27151, "pkg_a.dat", "pvp_test_log_b.txt"), "1.23.2");
+        bool ok = RunUntil(a, b, 9000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+        CHECK(ok && a.IsHost() != b.IsHost(), "auto + auto: READY, one host");
+        Session &host = a.IsHost() ? a : b, &guest = a.IsHost() ? b : a;
+        host.SendArenaShip("SHIP_H"); guest.SendArenaShip("SHIP_G");
+        RunUntil(a, b, 1000, [](Session &x, Session &y) { return !x.OpponentArenaShip().empty() && !y.OpponentArenaShip().empty(); });
+        uint32_t entriesBefore = host.OpponentArenaEntries();
+        host.SetFight(1, 4711); guest.SetFight(2, 4711);
+        // The line dies on the HOST's side this time; with mode=auto the old
+        // guest would otherwise have become the listener.
+        host.DebugCutLine();
+        bool lost = RunUntil(a, b, 3000, [](Session &x, Session &y) { return !x.IsReady() && !y.IsReady(); });
+        CHECK(lost && !guest.PeerLeft() && !host.PeerLeft(), "both notice; nobody 'left'");
+        ok = RunUntil(a, b, 12000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+        CHECK(ok, "found each other again");
+        CHECK(host.IsHost() && !guest.IsHost(), "the host is still the host, the guest still the guest");
+        CHECK(host.Resumed() && guest.Resumed() && host.ConnectionNo() == 2 && guest.ConnectionNo() == 2, "both know it is the same fight on a new connection");
+        RunUntil(a, b, 500, [](Session &, Session &) { return false; });
+        CHECK(host.OpponentArenaEntries() == entriesBefore && host.OpponentArenaShip() == "SHIP_G", "the opponent's ship is re-announced without counting as a new arena entry");
+        // The guest's line dies; meanwhile the host has moved on to another fight.
+        guest.DebugCutLine();
+        host.SetFight(1, 9999);
+        ok = RunUntil(a, b, 12000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
+        CHECK(ok && !guest.Resumed() && !host.Resumed(), "reconnected, but into different fights: not a resume");
+        // A goodbye is not a line problem.
+        guest.SetFight(2, 9999);
+        guest.Stop("game closed");
+        RunUntil(a, b, 2000, [](Session &x, Session &y) { return x.PeerLeft() || y.PeerLeft(); });
+        CHECK(host.PeerLeft() && host.PeerLeftWhy() == "game closed", "closing the game is seen as leaving, with the reason");
+    }
+
+    std::printf("11) config: reconnect window, stall pause, hazard\n");
+    {
+        std::string problem;
+        WriteFile("pvp_test_cfg4.txt", "mode=host\nreconnect_s=25\nstall_pause_ms=0\nhazard=Pulsar\n");
+        Config c4 = Config::Load("pvp_test_cfg4.txt", &problem);
+        CHECK(problem.empty() && c4.reconnectSeconds == 25 && c4.stallPauseMs == 0 && c4.hazard == "pulsar", "reconnect_s, stall_pause_ms, hazard read");
+        WriteFile("pvp_test_cfg5.txt", "mode=host\nhazard=blackhole\n");
+        Config::Load("pvp_test_cfg5.txt", &problem);
+        CHECK(!problem.empty(), "unknown hazard reported");
     }
 
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED", failures, failures == 1 ? "" : "s");
