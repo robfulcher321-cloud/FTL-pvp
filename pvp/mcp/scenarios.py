@@ -393,10 +393,13 @@ class Ctx:
                 raise Blocked("%s's weapon %d (%s) did not power up on the host (not enough weapon power or missiles?)" % (self.name(c), slot, w.get("name")))
         self.act(c, "fire", slot=slot, ship=int(them), room=room, room2=room2)
         name = re.escape(w.get("name") or "")
+        # A beam is aimed with two points, and FTL turns their order round when it takes the aim
+        # (ProjectileFactory::Fire, FTLGame.exe 0x40cbf0), so the log names either room.
+        rooms = "%d" % room if room2 is None else "(?:%d|%d)" % (room, room2)
         if c is self.g:
-            self.expect_log(self.h, r"host: guest weapon %d \(%s\) aimed at ship %s room %d" % (slot, name, them, room), "the host took the guest's aim (weapon %d at room %d)" % (slot, room))
+            self.expect_log(self.h, r"host: guest weapon %d \(%s\) aimed at ship %s room %s\b" % (slot, name, them, rooms), "the host took the guest's aim (weapon %d at room %d)" % (slot, room))
         self.fast_charge(me, slot)
-        fired = self.expect_log(self.h, r"host: ship %s weapon %d \(%s\) fires \d+ projectile\(s\) #\d+\.\. at ship %s room %d" % (me, slot, name, them, room),
+        fired = self.expect_log(self.h, r"host: ship %s weapon %d \(%s\) fires \d+ projectile\(s\) #\d+\.\. at ship %s room %s\b" % (me, slot, name, them, rooms),
                                 "%s's %s fires at ship %s room %d" % (self.name(c), w.get("name"), them, room), timeout)
         if not fired:
             return None
@@ -515,10 +518,23 @@ def s_weapon_types(c):
     sides = c.p.get("sides") or ["guest", "host"]
     c.start_fight()
     results = {}
-    for side in sides:
+    # A ship has only so many weapon slots (the console puts a weapon into the cargo when they are
+    # full, where it can't be fired): a fresh fight for every `per_fight` weapons, so each gets a slot.
+    free = min(len([w for w in c.ship(cl, c.own(cl)).get("weapons", []) if w.get("empty")]) for cl in (c.h, c.g))
+    per_fight = max(1, int(c.p.get("per_fight", free or 2)))
+    todo = [(side, bp) for side in sides for bp in weapons]
+    given = {"guest": 0, "host": 0}
+    for side, bp in todo:
         cl = c.g if side == "guest" else c.h
         me, them = c.own(cl), c.other(cl)
-        for bp in weapons:
+        if True:
+            if given[side] >= per_fight:
+                c.note("new fight: the weapon slots are full")
+                c.check_no_problems()
+                c.start_fight()
+                given = {"guest": 0, "host": 0}
+                cl = c.g if side == "guest" else c.h
+            given[side] += 1
             c.mark()
             try:
                 # A full weapon bar: take the previous test weapon away first.
@@ -536,10 +552,12 @@ def s_weapon_types(c):
                 results["%s %s" % (side, bp)] = "blocked: %s" % e
                 c.note("blocked for %s from the %s" % (bp, side), str(e))
     c.note("per weapon", results)
-    if results and all(v.startswith("blocked") for v in results.values()):
-        raise Blocked("no weapon could be set up: %s" % results)
     c.check_no_problems()
     c.check_same()
+    not_tested = sorted(k for k, v in results.items() if v.startswith("blocked"))
+    if not_tested:
+        # (the first full run called this scenario a pass with 5 of 8 weapon types never fired)
+        raise Blocked("not tested, the weapon could not be set up: %s" % ", ".join(not_tested))
 
 
 @scenario("crew_moves", "Crew orders from both sides, including two crew into one room: same rooms and same squares on both screens.", "crew orders (0.8.2), 1")

@@ -2504,6 +2504,56 @@ namespace
     // during a fight, the Loadout goes out again.
     std::string g_lastComposition;
     bool g_loadoutSeen = false; // the opponent's first Loadout of this fight was applied
+
+    // The square a medbay's or clone bay's machine stands on is nobody's to
+    // stand on - on the player's ship. ShipManager::AddSystem gives that rule
+    // to ship 0 only (FTLGame.exe 0x49ce27-0x49ce44: system 5 or 13 AND
+    // iShipId == 0; then Ship::EmptySlots for the room, the blueprint's
+    // <slot><number> - 1 when it has none, nothing when -2 - filled for crew
+    // and for intruders with Ship::FillRoomSlot at 0x49d4b0 / 0x49d4cd, and
+    // the crew standing in the room seated again with FindSlot / MoveToRoom,
+    // 0x49cf8d). An AI ship's crew may stand on it. In a fight the opponent's
+    // ship is a player's ship: on the host, which decides where the guest's
+    // crew stand, the guest's crew were put ON the clone bay's pod (Robert,
+    // 2026-12-02; seen in a screenshot of build e609b51: a clone standing on
+    // the pod square of the guest's ship). The same steps, for the opponent's
+    // ship, on both copies, whenever it gets such a system.
+    std::set<std::pair<int, std::pair<int, int>>> g_machineSquares; // (system, (room, square)) blocked on the opponent's ship in this fight
+    void ArenaBlockMachineSquares(ShipManager *ship)
+    {
+        static const int types[2] = { 5, 13 };
+        for (auto it = g_machineSquares.begin(); it != g_machineSquares.end();)
+            if (!ship->HasSystem(it->first)) it = g_machineSquares.erase(it); else ++it;
+        for (int type : types)
+        {
+            if (!ship->HasSystem(type)) continue;
+            int room = ship->GetSystemRoom(type), slot = -1;
+            auto ti = ship->myBlueprint.systemInfo.find(type);
+            if (ti != ship->myBlueprint.systemInfo.end()) slot = ti->second.slot;
+            if (slot == -1) slot = 1;
+            if (slot < 0 || room < 0 || room >= (int)ship->ship.vRoomList.size() || !ship->ship.vRoomList[room]) continue;
+            Room *rm = ship->ship.vRoomList[room];
+            if (slot >= (rm->rect.w / 35) * (rm->rect.h / 35)) continue;
+            if (!g_machineSquares.insert(std::make_pair(type, std::make_pair(room, slot))).second) continue;
+            std::vector<CrewMember*> inRoom;
+            ship->ship.EmptySlots(room);
+            for (CrewMember *c : ship->vCrewList)
+                if (c && c->currentSlot.roomId == room) { c->EmptySlot(); inRoom.push_back(c); }
+            ship->ship.FillRoomSlot(slot, room, false);
+            ship->ship.FillRoomSlot(slot, room, true);
+            // (Where crew stand is the host's to decide; the guest's copy only keeps the square free.)
+            if (IsHostFight() || !PvpArenaFighting())
+                for (CrewMember *c : inRoom)
+                {
+                    Slot to = c->FindSlot(room, -1, true);
+                    c->MoveToRoom(to.roomId, to.slotId, true);
+                }
+            char b[200];
+            snprintf(b, sizeof(b), "arena: opponent ship's %s machine stands on room %d square %d - nobody can stand there (as on a player's ship); %d crew in the room seated again",
+                     type == 5 ? "medbay" : "clone bay", room, slot, (int)inRoom.size());
+            Net().Note(b);
+        }
+    }
     std::string CompositionKey(ShipManager *me)
     {
         std::string k;
@@ -2589,6 +2639,7 @@ namespace
                 Net().Note("loadout: opponent system " + std::to_string(type) + " is level " + std::to_string(level) + ", their copy was " + std::to_string(was) + " - upgraded");
             }
         }
+        ArenaBlockMachineSquares(them);
         if (hasBubble && them->shieldSystem && ba > 1.f && bb > 1.f)
         {
             Globals::Ellipse e = them->shieldSystem->baseShield;
@@ -5012,6 +5063,7 @@ void PvpCombatReset()
     g_envApplied = -1; g_framesSkipped = 0;
     PvpGetSession().SetFight(0, 0);
     g_loadoutSeen = false;
+    g_machineSquares.clear();
     g_lastComposition.clear();
     g_lastFrameSent = g_lastIntentSent = 0;
     g_shotsFired = 0;
