@@ -556,7 +556,46 @@ connection is down or silent (see "When the connection drops"). FTL also pauses 
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.10.0, protocol 20)
+## Status (code as of 0.10.0 + the first test-MCP session, protocol 22)
+
+### What the test MCP verified on the test PC (2026-12-02, builds cdb3b4f -> b1033a5)
+
+Two copies on one PC, real modded `ftl.dat` (Multiverse 5.5.1), MV Kestrel
+against MV Kestrel, driven through `pvp/mcp` (no screen control). "Pass" = the
+scenario's checks held on the PC: both copies' states equal, the expected log
+lines there, the `sync:` lines paired. Evidence per item:
+`pvp-logs/fable_run7_progress.md`; screenshots in `pvp-logs/shots`. Everything
+not in this table is as the older table below says.
+
+| Checklist | Scenario | Result | What was wrong before / what is left |
+|---|---|---|---|
+| T0 | `handshake` | pass | package-contents hash on the real 1 GB file: same on both |
+| T1 | `fight_start` | pass | |
+| basic, S4 | `laser_exchange` | pass | delays 60-80 ms (buffer 45, one PC) |
+| 3a, 15, T11 | `weapon_types` | pass for burst laser, missile, ion, bomb, flak (3 projectiles), charge laser from both sides; beam fires and pairs from both sides | **The first run's "pass" covered only laser / missile / ion**: the other weapons went into the cargo (slots full) and were skipped. Chain laser (`LASER_CHAINGUN`) still not fired. The beam's two failed steps were the scenario expecting the log to name the first of the beam's two rooms. `scenarios.py` fixed (needs copying to the PC) |
+| crew orders | `crew_moves` | pass | not a sync bug: the test interface's `moving` used `x_destination`, which is not a destination |
+| S1 | `sensors_manned` | pass | both players see all 21 rooms; the `manning: guest's own copy ... the host's is used` line is there |
+| 1a-1c, S3 | `guest_clicks` | pass | |
+| T3 | `host_controls` | pass | single door click (`Door::Manipulate`) and weapons / drones system-box clicks were not held; cloak / battery not on the test ship |
+| T2 | `airlock` | pass | **airlocks were never synced** (FTL keeps them in `Ship::vOuterAirlocks`); now one door numbering, doors then airlocks |
+| 1e, 17 | `drones` | every drone step passes (guest's and host's combat drone out on both copies, shots copied, no drone problems) | **the guest never took the reactor's bars-in-use from the host**: its UI offered power the host didn't have (`switched on (refused)`) and its copy of the host's drone refused to power up. One step still fails with the scenario file on the PC (the guest's own click is logged a moment before the scenario's next mark); fixed in `scenarios.py` |
+| 0, 8 | `hacking` | pass | the drone's picture (place, landing point, angle, unfolded) is the same on both copies by state and on both screenshots |
+| 11, 7a | `teleport_boarding` | pass on 04c6229; see the note under this table for b1033a5 | was "blocked" by the `moving` bug. Failed once a ship screen had been left open (FTL performs no teleporter order while a window is open); a fight now starts with them closed |
+| 9 | `mind_control` | pass | a system's lock count -1 (locked by its own cooldown) arrived as 0 |
+| 10 | `clone_bay_death` | pass | **the guest's clone bay never ran**: the clone arrived as a new crew member 13 s later (no bay animation). And the opponent's ship had no blocked pod square, so clones stood on the pod |
+| T9 | `reaimed_weapons` | by hand: `BIG_ION` from the host at a room without a system fired there on both copies, AI re-aim script skipped | the scenario on the PC still fails: a weapon that needs no power only charges while the weapon system has a bar (FTL's rule), and the scenario switched every other weapon off. Fixed in `scenarios.py`; the guest's side not re-run by hand |
+| T10 | `reduction_armor` | pass | |
+| T7 | `forfeit` | pass | |
+| 0, 17 | `loadout_change` | pass | |
+| T8 | `link_timeout` | pass | |
+| T4, T5 | `link_pause_resume` | **fail** (twice) on the reconnect time | both pause, the parts are kept, both orders given during the pause are performed exactly once, the fight goes on and the copies are equal - but 47.3 s after the cut both times (the scenario allows 25 s). Both copies logged `nobody answered at relay` every 2.5 s for 44 s after the test restarted its relay. Whether that is the relay's restart on the PC or the game's reconnect is **not established** |
+| T15 | `hazards` | not run in this session | |
+
+Seen on screen (screenshots through the test interface, both players with a
+crew member at the sensors): same backdrop and planet on both copies (protocol
+22); the hacking drones; the clone bay's pod left free.
+
+### 0.10.0 as written
 
 **0.10.0 (2026-12-02, third session, written without any access to a
 running game): every mechanic of FTL / Hyperspace 1.23.2 / Multiverse 5.5.1

@@ -238,6 +238,21 @@ void PvpArenaTick()
         }
     }
 
+    if (g_state == ArenaState::Fighting && gui && !PvpLinkPaused() && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused))
+    {
+        // FTL's pause flag set without passing SetPaused's arena check: a window
+        // that had lost the focus when the run started (FTL pauses for that) keeps
+        // bPaused for the whole fight. The fight runs on (IsPaused answers "no"),
+        // but the PAUSED banner is drawn and CommandGui::OnLoop performs no
+        // teleporter order while the flag is set (FTLGame.exe 0x522571). Seen
+        // 2026-12-02 on the host's copy, the one without the focus: bPaused = 1,
+        // banner on its screenshots, its teleporter press ignored in a full run.
+        gui->bPaused = false;
+        gui->bAutoPaused = false;
+        static uint64_t lastNote = 0;
+        uint64_t now = pvp::NowMs();
+        if (now - lastNote > 5000) { lastNote = now; PvpGetSession().Note("arena: FTL's pause flag was set (window without focus?) - cleared, a fight has no pause"); }
+    }
     if (g_state == ArenaState::Fighting)
     {
         // Always a fight: FTL shows a neutral ship without rooms and refuses

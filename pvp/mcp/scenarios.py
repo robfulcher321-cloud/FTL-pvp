@@ -1107,8 +1107,9 @@ def s_hazards(c):
     c.env.relaunch(extra={"hazard": hz})
     c.h, c.g = c.env.host(), c.env.guest()
     hs, gs = c.start_fight()
-    c.expect_log(c.h, r"env: host: arena environment = %s" % hz, "the host's arena environment is " + hz)
-    c.expect_log(c.g, r"env: guest: the host's arena environment = %s" % hz, "the guest took the host's environment", 6.0)
+    said = {"asteroids": "asteroid field", "storm": "ion storm"}.get(hz, hz)  # the game's own words for them
+    c.expect_log(c.h, r"env: host: arena environment = %s" % said, "the host's arena environment is " + hz)
+    c.expect_log(c.g, r"env: guest: the host's arena environment = %s" % said, "the guest took the host's environment", 6.0)
     flag = {"asteroids": "asteroids", "sun": "sun", "pulsar": "pulsar", "nebula": "nebula", "storm": "storm"}[hz]
     for cl in (c.h, c.g):
         ok = c.wait(lambda: cl.state().get("environment", {}).get(flag), 5.0, 0.3)
