@@ -6252,6 +6252,29 @@ HOOK_METHOD_PRIORITY(SpaceDrone, GetNextProjectile, -1000, () -> Projectile*)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> SpaceDrone::GetNextProjectile -> Begin (PvpCombat.cpp)\n")
     if (IsGuestFight()) return nullptr;
+    // Host: a combat drone waits with its shot until it is outside its
+    // target's shield bubble. A shot that starts inside the bubble is never
+    // tested against the shield (ShipManager::CollisionShield, FTLGame.exe
+    // 0x498830, only sees a shot cross the bubble's edge), and a drone flies
+    // across the ship between its orbit points: with FTL's own geometry about
+    // one shot in ten was fired on the way, from inside, and went through a
+    // shield that was up (measured on 8bc8f50, the same for both ships: 4 of
+    // 36 at ship 0, 1 of 33 at ship 1). In a fight between players every
+    // drone shot meets the shield (Robert, 0.12). Beam drones are left alone:
+    // a beam is tested against the shield along its whole length.
+    if (IsHostFight() && type == 1 && weaponBlueprint && weaponBlueprint->type != 2 && movementTarget && (currentSpace == 0 || currentSpace == 1))
+    {
+        ShipManager *target = G_->GetShipManager(currentSpace);
+        if (target && target->shieldSystem && movementTarget == &target->_targetable)
+        {
+            const Globals::Ellipse &e = target->shieldSystem->baseShield;
+            if (e.a > 1.f && e.b > 1.f)
+            {
+                float dx = (currentLocation.x - e.center.x) / e.a, dy = (currentLocation.y - e.center.y) / e.b;
+                if (dx * dx + dy * dy < 1.06f) return nullptr; // (a little outside the edge, so the shot's first step crosses it)
+            }
+        }
+    }
     return super();
 }
 
