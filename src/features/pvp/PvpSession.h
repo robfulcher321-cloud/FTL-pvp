@@ -39,6 +39,12 @@ struct Config
     int reconnectSeconds = 60;      // a fight waits this long, paused, for a lost connection to come back (reconnect_s=)
     int stallPauseMs = 1500;        // nothing heard for this long in a fight: both games pause until the line is back (stall_pause_ms=, 0 = never)
     std::string hazard = "none";    // host: the arena's environment (hazard=none|asteroids|sun|pulsar|nebula|storm)
+    // Test interface for automated testing (PvpTestApi.cpp, pvp/mcp). OFF unless
+    // BOTH test_api=1 and test_api_port=<port> are in pvp_config.txt. It lets a
+    // local program drive this copy of the game, so it is for the developer's
+    // test PC only: no config that ships to players has these lines.
+    bool testApi = false;
+    uint16_t testApiPort = 0;
 
     // Reads "key=value" lines. Missing file => PvP stays off, so a normal
     // Hyperspace/Multiverse install is untouched unless the player opts in.
@@ -114,6 +120,9 @@ public:
 
     // Write a line to the PvP log (for game-side diagnostics).
     void Note(const std::string &line) { LogLine(line); }
+    // Test interface: this copy's tag in the shared log, and what it told the opponent in its Hello.
+    const std::string &InstanceTag() const { return instanceTag; }
+    const HelloInfo &Mine() const { return mine; }
 
     // Arena: tell the opponent which ship we're fighting in / that we left.
     void SendArenaShip(const std::string &blueprint);

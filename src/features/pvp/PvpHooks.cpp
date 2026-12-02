@@ -11,6 +11,7 @@
 #include "HSVersion.h"
 #include "Colors.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpTestApi.h"
 
 namespace
 {
@@ -33,6 +34,7 @@ HOOK_METHOD(CApp, OnInit, () -> bool)
     pvp::Config cfg = pvp::Config::Load("pvp_config.txt", &g_configProblem);
     if (!g_configProblem.empty()) hs_log_file("PvP config problem: %s\n", g_configProblem.c_str());
     g_session.Start(cfg, HS_Version.toIdentifierString());
+    PvpTestApiStart(cfg); // does nothing unless pvp_config.txt has test_api=1 and test_api_port=
 
     return ret;
 }
@@ -44,6 +46,9 @@ HOOK_METHOD(CApp, GenInputEvents, () -> void)
     LOG_HOOK("HOOK_METHOD -> CApp::GenInputEvents -> Begin (PvpHooks.cpp)\n")
     super();
     g_session.Tick();
+    // Test interface: requests are performed here, where the player's own
+    // clicks arrive (after input, before FTL's update), on the game thread.
+    PvpTestApiTick();
 }
 
 // Fallback in case GenInputEvents isn't called every frame on some platform.
@@ -68,6 +73,11 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
     LOG_HOOK("HOOK_METHOD -> MouseControl::OnRender -> Begin (PvpHooks.cpp)\n")
 
     std::string status = g_configProblem.empty() ? g_session.StatusText() : "PvP: " + g_configProblem;
+    {
+        // Loud on purpose: nobody should run with the test interface on without seeing it.
+        std::string test = PvpTestApiStatus();
+        if (!test.empty()) status = status.empty() ? test : test + "  |  " + status;
+    }
     if (!status.empty())
     {
         GL_Color color = COLOR_WHITE;
@@ -113,6 +123,7 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
 HOOK_METHOD(CApp, OnExit, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnExit -> Begin (PvpHooks.cpp)\n")
+    PvpTestApiStop();
     g_session.Stop("game closed");
     super();
 }

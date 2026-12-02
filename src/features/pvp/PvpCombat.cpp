@@ -47,6 +47,7 @@
 #include "CustomEvents.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpPower.h"
+#include "features/pvp/PvpTestApi.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6200,4 +6201,79 @@ bool PvpInterceptPower(ActivatedPower *power)
     // host; anything our own simulation wants to start on its own doesn't.
     if (known && c->iShipId == 0 && !g_pvpInGameLoop) SendSysCmd(SC_CREW_POWER, it->second, idx, 0, "crew ability");
     return true;
+}
+
+// ============================================================ test interface (PvpTestApi.cpp)
+// Read-only looks into the fight for the test interface: nothing here
+// changes anything. (Crew numbers are the ones both copies use on the wire.)
+void PvpTestGetInfo(PvpTestInfo &o)
+{
+    o = PvpTestInfo();
+    o.fighting = PvpArenaFighting();
+    o.host = IsHost();
+    o.fightId = g_fightId;
+    o.link = g_link;
+    o.linkWhy = g_linkWhy;
+    o.awaitResume = g_awaitResume;
+    o.reconnects = g_reconnects;
+    o.shotsFired = g_shotsFired;
+    o.started = g_started;
+    if (o.host)
+    {
+        o.fairDelayMs = g_fairDelayMs;
+        o.guestBufferMs = g_guestBufferMs;
+        o.framesSent = g_framesSent;
+        o.bytesPerFrame = g_framesSent ? (int)(g_bytesSent / g_framesSent) : 0;
+        o.selfCheckFails = g_selfCheckFails;
+        o.rosterDone = g_hostRosterDone;
+        o.ordersSeen = g_cmdSeen;
+        o.held = g_held;
+        o.heldWaiting = (int)g_hostDeferred.size();
+        o.liveShots = (int)g_hostShots.size();
+    }
+    else
+    {
+        o.bufferMs = g_bufferMs;
+        o.jitterMs = g_spreadMs;
+        o.haveShown = g_haveShown;
+        o.behindMs = g_haveShown ? (int)((int64_t)pvp::NowMs() - g_clockOffset - (int64_t)g_shown.hostMs) : -1;
+        o.framesQueued = (int)g_frames.size();
+        o.framesShown = g_framesShown;
+        o.msSinceFrame = g_lastFrameAt ? (int)(pvp::NowMs() - g_lastFrameAt) : -1;
+        o.replayMismatch = g_replayMismatch;
+        o.shotsLost = g_shotsLost;
+        o.resultsLate = g_resultsLate;
+        o.spawnProblems = g_spawnProblems;
+        o.crewProblems = g_crewProblems;
+        o.droneProblems = (int)g_droneNoted.size();
+        o.strays = g_strays;
+        o.rosterDone = g_rosterAcked;
+        o.ordersSent = g_cmdNo;
+        o.ordersUnconfirmed = (int)g_unacked.size();
+        o.clicksSent = g_clickSeq;
+        o.liveShots = (int)g_ghosts.size();
+    }
+}
+
+int PvpTestCrewId(CrewMember *c)
+{
+    if (!c || (c->iShipId != 0 && c->iShipId != 1)) return -1;
+    CrewIds &ids = IdsFor(c->iShipId);
+    auto it = ids.idOf.find(c);
+    return it == ids.idOf.end() ? -1 : (int)it->second;
+}
+
+CrewMember *PvpTestCrewById(int localOwner, int id)
+{
+    if ((localOwner != 0 && localOwner != 1) || id < 0 || id > 0xffff) return nullptr;
+    return IdsFor(localOwner).Find((uint16_t)id);
+}
+
+// The number both copies know a projectile by (0 = not one the fight tracks).
+unsigned PvpTestProjectileId(Projectile *p)
+{
+    if (!p) return 0;
+    if (IsHost()) { HostShot *s = FindHostShot(p); return s ? s->id : 0; }
+    for (const auto &g : g_ghosts) if (g.proj == p) return g.id;
+    return 0;
 }
