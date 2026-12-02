@@ -834,33 +834,40 @@ namespace
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
-    // The players' names over their ships, in the fight.
-    void DrawNameTags()
+    // The players' names over their ships, in the fight: where and what.
+    struct NameTag { int ship; std::string name; int x, y; };
+    std::vector<NameTag> NameTags()
     {
-        if (!PvpArenaFighting()) return;
+        std::vector<NameTag> tags;
+        if (!PvpArenaFighting()) return tags;
         CommandGui *gui = Gui();
         ShipManager *me = G_->GetShipManager(0), *them = G_->GetShipManager(1);
-        if (!gui || !me || !them) return;
-        std::string mine = PvpLobbyNameOf(0), theirs = PvpLobbyNameOf(1);
+        if (!gui || !me || !them) return tags;
         // Our ship: over the top of its hull picture.
         const ImageDesc &img = me->ship.shipImage;
         int mx = gui->shipPosition.x + img.x + img.w / 2;
         int my = std::max(112, gui->shipPosition.y + img.y - 22);
         mx = std::max(150, std::min(560, mx));
+        // The opponent's: at the top of its window, under FTL's hull and shield bars.
         CombatControl &cc = gui->combatControl;
         Point box = cc.GetHostileBoxSize();
         int tx = cc.position.x + cc.boxPosition.x + box.x / 2;
         const ImageDesc &timg = them->ship.shipImage;
         int ty = std::max(cc.position.y + cc.boxPosition.y + 84, cc.position.y + cc.targetPosition.y + timg.y - 22);
-        for (int k = 0; k < 2; ++k)
+        std::string mine = PvpLobbyNameOf(0), theirs = PvpLobbyNameOf(1);
+        if (!mine.empty()) { NameTag t = { 0, mine, mx, my }; tags.push_back(t); }
+        if (!theirs.empty()) { NameTag t = { 1, theirs, tx, ty }; tags.push_back(t); }
+        return tags;
+    }
+
+    void DrawNameTags()
+    {
+        for (const NameTag &t : NameTags())
         {
-            const std::string &name = k ? theirs : mine;
-            if (name.empty()) continue;
-            int cx = k ? tx : mx, cy = k ? ty : my;
-            int tw = freetype::easy_measureWidth(13, name);
-            CSurface::GL_DrawRect((float)(cx - tw / 2 - 8), (float)(cy - 3), (float)(tw + 16), 22.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-            CSurface::GL_SetColor(k ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f));
-            freetype::easy_printCenter(13, (float)cx, (float)cy, name);
+            int tw = freetype::easy_measureWidth(13, t.name);
+            CSurface::GL_DrawRect((float)(t.x - tw / 2 - 8), (float)(t.y - 3), (float)(tw + 16), 22.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
+            CSurface::GL_SetColor(t.ship ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f));
+            freetype::easy_printCenter(13, (float)t.x, (float)t.y, t.name);
         }
         CSurface::GL_SetColor(COLOR_WHITE);
     }
@@ -1313,6 +1320,16 @@ void PvpLobbyTestState(pvp::JOut &j)
         j.K("hangar_shows_vanilla").I(shownVanilla).K("hangar_shows_custom").I(shownCustom).K("custom_layouts_total").I(customTotal);
         j.EndObj();
     }
+    // The name tags this copy draws in the fight: host-numbered ship, the name, where on the screen.
+    j.K("name_tags").Arr();
+    for (const NameTag &t : NameTags())
+    {
+        int hostShip = IsHost() ? t.ship : 1 - t.ship;
+        j.Obj();
+        j.K("ship").I(hostShip).K("name").S(t.name).K("x").I(t.x).K("y").I(t.y).K("side").S(t.ship ? "opponent (right)" : "own (left)");
+        j.EndObj();
+    }
+    j.EndArr();
     j.K("players").Obj();
     for (int id = 0; id < MAX_PLAYERS; ++id)
     {
