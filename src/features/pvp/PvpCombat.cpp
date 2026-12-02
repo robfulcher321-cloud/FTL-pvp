@@ -2845,8 +2845,13 @@ namespace
                 {
                     if (!g.launched)
                     {
-                        ++g_shotsLost;
-                        Net().Note("guest: shot #" + std::to_string(g.id) + " never left our copy of the weapon");
+                        // A weapon switched off in the middle of its volley drops
+                        // the rest of it, on the host too: not a lost shot.
+                        bool off = false;
+                        for (int sh = 0; sh < 2 && !off; ++sh)
+                            if (FactoryIndex(G_->GetShipManager(sh), g.weapon) >= 0) off = !g.weapon->powered;
+                        if (!off) ++g_shotsLost;
+                        Net().Note("guest: shot #" + std::to_string(g.id) + (off ? " dropped - its weapon was switched off mid-volley" : " never left our copy of the weapon"));
                     }
                     g_ghosts.erase(g_ghosts.begin() + i);
                     continue;
