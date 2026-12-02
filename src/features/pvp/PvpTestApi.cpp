@@ -598,7 +598,7 @@ namespace
             j.K("waiting").Arr();
             if (CrewMemberFactory *cf = G_->GetCrewFactory())
                 for (CrewMember *c : cf->crewMembers)
-                    if (c && c->iShipId == localId && c->bDead && !c->bOutOfGame && c->clone_ready && !c->IsDrone()) j.I(PvpTestCrewId(c));
+                    if (c && c->iShipId == localId && c->bDead && c->clone_ready && !c->IsDrone()) j.I(PvpTestCrewId(c));
             j.EndArr();
         }
         j.EndObj();
@@ -1695,6 +1695,29 @@ std::string PvpTestApiStatus()
 // 0x4031e3), still into the game's own 1280 x 720 surface when it uses one.
 // Lowest priority = outermost hook: after PvpHooks.cpp's status line and
 // every other hook have drawn.
+// A screenshot of a minimized window: FTL draws straight to the window unless
+// the window's size differs from 1280 x 720, and a minimized window is 0 x 0
+// (seen 2026-12-02: "no drawing surface to read (viewport 0 x 0)" for both
+// copies). For the frames a screenshot waits for, FTL is told to draw the way
+// it does for a scaled window: into its own 1280 x 720 frame buffer, which is
+// then copied to the window (CApp::OnRender, FTLGame.exe 0x4030ad: the
+// useFrameBuffer branch; CApp::UpdateWindowSettings 0x402f10 decides it each
+// frame). The picture is read from that buffer. Nothing of the window changes.
+HOOK_METHOD_PRIORITY(CApp, UpdateWindowSettings, -10000, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CApp::UpdateWindowSettings -> Begin (PvpTestApi.cpp)\n")
+    super();
+    if (!g_on || useFrameBuffer) return;
+    bool wanted = false;
+    for (const Pending &p : g_pending) if (p.kind == "capture") wanted = true;
+    if (!wanted || !fboSupport) return;
+    if (!framebuffer) framebuffer = CSurface::GL_CreateFrameBuffer(1280, 720);
+    if (!framebuffer) return;
+    useFrameBuffer = true;
+    modifier_x = 0;
+    modifier_y = 0;
+}
+
 HOOK_METHOD_PRIORITY(MouseControl, OnRender, -10000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> MouseControl::OnRender -> Begin (PvpTestApi.cpp)\n")

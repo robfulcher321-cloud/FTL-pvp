@@ -1226,7 +1226,7 @@ namespace
             std::vector<uint16_t> waiting;
             if (CrewMemberFactory *cf = G_->GetCrewFactory())
                 for (CrewMember *c : cf->crewMembers)
-                    if (c && c->iShipId == shipId && c->bDead && !c->bOutOfGame && c->clone_ready && !c->IsDrone() && waiting.size() < 32)
+                    if (c && c->iShipId == shipId && c->bDead && c->clone_ready && !c->IsDrone() && waiting.size() < 32)
                     {
                         uint16_t id = ids.Get(c);
                         waiting.push_back(id);
@@ -1901,7 +1901,7 @@ namespace
                     }
                     // Ours is dead and in our clone bay's queue: it will be
                     // back in a moment through FTL's own cloning.
-                    bool pending = InFactory(c) && c->bDead && !c->bOutOfGame && c->clone_ready;
+                    bool pending = InFactory(c) && c->bDead && c->clone_ready;
                     if (pending)
                     {
                         auto late = g_cloneLate[owner].find(rc.id);
@@ -1989,30 +1989,33 @@ namespace
             CrewMemberFactory *cf = G_->GetCrewFactory();
             if (!cs || !st.hasClone || !cf) continue;
             CrewIds &ids = IdsFor(localShip);
-            for (CrewMember *c : cf->crewMembers)
-            {
-                if (!c || c->iShipId != localShip || !c->bDead || c->bOutOfGame || c->IsDrone()) continue;
-                auto it = ids.idOf.find(c);
-                uint16_t id = it == ids.idOf.end() ? 0 : it->second;
-                bool waits = id && info.waiting[localShip].count(id);
-                bool back = id && info.wanted[localShip].count(id);
-                if (!waits && !back) { c->clone_ready = false; continue; } // the host's won't come back
-                c->clone_ready = back || st.cloningId == 0 || st.cloningId == id;
-            }
-            if (cs->clone && st.cloningId != 0)
-            {
-                auto it = ids.idOf.find(cs->clone);
-                if (it != ids.idOf.end() && it->second == st.cloningId && st.cloneT >= 0.f && cs->fTimeToClone >= 0.f)
+            // Who waits for a clone bay is "dead and clone_ready", whatever
+            // bOutOfGame says (CrewMemberFactory::GetCloneReadyList, FTLGame.exe
+            // 0x45d9d0: GetDead and crew+0x53c; a dead crew member is out of
+            // the game either way - seen 2026-12-02: dead=1 oog=1 ready=1 on the
+            // host while its bay counted). Until 0.10.0 this asked for "not out
+            // of the game", so the host never listed anyone as waiting, our
+            // bay never ran, and the clone arrived as a new crew member.
+            bool anyBack = false, anyWait = false;
+            for (int pass = 0; pass < 2; ++pass)
+                for (CrewMember *c : cf->crewMembers)
                 {
-                    cs->fTimeGoal = st.cloneGoal;
-                    cs->fTimeToClone = st.cloneT;
+                    if (!c || c->iShipId != localShip || !c->bDead || c->IsDrone() || IsZombie(c)) continue;
+                    auto it = ids.idOf.find(c);
+                    uint16_t id = it == ids.idOf.end() ? 0 : it->second;
+                    bool waits = id && info.waiting[localShip].count(id);
+                    bool back = id && info.wanted[localShip].count(id);
+                    if (pass == 0) { anyBack = anyBack || back; anyWait = anyWait || waits; continue; }
+                    // The one the host has back comes out of ours first; else whoever waits.
+                    c->clone_ready = anyBack ? back : waits;
                 }
-            }
-            // The host's is already back: ours finishes now.
-            if (cs->clone && cs->fTimeToClone >= 0.f)
+            // Our bay counts at the host's pace and never finishes before the
+            // host's has (the host then lists the clone as alive: "back").
+            if (anyBack && cs->fTimeToClone >= 0.f) cs->fTimeToClone = cs->fTimeGoal;
+            else if (anyWait && st.cloneT >= 0.f && cs->fTimeToClone >= 0.f)
             {
-                auto it = ids.idOf.find(cs->clone);
-                if (it != ids.idOf.end() && g_cloneLate[localShip].count(it->second)) cs->fTimeToClone = cs->fTimeGoal;
+                cs->fTimeGoal = st.cloneGoal;
+                cs->fTimeToClone = std::min(st.cloneT, std::max(0.f, st.cloneGoal - 0.1f));
             }
         }
     }
@@ -4867,7 +4870,7 @@ namespace
             int waiting = 0;
             if (CrewMemberFactory *cf = G_->GetCrewFactory())
                 for (CrewMember *c : cf->crewMembers)
-                    if (c && c->iShipId == localId && c->bDead && !c->bOutOfGame && c->clone_ready && !c->IsDrone()) ++waiting;
+                    if (c && c->iShipId == localId && c->bDead && c->clone_ready && !c->IsDrone()) ++waiting;
             misc(11, "clone", "waiting", waiting);
         }
         int eroding = 0;
