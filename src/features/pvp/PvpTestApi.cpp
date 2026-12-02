@@ -1495,8 +1495,9 @@ namespace
 
     // ---- film: a run of frames, each with the projectiles in space at that frame.
     // `act film` [frames=12] [every_ms=100] [scale=2] [name=...] [wait=projectile|beam|none] [wait_ms=15000]
-    // [crop_x, crop_y, crop_w, crop_h]. Answers at once; the frames are written while
-    // the game runs: pvp_film_<port>_<name>_<nn>.png and pvp_film_<port>_<name>.json
+    // [crop_x, crop_y, crop_w, crop_h]; `act film purge=true [all=true]` deletes the films (all: the
+    // screenshots too). Answers at once; the frames are written while the game runs, into the folder
+    // pvp_film: film_<port>_<name>_<nn>.png and film_<port>_<name>.json
     // (one entry per frame: local time, the host time shown, projectiles). With
     // wait=projectile the first frame is the first one that has a projectile in
     // space (wait=beam: a beam), so a volley fired after the call is caught in flight.
@@ -1510,12 +1511,44 @@ namespace
         std::string problem;
     };
     Film g_film;
+    const char *FILM_DIR = "pvp_film";
+    std::string FilmPath(const std::string &rest) { return std::string(FILM_DIR) + "/film_" + std::to_string(g_server.Port()) + "_" + rest; }
+
+    // Test files this interface (and the PvP / Solo window's test hook) left in the
+    // game folder: every film, the dialog pictures, and with `all` the screenshots.
+    int PurgeTestFiles(bool all)
+    {
+        int n = 0;
+#ifdef _WIN32
+        auto purge = [&n](const std::string &dir, const std::string &pattern)
+        {
+            WIN32_FIND_DATAA fd;
+            HANDLE h = FindFirstFileA((dir + pattern).c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            do
+            {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                if (DeleteFileA((dir + fd.cFileName).c_str())) ++n;
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        };
+        purge(std::string(FILM_DIR) + "\\", "film_*.png");
+        purge(std::string(FILM_DIR) + "\\", "film_*.json");
+        purge("", "pvp_film_*.png");   // (builds 3f4202e - 3d288cb wrote films into the game folder itself)
+        purge("", "pvp_film_*.json");
+        purge("", "pvp_mode_dialog_*.bmp");
+        if (all) purge("", "pvp_capture_*.png");
+#else
+        (void)all;
+#endif
+        return n;
+    }
 
     void FilmFinish()
     {
         if (!g_film.on) return;
         g_film.on = false;
-        std::string path = "pvp_film_" + std::to_string(g_server.Port()) + "_" + g_film.name + ".json";
+        std::string path = FilmPath(g_film.name + ".json");
         std::string text = "{\"name\":\"" + g_film.name + "\",\"frames_wanted\":" + std::to_string(g_film.frames) + ",\"frames\":[" + g_film.json + "]" +
                            (g_film.problem.empty() ? std::string() : ",\"problem\":\"" + g_film.problem + "\"") + "}\n";
         if (FILE *f = std::fopen(path.c_str(), "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
@@ -1545,7 +1578,7 @@ namespace
         if (now < g_film.nextAt) return;
         char nn[8];
         std::snprintf(nn, sizeof(nn), "%02d", g_film.done);
-        std::string path = "pvp_film_" + std::to_string(g_server.Port()) + "_" + g_film.name + "_" + nn + ".png";
+        std::string path = FilmPath(g_film.name + "_" + nn + ".png");
         int ow = 0, oh = 0;
         std::string err;
         bool ok = CaptureTo(path, g_film.scale, false, g_film.cx, g_film.cy, g_film.cw, g_film.ch, ow, oh, err);
@@ -1595,6 +1628,16 @@ namespace
     void ActFilm(const JVal &req, JOut &j, std::string &err)
     {
         if (req.BoolOr("stop", false)) { FilmFinish(); j.K("stopped").B(true); return; }
+        if (req.BoolOr("purge", false))
+        {
+            // Films are big (a frame is 0.7 MB at scale 2): take them away when they have been looked at.
+            if (g_film.on) FilmFinish();
+            j.K("purged_files").I(PurgeTestFiles(req.BoolOr("all", false)));
+            return;
+        }
+#ifdef _WIN32
+        _mkdir(FILM_DIR);
+#endif
         if (g_film.on) { err = "a film is still being taken (" + std::to_string(g_film.done) + " of " + std::to_string(g_film.frames) + " frames); stop=true ends it"; return; }
         std::string name = req.StrOr("name", "film");
         for (char &c : name) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) c = '_';
@@ -1609,8 +1652,8 @@ namespace
         g_film.wait = req.StrOr("wait", "none");
         g_film.giveUpAt = pvp::NowMs() + (uint64_t)std::max(100, std::min(120000, req.IntOr("wait_ms", 15000)));
         j.K("film").S(name).K("frames").I(g_film.frames).K("every_ms").I(g_film.everyMs).K("scale").I(g_film.scale).K("wait").S(g_film.wait)
-         .K("files").S(AbsPath("pvp_film_" + std::to_string(g_server.Port()) + "_" + name + "_NN.png"))
-         .K("index").S(AbsPath("pvp_film_" + std::to_string(g_server.Port()) + "_" + name + ".json"));
+         .K("files").S(AbsPath(FilmPath(name + "_NN.png")))
+         .K("index").S(AbsPath(FilmPath(name + ".json")));
     }
 
     // ------------------------------------------------------------ changing screens

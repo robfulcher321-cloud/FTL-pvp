@@ -1,5 +1,6 @@
 # FTL PvP - installer for players. Unzip FTL-PvP-Installer.zip anywhere and
-# run "Install FTL PvP.bat". You need FTL: Faster Than Light on Steam.
+# run "Install FTL PvP.bat". You need FTL: Faster Than Light (Steam, GOG or
+# another store's Windows copy).
 #
 # It brings your FTL folder to exactly the files of the signed stable release,
 # step by step, and skips every step whose result is already right (so it is
@@ -47,6 +48,86 @@ function Get-GitHubJson($path) {
     return Invoke-RestMethod "https://api.github.com/$path" -Headers @{ 'User-Agent' = 'ftl-pvp-installer' } -TimeoutSec 30
 }
 function Test-Hash($path, $want) { return (Test-Path -LiteralPath $path) -and ((Get-PvpSha256 $path) -eq $want.ToLower()) }
+
+# What is inside an ftl.dat. FTL's game data is a "PKG" archive:
+#   "PKG" + line feed, U16 header size, U16 entry size, U32 entries, U32 size of the path region (big-endian),
+#   per entry: U32 path hash, U8 flags (bit 0: deflated), U24 offset of its path, U32 data offset, U32 stored size, U32 unpacked size,
+#   then the paths (zero-terminated), then the data.
+# Returns $null when the file is not such an archive, else an object with
+#   Entries (path / offset / stored / deflated), Hyperspace (it holds data/hyperspace.xml),
+#   ModAppendix (it holds mod-appendix/...: a mod manager has patched mods in).
+# Only the index is read (well under a megabyte), not the game data.
+function Get-FtlDatInfo([string]$path) {
+    $fs = [IO.File]::OpenRead($path)
+    try {
+        $head = New-Object byte[] 16
+        if ($fs.Read($head, 0, 16) -ne 16) { return $null }
+        if ($head[0] -ne 0x50 -or $head[1] -ne 0x4B -or $head[2] -ne 0x47 -or $head[3] -ne 0x0A) { return $null }
+        $headerSize = ([int]$head[4] * 256) + [int]$head[5]
+        $entrySize = ([int]$head[6] * 256) + [int]$head[7]
+        $count = ([int64]$head[8] * 16777216) + ([int64]$head[9] * 65536) + ([int64]$head[10] * 256) + [int64]$head[11]
+        $pathBytes = ([int64]$head[12] * 16777216) + ([int64]$head[13] * 65536) + ([int64]$head[14] * 256) + [int64]$head[15]
+        if ($headerSize -lt 16 -or $entrySize -lt 20 -or $count -gt 2000000 -or ($headerSize + $count * $entrySize + $pathBytes) -gt $fs.Length) { return $null }
+        $index = New-Object byte[] ([int]($count * $entrySize))
+        $names = New-Object byte[] ([int]$pathBytes)
+        $fs.Position = $headerSize
+        if ($index.Length -gt 0 -and $fs.Read($index, 0, $index.Length) -ne $index.Length) { return $null }
+        if ($names.Length -gt 0 -and $fs.Read($names, 0, $names.Length) -ne $names.Length) { return $null }
+        $latin = [Text.Encoding]::GetEncoding(28591)
+        $entries = New-Object System.Collections.ArrayList
+        $hs = $false; $ma = $false
+        for ($i = 0; $i -lt $count; $i++) {
+            $o = [int]($i * $entrySize)
+            $pathOff = ([int]$index[$o + 5] * 65536) + ([int]$index[$o + 6] * 256) + [int]$index[$o + 7]
+            if ($pathOff -ge $names.Length) { return $null }
+            $end = [Array]::IndexOf($names, [byte]0, $pathOff)
+            if ($end -lt 0) { $end = $names.Length }
+            $name = $latin.GetString($names, $pathOff, $end - $pathOff).Replace([char]92, [char]47)
+            $e = New-Object PSObject -Property @{
+                Path     = $name
+                Deflated = (([int]$index[$o + 4] -band 1) -ne 0)
+                Offset   = ([int64]$index[$o + 8] * 16777216) + ([int64]$index[$o + 9] * 65536) + ([int64]$index[$o + 10] * 256) + [int64]$index[$o + 11]
+                Stored   = ([int64]$index[$o + 12] * 16777216) + ([int64]$index[$o + 13] * 65536) + ([int64]$index[$o + 14] * 256) + [int64]$index[$o + 15]
+            }
+            [void]$entries.Add($e)
+            $lower = $name.ToLowerInvariant()
+            if ($lower -eq 'data/hyperspace.xml') { $hs = $true }
+            if ($lower.StartsWith('mod-appendix/')) { $ma = $true }
+        }
+        return New-Object PSObject -Property @{ Entries = $entries; Hyperspace = $hs; ModAppendix = $ma }
+    }
+    finally { $fs.Close() }
+}
+
+# The files under data/ of an ftl.dat, as "path<tab>size<tab>sha1 of the content" (what
+# pvp_steam_vanilla_data.txt lists for the Steam copy), in a hashtable by path.
+function Get-FtlDatDataListing([string]$path, $info) {
+    $list = @{}
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $fs = [IO.File]::OpenRead($path)
+    try {
+        foreach ($e in $info.Entries) {
+            if (-not $e.Path.StartsWith('data/')) { continue }
+            $buf = New-Object byte[] ([int]$e.Stored)
+            $fs.Position = $e.Offset
+            if ($buf.Length -gt 0) { [void]$fs.Read($buf, 0, $buf.Length) }
+            if ($e.Deflated -and $buf.Length -gt 2) {
+                # stored with zlib: two header bytes, then a raw deflate stream
+                try {
+                    $src = New-Object IO.MemoryStream(, $buf)
+                    $src.Position = 2
+                    $z = New-Object IO.Compression.DeflateStream($src, [IO.Compression.CompressionMode]::Decompress)
+                    $out = New-Object IO.MemoryStream
+                    $z.CopyTo($out)
+                    $buf = $out.ToArray()
+                } catch { }
+            }
+            $list[$e.Path] = ('{0}' -f $buf.Length) + "`t" + (([BitConverter]::ToString($sha.ComputeHash($buf))) -replace '-', '').ToLower()
+        }
+    }
+    finally { $fs.Close() }
+    return $list
+}
 
 Say '=== FTL PvP installer ===' Cyan
 
@@ -192,8 +273,53 @@ try {
         $vanillaHash = ''
         if ($M.files.'ftl.dat.vanilla') { $vanillaHash = $M.files.'ftl.dat.vanilla'.sha256 }
         if (-not (Test-Path $vanilla)) {
-            if ($vanillaHash -and -not (Test-Hash $dat $vanillaHash)) {
-                Stop-Install "Your ftl.dat isn't the unmodded game's (other mods are patched in) and there is no ftl.dat.vanilla to start from. In Steam: FTL > Properties > Installed Files > Verify integrity, then run this again."
+            # Is this the unmodded game's ftl.dat? The Steam copy's is known by its hash.
+            # Another store's (GOG, Epic ...) is its own file, so it is judged by what
+            # is in it: FTL's own archive with no file a mod install leaves behind
+            # (Hyperspace's data/hyperspace.xml, a mod manager's mod-appendix/).
+            if (-not ($vanillaHash -and (Test-Hash $dat $vanillaHash))) {
+                $how = "Get the unmodded file back and run this again. Steam: FTL > Properties > Installed Files > Verify integrity of game files. GOG Galaxy: FTL > Manage installation > Verify / Repair. Other stores, or GOG's offline installer: reinstall FTL."
+                $info = $null
+                try { $info = Get-FtlDatInfo $dat } catch { $info = $null }
+                if (-not $info) { Stop-Install "Your ftl.dat can't be read as FTL's game data and there is no ftl.dat.vanilla to start from. $how" }
+                if ($info.Hyperspace -or $info.ModAppendix) {
+                    $what = @()
+                    if ($info.Hyperspace) { $what += 'Hyperspace (data/hyperspace.xml)' }
+                    if ($info.ModAppendix) { $what += "a mod manager's files (mod-appendix/)" }
+                    Stop-Install "Your ftl.dat already has mods patched in - it contains $($what -join ' and ') - and there is no ftl.dat.vanilla (the unmodded game data) to start from. $how"
+                }
+                Say "Your ftl.dat is not the Steam copy's file, but it is FTL's own game data with no mod files in it ($($info.Entries.Count) files): taken as your store's unmodded game data." Yellow
+                # Does it play the same as the Steam copy's? What decides that is every file under data/.
+                $ref = Join-Path $Here 'pvp_steam_vanilla_data.txt'
+                if (Test-Path $ref) {
+                    try {
+                        $steam = @{}
+                        foreach ($line in (Get-Content -LiteralPath $ref)) {
+                            if ($line.StartsWith('#') -or -not $line.Trim()) { continue }
+                            $parts = $line.Split("`t")
+                            if ($parts.Length -ge 3) { $steam[$parts[0]] = $parts[1] + "`t" + $parts[2] }
+                        }
+                        $mine = Get-FtlDatDataListing $dat $info
+                        $diff = @()
+                        foreach ($k in ($steam.Keys | Sort-Object)) {
+                            if (-not $mine.ContainsKey($k)) { $diff += "only in the Steam copy`t$k" }
+                            elseif ($mine[$k] -ne $steam[$k]) { $diff += "different`t$k`t(yours: $(($mine[$k] -split "`t")[0]) bytes, Steam: $(($steam[$k] -split "`t")[0]) bytes)" }
+                        }
+                        foreach ($k in ($mine.Keys | Sort-Object)) { if (-not $steam.ContainsKey($k)) { $diff += "only in your copy`t$k" } }
+                        $report = Join-Path $FtlDir 'pvp_vanilla_data_diff.txt'
+                        if ($diff.Count -eq 0) {
+                            Say "  Its $($mine.Count) game-data files (data/) are the same as the Steam copy's, file for file: you can play against Steam players." Green
+                            Set-Content -LiteralPath $report -Value "The data/ files of this copy's unmodded ftl.dat are identical to the Steam copy's ($($mine.Count) files)." -Encoding UTF8
+                        } else {
+                            Say "  $($diff.Count) of its game-data files (data/) are not the same as the Steam copy's:" Yellow
+                            $diff | Select-Object -First 12 | ForEach-Object { Say "    $_" Yellow }
+                            if ($diff.Count -gt 12) { Say "    ... ($($diff.Count - 12) more)" Yellow }
+                            Say "  The whole list is in $report" Yellow
+                            Say "  The game compares game data when two players connect. If it then says the installed mods differ, send that file to whoever runs your stable release: it says exactly what is different between the two stores' copies." Yellow
+                            Set-Content -LiteralPath $report -Value (@("Unmodded ftl.dat of this copy against the Steam copy's (files under data/): $($diff.Count) difference(s)") + $diff) -Encoding UTF8
+                        }
+                    } catch { Say "  (couldn't compare its game-data files with the Steam copy's: $($_.Exception.Message))" Yellow }
+                }
             }
             Say 'Keeping your unmodded ftl.dat as ftl.dat.vanilla ...'
             Copy-Item -LiteralPath $dat -Destination $vanilla

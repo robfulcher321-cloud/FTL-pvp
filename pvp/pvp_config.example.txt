@@ -2,6 +2,12 @@
 # Rename this file to pvp_config.txt and put it next to FTLGame.exe.
 # Without pvp_config.txt, PvP is completely off and the game plays as normal.
 
+# When the game starts it asks "PvP or Solo?" (before its window opens,
+# however it was started: FTLGame.exe, Steam, GOG, FTL PvP.bat). Solo is the
+# normal single-player game with PvP completely off for that run; this file
+# is not changed by the answer. ask_mode=0: don't ask, always PvP.
+ask_mode=1
+
 # auto = try to join, otherwise host (best for two copies of FTL on one PC)
 # host = wait for the other player to connect to you
 # join = connect to the host at the IP below

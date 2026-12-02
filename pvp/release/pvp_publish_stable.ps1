@@ -119,6 +119,9 @@ $pack = Join-Path $Out 'FTL-PvP-Installer'
 New-Item -ItemType Directory -Path $pack | Out-Null
 Copy-Item (Join-Path $PvpDir 'installer\Install FTL PvP.bat') $pack
 Copy-Item (Join-Path $PvpDir 'installer\pvp_install.ps1') $pack
+# (what the unmodded Steam game data consists of, for a GOG / other-store copy to be compared with; names and checksums only)
+$steamList = Join-Path $PvpDir 'installer\pvp_steam_vanilla_data.txt'
+if (Test-Path $steamList) { Copy-Item $steamList $pack }
 Copy-Item (Join-Path $Here 'pvp_common.ps1') $pack
 Copy-Item (Join-Path $PvpDir 'launcher\FTL PvP.bat') $pack
 Copy-Item (Join-Path $PvpDir 'launcher\pvp_launcher.ps1') $pack
