@@ -139,7 +139,38 @@ room[, room2 for a beam][, autofire_toggle]), `aim_clear`, `autofire`,
 `crew_move` (crew, room[, square]), `hack` (room or system, or pulse),
 `mind` (ship, room), `teleport` (mode send / return, room), `temporal`
 (ship, room, speed), `ability` (crew, index), `luabox` (system, x, y[, key]),
-and raw `mouse` (x, y in the game's 1280 x 720) / `key` for anything else.
+`lobby` (see "The lobby" below), and raw `mouse` (x, y in the game's 1280 x 720;
+`do` = `click` (default) / `down` / `up` / `move`) / `key` (`do` = `press` /
+`down` / `up`) for anything else. FTL's own buttons light up from the mouse
+position of the frame before, so for them: `mouse do=move`, then `mouse`.
+(Until 2026-12-02 these two never clicked or pressed: the request's `action`
+field is the action's own name, and the game read the kind of click from it.)
+
+### The lobby
+
+`state(copy, "lobby")`: `scrap`, `round`, `shop_open`, `ready`, `players`
+(by player id: name, ship, stage, ready, `base` / `now` snapshots of the ship
+in the shop, and the host's verdict `audit` / `audit_why` / `spent` /
+`accounted`), `stock` (the round's items with prices), `store` (the boxes of
+FTL's store window on this copy: kind, name, page, price, count), `name_tags`
+(what this copy draws over the ships in a fight, and where), `unlocks` (what
+the profile really has unlocked - `real_hash` - next to what the hangar shows).
+
+`act(copy, "lobby", op=...)`:
+
+| op | |
+|---|---|
+| `name` (name) | this player's name |
+| `scrap` (value) | the starting scrap; the host only |
+| `hangar` [ship] / `start` [ship] / `main_menu` | to FTL's hangar; hangar -> ship -> START **with the shop** (what a player gets); to the menu |
+| `buy` (name [, kind] [, count]) | the store box's own click: a system (`cloaking`), a stock item by blueprint name, `missiles` / `drones` |
+| `upgrade` (system [, count]), `reactor` ([count]) | FTL's upgrade screen: the box's / reactor button's own click, then the screen is closed |
+| `page` (page), `open_shop`, `close_shop` | the store window |
+| `ready` (on) | the READY button's function |
+| `ships_view` (all, fresh) | the `all_ships` setting for this copy until it closes; `fresh=true` shows the hangar a save with nothing unlocked (a view: the profile is not touched) |
+
+`start_fight` and every older scenario use the `new_game` request, which
+goes straight into the fight without a shop.
 
 An action answers with what it did on that copy at once. On the host the
 effect comes after the fair delay; on the guest's screen at once and on the
@@ -190,6 +221,7 @@ be made, e.g. the console did not add the system: says nothing about the sync).
 | `reduction_armor` | `PALADIN_ARMOR` under fire: hull and impacts pair up | T10 |
 | `loadout_change` | a weapon and an augment added mid-fight reach the other copy | 0, 17 |
 | `forfeit` | one leaves to the main menu: victory by forfeit for the other | T7 |
+| `lobby_shop` | names, the host's scrap, ship choice, the shop (same stock, purchases, the host's check, a ship that was not paid for is refused), READY, the fight with both final ships on both copies, the names over the ships | L1 - L8 |
 | `link_pause_resume` | the relay is cut for a few seconds: pause, orders kept, the fight goes on (relaunches) | T4, T5 |
 | `link_timeout` | the relay stays down longer than `reconnect_s`: over without a result (relaunches) | T8 |
 | `hazards` | `hazard=asteroids` / sun / pulsar / nebula / storm (relaunches) | T15 |

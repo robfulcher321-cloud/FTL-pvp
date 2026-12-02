@@ -181,7 +181,7 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 22)
+### Messages (protocol 23; the lobby's four are under "Lobby and shop")
 
 | Message | Direction | Content |
 |---|---|---|
@@ -549,6 +549,155 @@ goes through them is covered without knowing about it.
 9. **Opt-in:** no `pvp_config.txt` → PvP is off and Hyperspace/Multiverse play
    exactly as normal.
 
+## Lobby and shop (0.11, protocol 23)
+
+What a player does: connect; in the main menu and FTL's hangar a **PVP LOBBY**
+panel shows both players (name, ship, where they are) and the starting scrap;
+pick a ship in FTL's own hangar and press START; the run begins in a **shop**
+(scrap set to the host's figure, FTL's store window open); buy; press
+**READY**; when both are ready the fight starts as it always has. The names
+are drawn over the two ships in the fight, on both screens.
+`src/features/pvp/PvpLobby.cpp`.
+
+| Step | How | FTL / Hyperspace code reused |
+|---|---|---|
+| Name | `name=` in `pvp_config.txt`, or click the name field in the lobby panel and type (max 16 characters). Sent in the player's record; drawn over that player's ship on both copies (green over your own on the left, red over the opponent's in the target window). | - |
+| Starting scrap | The host's `scrap=` (default 150), changed with the panel's -50 / -10 / +10 / +50. Fixed once anybody is in the shop of that round. The guest's panel shows it. | `ShipManager::ModifyScrapCount` when the shop begins |
+| Ship | FTL's hangar, unchanged: ship list, layouts A / B / C, Hyperspace's custom ships. **While connected, every ship and layout can be picked** whatever the player's save has unlocked (`all_ships=0` switches that off). It is a view only: the two questions the hangar asks (`ScoreKeeper::GetShipUnlocked`, `CustomShipUnlocks::GetCustomShipUnlocked`) are answered "yes" while the hangar is open in a connected session; `ScoreKeeper::unlocked`, `customUnlockedShips` and the profile file are never written, and the two places that award the "all ships" achievement ask the real state. | `ShipBuilder`, `ShipSelect`, `CustomShipSelect` |
+| Shop: systems | Every system the ship has a room for and hasn't got is always on sale (first pages of the store). | Hyperspace's custom store: a `StoreDefinition` built in memory, `CustomStore::RegisterStoreDefinition` + `forceCustomStore` + `CommandGui::CreateNewStore` (FTLGame.exe 0x51fe60); FTL's `SystemStoreBox` |
+| Shop: weapons, drones, augments, crew | A random assortment, picked by the host with its own seeded generator out of the blueprints FTL itself would put in a store (`rarity > 0`, commoner ones more likely): 12 weapons (two pages), 6 drones, 6 augments, 6 crew. Sent to the guest as names and prices (`ShopStock`). Each item once per player. | `WeaponStoreBox`, `DroneStoreBox`, `AugmentStoreBox`, `CrewStoreBox`; selling at half price is FTL's own SELL tab |
+| Shop: missiles, drone parts | 15 of each at FTL's item price. No fuel and no repairs: an arena fight uses neither. | `ItemStoreBox` |
+| Shop: system levels, reactor | FTL's upgrade screen (the SHIP button), as in a run. | `Upgrades`, `ReactorButton` (Hyperspace's per-ship reactor prices) |
+| Ready | The panel's READY button (closes the store / ship screen first: FTL takes pending upgrades when the screen closes). Any change to the ship afterwards takes Ready back. | - |
+| GO | The host sees both ready and both ships checked, sends `LobbyGo`; both announce their ship (`ArenaShip`) and from there it is the fight start that existed before: opponent built from the blueprint, `Loadout` rebuilds it to the real ship, crew roster in `Intent` / frames. | unchanged |
+
+### Who decides what
+
+Before the fight a player's ship exists only on that player's copy, so a
+purchase is made there, by FTL's own store and upgrade code - which checks
+scrap, slots and prerequisites the way it does in a normal run. The host does
+not perform purchases; it **checks the result**. After every change a player
+sends what its ship is now, next to what it was when the shop began
+(`LobbyPlayer`), and the host works out from its own blueprints what the
+difference must have cost (`Audit`):
+
+* a new system must be one the ship's blueprint has a room for; its price and
+  every level above the level it comes with cost what the system blueprint says;
+* reactor bars cost Hyperspace's per-ship reactor prices;
+* more of a weapon / drone / augment / crew race than the ship started with
+  must come out of that player's stock for the round, as often as it is in it,
+  at the stock's price (the drone a new drone control comes with: half its
+  price, as FTL's store charges); fewer of something was sold: half its price back;
+* missiles and drone parts at the stock's price, no more than the shop had;
+* weapons and drones fit the blueprint's slots;
+* the scrap left may not be more than `starting scrap - that sum`.
+
+A ship that cannot be explained is **refused**, with the reason on that
+player's panel, and a refused player cannot be ready, so there is no GO.
+The host's own ship goes through the same check. In ordinary play `spent`
+and `accounted` are equal to the scrap (the host logs both at GO).
+
+What this is and is not: it catches a ship that differs from what the shop
+allows - a bug, a desync, an edit made with the console. It is not
+anti-cheat: the base ship is the one the player's own copy reports (both
+copies have the same game data, hash-checked in the handshake), and a
+modified game can lie about anything. Checking the reported base against the
+host's own copy of the blueprint would be the next step if that ever matters.
+A window of a few ms exists between the host's GO and the guest taking it, in
+which a change would not be re-checked; the `Loadout` at fight start carries
+the ship as it really is, so the copies still agree.
+
+### Settings (`pvp_config.txt`)
+
+| Key | Whose | Default | |
+|---|---|---|---|
+| `name=` | each player | Host / Player 2 | shown over the ship |
+| `all_ships=` | each player | 1 | every ship in the hangar while connected |
+| `lobby=` | host | 1 | 0 = no shop: the fight starts when both have started a run (the old flow) |
+| `scrap=` | host | 150 | starting scrap for both |
+| `shop_stock=` | host | `shared` | `shared`: both players get the same stock (each their own copy of it - buying does not take from the other). `per_player`: each player gets a stock of their own, from the same seed + player number |
+| `shop_weapons=`, `shop_drones=`, `shop_augments=`, `shop_crew=` | host | 12, 6, 6, 6 | how many of each (three make a section, two sections a page) |
+| `shop_missiles=`, `shop_drone_parts=` | host | 15, 15 | how many can be bought |
+| `shop_seed=` | host | 0 | 0 = a new stock every round; another number = always that stock |
+
+### Messages
+
+| Message | Direction | Content |
+|---|---|---|
+| `LobbyPlayer` | a player -> host: its own record. Host -> everyone: every player's record with the host's verdict | player id, name, ship blueprint, stage (menu / hangar / shop / fight), ready, round, the ship when the shop began and now (scrap, reactor, missiles, drone parts, systems + levels, weapons, drones, hold, augments, crew races), verdict (none / ok / refused + reason, spent, accounted) |
+| `LobbySettings` | host -> everyone | the receiver's player id, lobby on / off, round, starting scrap, stock mode, stock seed |
+| `ShopStock` | host -> a player | round, the items (kind, blueprint, price), missiles / drone parts and their prices |
+| `LobbyGo` | host -> everyone | round, the list of pairings (today one: player 0 against player 1) |
+
+### Built for more players and more rounds
+
+Robert's plan is a 4 - 8 player mode in the manner of an auto-battler: rounds
+of 1v1 fights (plus fights against AI ships), a shop between rounds, interest
+and streaks, the ship reset each round, consumables refilled, spectators on
+the host's frame stream. What is built keeps that open, and where it does not
+it is said here.
+
+Already per player and per round:
+
+* players are a table by **player id** (0 = the host; `MAX_PLAYERS` 8), each
+  with name, ship, stage, ready, the round it belongs to, base and current ship;
+* settings, stock and GO carry a **round number**; the host makes a new seed
+  and stock after every GO; a `Ready` only counts for the round it was given in;
+* the stock is kept **per player** on the host (that is what `per_player` uses);
+* `LobbyGo` carries **pairings**, not "start";
+* the audit is `Audit(player id)` against that player's base, stock and the
+  round's scrap.
+
+Does **not** fit yet, in the order it would have to be done:
+
+1. **One connection.** `pvp::Session` is one link between two copies and
+   decides who hosts by who accepted it. N players need a host with N - 1
+   links (or a relay room with N members), player ids handed out by the host
+   (`LobbySettings` already has the field; with two players the id is
+   "host = 0, guest = 1"), and `LobbyPlayer` relayed to everyone.
+2. **The fight is one pair on the host's copy.** A round of several fights at
+   once needs each fight simulated somewhere: either the host runs every
+   fight (FTL has one player ship and one enemy slot per process, so that is
+   one headless FTL per fight) or each pair runs its own fight with one of
+   the two as that fight's host, reporting the result to the lobby host. The
+   second is what the present code can do; the lobby would then need
+   `FightResult` messages and a per-fight host flag in the pairing.
+3. **Scrap is one number for everyone.** Interest, streak bonuses and income
+   per round need a per-player account on the host (`RoundSettings::scrap`
+   becomes `Player::budget`, and `Audit` already takes the budget as a number).
+4. **The base ship is "the blueprint as the run began".** With rounds, the
+   ship of round N + 1 is the ship of round N plus the new purchases, reset to
+   full hull: the base snapshot has to be the host's last accepted `now`
+   (which the host has), re-applied to a fresh run of the same blueprint on
+   the player's copy (weapons, drones, augments, crew, system levels: the
+   calls `ApplyLoadout` makes for the opponent's copy, on the own ship).
+   Not built.
+5. **Consumables to a cap** (missiles, drone parts refilled each round up to
+   what was bought): a `cap` per resource in the player's record; the stock
+   message already carries the counts.
+6. **Spectating.** A third copy that shows the host's frames is the guest's
+   replay path without input; it needs the multi-link session of point 1 and
+   a ship-0 / ship-1 pair that is not its own (the guest's view assumes "my
+   ship is ship 1").
+7. **AI fights.** The arena switches FTL's ship AI off for ship 1; an AI
+   round would be an ordinary FTL fight on that player's copy with the
+   result reported - cheap, but the result is then that copy's word.
+
+### Test hooks
+
+`state.lobby` (players with base / now and the host's verdict, settings,
+stock, the store window's boxes, the name tags this copy draws, what the
+profile really has unlocked next to what the hangar shows) and
+`act lobby op=...` (`name`, `scrap`, `hangar`, `start`, `buy`, `upgrade`,
+`reactor`, `page`, `open_shop`, `close_shop`, `ready`, `ships_view`). `buy`
+presses the store box's own button (`StoreBox::MouseClick` with the mouse on
+it: active and hovered -> `Activate` -> enough scrap -> `Purchase`, FTLGame.exe
+0x506540 / 0x506570), `upgrade` / `reactor` the upgrade box's / reactor
+button's own click, then close the screen. The panel's own buttons are
+reached with raw `mouse` / `key`. The tests' `new_game` request goes
+straight into the fight (no shop), so every older scenario runs as before;
+`act lobby op=start` is the way through the shop. Scenario: `lobby_shop`.
+
 ## Pausing
 
 Disabled for PvP, with one exception since 0.10: both games pause while the
@@ -556,9 +705,53 @@ connection is down or silent (see "When the connection drops"). FTL also pauses 
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.10.0 + the first test-MCP session, protocol 22)
+## Status (code as of 0.11.0, protocol 23; test PC sessions of 2026-12-02)
 
-### What the test MCP verified on the test PC (2026-12-02, builds cdb3b4f -> b1033a5)
+### The lobby and shop on the test PC (builds 1eeaa9c -> 40265f0)
+
+Two copies on one PC, Multiverse 5.5.1, driven through the test interface
+(`act lobby ...`, raw mouse / key for the panel's own buttons, `state.lobby`,
+screenshots). Evidence per item: `pvp-logs/fable_run8_progress.md`;
+screenshots in `pvp-logs/shots`.
+
+| | Result | Evidence / what is left |
+|---|---|---|
+| Lobby panel: names, ship, stage live on both copies | works | guest's `state.lobby.players.0` follows the host's name, hangar ship and stage; name typed with real key presses into the clicked field |
+| Starting scrap: the host's, for both | works | set with the test hook and with a real click on +50; the guest's attempt is refused; both ships enter the shop with it |
+| Ship choice in FTL's hangar, Multiverse ships | works | MV Kestrel, Kestrel A / B, MV Crystal cruiser (picked with a real click in FTL's ship list) |
+| Every ship in the hangar while connected | works | with the hangar shown a save with nothing unlocked (test switch): 1 ship without `all_ships`, all 30 + 312 layouts with it; the profile's real unlock data (`real_hash`) the same before, after, and after a fresh launch. Robert's own save already has every custom ship, so on it the view only adds two vanilla layouts |
+| Shop opens as FTL's store with the host's stock, same on both | works | `store opened (Hyperspace custom store)`; the guest's stock list is the host's; 7 pages: systems (2), weapons (2), drones, augments, crew; missiles and drone parts |
+| Buying: systems, weapons, drones, augments, crew, missiles, drone parts, system levels, reactor | works | through the store boxes' own click and the upgrade screen; bought cloaking, battery, hacking, teleporter, drone control (with its free drone), beams, crew, augments on different runs |
+| Selling in the shop | **not run** | the audit has the rule (half price back); FTL's SELL tab needs a drag, which the test hooks don't do |
+| The host's check | works | `spent` = `accounted` on both players in the last three rounds (129 / 137, 150 / 110, 285 / 285); 100 scrap added with Lua on the guest: refused with the sum, READY refused, no GO; taken back: ok. Found and fixed on the way: the free drone of a new drone control was charged at the stock's price when it happened to be a stock item |
+| READY -> GO -> fight | works | by test hook and by real clicks on the panel's READY; one READY alone starts nothing |
+| Final ships on both copies | works | `compare`: 0 hard differences after every GO; the other copy's log: systems added / upgraded, weapons rebuilt, crew roster taken; bought crew, weapons, systems seen in the other copy's state |
+| Names over the ships | works | both screenshots of both copies; `state.lobby.name_tags` |
+| `lobby_shop` scenario | **offline only** | passes against the fake game (74 steps); the MCP files on the test PC are the old ones, so it has not run against the game. The same steps were done by hand |
+| Stock mode `per_player`, `shop_seed`, `lobby=0` | **not run** | written; `lobby=0` is the same code path as the tests' no-shop start, which every older scenario uses |
+| A connection lost while in the lobby or shop | **not run** | the records are sent again on a new connection; a player whose opponent leaves the shop stays in it |
+
+Follow-ups of the session before, on these builds:
+
+| | Result |
+|---|---|
+| `link_pause_resume` 47 s | **Cause found: the test's relay, not the game.** Every failed attempt is `socket error 10061` (connection refused: nothing listening), at launch as well as after the restart, for 45 - 48 s after the relay process is started; the game is back 2.1 s after the last refusal. Why a python process needs that long on the test PC before its port is open is not established. The harness now waits for the port and times it (needs copying to the PC; not run there) |
+| `guest_clicks` pairing | not reproduced in 4 more runs. `scenarios.py` now keeps the unpaired lines and both logs' tails when it happens |
+| Pause flag (f599e46) | the clearing is shown acting when the flag is set from outside (`gui.bPaused = true` by Lua on the host: cleared next tick, `arena: FTL's pause flag was set ... cleared`), and a teleporter order given right after is performed. FTL setting it itself (a window losing the focus) could not be made to happen without screen control |
+| Cloak and battery hold on the host | verified on a ship that bought both: battery on 67 ms after the press (`own battery on (after the delay)`), cloak 70 ms; the guest 55 - 62 ms later; no `control changed without being held` |
+| Chain laser over several volleys | verified: host boost 1 -> 2 -> 3, charge time 10.8 -> 8.1 -> 5.4; the guest's copy 2 / 8.09 and 3 / 5.39 |
+| Beam's room in the log | the log names the room under the beam's far end (the test interface's second point is a beam length on from the first, and FTL swaps the two): aimed 3 towards 7, both logs said room 0. The scenario now accepts any room for a beam |
+| Raw `mouse` / `key` in the test interface | never clicked or pressed until now (the request's `action` is the action's own name); fixed, and FTL's own buttons need a `do=move` first |
+
+Last full run (`run_scenario all`, 40265f0, the scenario files still the old
+ones on the PC): 16 pass, 2 fail - `reaimed_weapons` (the old scenario's
+setup) and `fight_start` once on the line `frame self-check ok`, which is
+missing from the log of that one fight (no failure line either, the guest
+read the frames, 16 of the run's 17 fights have it, alone it passes twice):
+not explained.
+
+### What the test MCP verified before (builds cdb3b4f -> f599e46, protocol 22)
+
 
 Two copies on one PC, real modded `ftl.dat` (Multiverse 5.5.1), MV Kestrel
 against MV Kestrel, driven through `pvp/mcp` (no screen control). "Pass" = the
@@ -600,8 +793,7 @@ Last full run (`run_scenario all`, f599e46): 15 pass, 3 fail - `drones` and
 `pvp/mcp/scenarios.py` is in the repo but not on the test PC), `guest_clicks`
 as said.
 
-Not built in this session: the pre-fight lobby (names, scrap, ship choice,
-shop, Ready). Still each copy's own: a nebula's cloud positions.
+Still each copy's own: a nebula's cloud positions.
 
 ### 0.10.0 as written
 
