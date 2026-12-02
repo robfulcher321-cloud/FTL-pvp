@@ -310,6 +310,7 @@ int main()
         host.SetFight(1, 9999);
         ok = RunUntil(a, b, 12000, [](Session &x, Session &y) { return x.IsReady() && y.IsReady(); });
         CHECK(ok && !guest.Resumed() && !host.Resumed(), "reconnected, but into different fights: not a resume");
+        CHECK(host.IsHost() && !guest.IsHost(), "each still plays the part of the fight it is in");
         // A goodbye is not a line problem.
         guest.SetFight(2, 9999);
         guest.Stop("game closed");

@@ -72,7 +72,9 @@ public:
     // True when this copy accepted the connection (it was listening). The
     // host runs the authoritative fight; the guest only sends its player's
     // actions and shows what the host decided.
-    bool IsHost() const { return isHost; }
+    // While a fight is on (SetFight), the part taken in it stands, whatever
+    // a connection that is just being made says (0.10).
+    bool IsHost() const { return mine.resumeRole ? mine.resumeRole == 1 : isHost; }
     std::string StatusText() const;
     int LastPingMs() const { return lastPingMs; }
     const Config &GetConfig() const { return cfg; }

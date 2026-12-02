@@ -5001,7 +5001,8 @@ void PvpCombatTick()
         uint64_t t = pvp::NowMs();
         ShipManager *m0 = G_->GetShipManager(0), *m1 = G_->GetShipManager(1);
         bool decided = !m0 || !m1 || m0->bDestroyed || m1->bDestroyed; // a fight that has a winner needs no line
-        if (session.PeerLeft()) LinkOver("the opponent " + (session.PeerLeftWhy().empty() ? std::string("left") : "left (" + session.PeerLeftWhy() + ")"), !decided);
+        if (decided) {} // (a fight that has a winner needs no line; whoever leaves now has not forfeited anything)
+        else if (session.PeerLeft()) LinkOver("the opponent " + (session.PeerLeftWhy().empty() ? std::string("left") : "left (" + session.PeerLeftWhy() + ")"), true);
         else if (!session.IsReady())
         {
             if (g_link == LINK_OK && !decided) LinkWait("connection lost", false);
