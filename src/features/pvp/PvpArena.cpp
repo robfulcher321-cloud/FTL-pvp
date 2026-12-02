@@ -412,6 +412,21 @@ HOOK_METHOD(CommandGui, AddEnemyShip, (CompleteShip *ship) -> void)
     ftlButton.bBossFight = true;
     shipStatus.bBossFight = true;
 
+    // The mouse on a scaled / mirrored ship is handed to FTL as the full-size,
+    // unmirrored position (below). FTL then sees our room grid reach as far
+    // right as it would at full size, and the opponent's start where it would
+    // unmirrored: if those two ranges met, a point on one ship could be taken
+    // for a room of the other. Said once per fight, with the numbers.
+    {
+        const Globals::Rect &theirRooms = ShipGraph::GetShipInfo(1)->shipBox;
+        int ownRight = shipPosition.x + myRooms.x + myRooms.w;
+        int theirLeft = combatControl.position.x + combatControl.targetPosition.x + theirRooms.x;
+        char mb[200];
+        snprintf(mb, sizeof(mb), "arena: mouse ranges as FTL sees them: our rooms end at x=%d, the opponent's start at x=%d (%s)", ownRight, theirLeft,
+                 ownRight + 14 < theirLeft - 14 ? "apart" : "THEY MEET: a click near the facing ends could go to the wrong ship");
+        PvpGetSession().Note(mb);
+    }
+
 }
 
 HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)

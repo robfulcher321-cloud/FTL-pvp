@@ -181,11 +181,11 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 24; the lobby's four are under "Lobby and shop")
+### Messages (protocol 25; the lobby's four are under "Lobby and shop")
 
 | Message | Direction | Content |
 |---|---|---|
-| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, the number of the Intent it was taken from (0.9.3), the newest numbered guest order done and the fight's number (0.10), the arena's environment (0.10: hazard, flash timer, the `loc_environment_*` / `loc_hazard_*` variables; protocol 22: the backdrop and planet the host picked), both ships' state, projectile positions, events |
+| `Frame` | host → guest, every host frame (max 100/s) | mode (whole / delta + checksum), then: host time, newest click applied, "have your roster" flag, the number of the Intent it was taken from (0.9.3), the newest numbered guest order done and the fight's number (0.10), the arena's environment (0.10: hazard, flash timer, the `loc_environment_*` / `loc_hazard_*` variables; protocol 22: the backdrop and planet the host picked; protocol 25: the host's `mirror_opponent`), both ships' state, projectile positions, events |
 | `Intent` | guest → host, every 100 ms until the host has it | the guest's starting state: power per system, weapon power/autofire, doors, drone switches, the crew roster (race, name, looks, skills, room) |
 | `WeaponCmd` | guest → host | order number (0.10), weapon N aimed at points / aim cleared |
 | `CrewOrder` | guest → host | order number (0.10), crew number, ship it is aboard, room, slot |
@@ -740,7 +740,7 @@ connection is down or silent (see "When the connection drops"). FTL also pauses 
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.12.0, protocol 24; test PC sessions of 2026-12-02)
+## Status (code as of 0.13.0, protocol 25; test PC sessions of 2026-12-02 and 2026-12-03)
 
 ### After the first real game (0.11.0, Robert host, a friend guest, over ZeroTier): builds 3f4202e -> 846a5a4
 
@@ -851,6 +851,97 @@ ConvertToWorldPosition` 0x45ab00 has a rotation but one caller in the whole
 exe). A quarter turn of the drawing lays crew sprites, room icons, damage
 numbers, bars and text on their side; each would have to be turned back and
 every click given the inverse.
+
+### The opponent faces us (0.13, protocol 25)
+
+The play-testers' main complaint about 0.12: both ships are player ships,
+drawn bow to the right, so a fight looks like a chase. Now each player sees
+their own ship on the left facing right and the opponent's on the right
+facing **left**. It is a mirror image left to right, not a half turn (that
+would also stand the ship on its head).
+
+**It is the scale-to-fit transform with the x scale negative.** In the
+opponent's view a ship point p is drawn at
+
+    x = origin.x + scale * (axis - p.x)      y = origin.y + scale * p.y
+
+with `axis` = the left end + the right end of what is shown of that ship
+(hull art, room grid, shield bubble, as `extent()` measures them), so the
+mirrored picture fills exactly the span the unmirrored one did: the window,
+its size and the layout are the same with the mirror on or off. It is put in
+at the same place as the scale (`CompleteShip::OnRenderShip` inside
+`CombatControl::RenderTarget`, PvpArena.cpp: translate by `scale * axis`,
+scale by `(-scale, scale)`), and FTL's own pop takes it away. **Nothing of
+the fight is touched**: every position FTL works with and every position on
+the wire is the ship's own, as before. The two copies would stay in step even
+if they drew differently.
+
+**What follows the mirror by itself** (everything FTL draws between that
+call and its pop, 0x5600d4 - 0x5603d2): hull, base and floor art, rooms,
+system interiors, walls, doors, the shield bubble (its centre with it),
+weapons on their mounts, fire, breaches, smoke, crew and their positions,
+shots and drones in that ship's space (orbits, entry and impact points),
+beams (start and sweep), the green destination squares, the beam aiming
+line.
+
+**What is drawn at its mirrored place but turned back, so it reads the right
+way round** (`PvpUnflip`: a second mirror about the picture's own middle):
+
+| What | Where it is drawn |
+|---|---|
+| the system icon in a room | `ShipSystem::OnRender` (0x6141d0) |
+| damage numbers, MISS, RESIST (ship, shield, drones) | `DamageMessage::OnRender` (0x59cca0) |
+| the aiming marks with the weapon's number | Hyperspace's `WeaponControl::RenderAimingWeapon` |
+| the teleporter, hacking and mind control marks | FTL's four `CachedImage`s in `CombatControl`, by their own mirror switch for the length of `RenderTarget` |
+| the temporal mark, Hyperspace's crew-teleport marks | `TemporalSystem.cpp`, `CustomCrew.cpp` |
+| a crew member's health bar, stun and mind control icons | Hyperspace's `CrewMember::OnRenderHealth` |
+
+The name tag, the window's bars, texts and system icons, tooltips and the
+mouse pointer are drawn outside the view and were never mirrored.
+
+**Crew sprites are mirrored with the ship.** They are top-down pictures with
+a walking, shooting and working direction; mirrored, a crew member that
+walks towards our ship is drawn walking that way, shoots at what it shoots
+at and faces the console of the (mirrored) interior it mans. Turned back,
+each would walk backwards and shoot away from its target.
+
+**Shots.** A weapon's shots leave along `currentFiringAngle`, which is in the
+ship's own coordinates (cfd014a: 0 = towards the bow for a mount with
+`rotate="true"`, the way the weapon is drawn on it). The mirror shows that
+as "to the left, out of the mirrored mount, towards our ship"; the angle
+itself needed no change, and must not get one (both copies fire through the
+same function, and the host's positions are the ship's own). Where a shot
+enters the target's space has no side to it: `Projectile::
+EnterDestinationSpace` (0x44edc0) rolls an angle all the way round
+(`random32 % 360`) for every ship, so shots arrive from any direction on
+either ship, as in FTL.
+
+**The mouse** goes through the inverse in the same five `CommandGui` mouse
+functions as scale to fit (`MapMouse`): FTL is handed
+`origin + (axis - (mouse - origin.x) / scale)` across. For the mirrored
+opponent that is done in the whole of its window - a beam's second point and
+a selection box may leave the room grid - except the two strips that are
+FTL's interface and get the same mouse position (`CombatControl::MouseMove`
+0x567840): 70 px at the top (hull and shield bars) and 50 px at the bottom
+(the system icons), unless a room is drawn there. Without the mirror it is
+the room grid plus 14 px, as in 0.12. The crew selection box is drawn through
+the forward transform. FTL then sees our room grid where it would be at full
+size and the opponent's where it would be unmirrored; the log says once per
+fight whether those two ranges are apart (`arena: mouse ranges as FTL sees
+them`).
+
+**The setting.** `mirror_opponent=1` (default) in `pvp_config.txt`; `0` is
+the 0.12 picture. The **host's** value counts: it travels in every Frame
+with the arena's environment (one more byte: protocol 25), the guest starts
+with its own and switches when the first Frame is there. It can change in
+the middle of a fight (the test interface's `act mirror` does that on the
+host).
+
+**Not done:** text a script prints inside a ship's view would be mirrored
+(FTL prints none there, nor does Multiverse 5.5.1: its scripts draw into
+ship space in `hull-anims.lua` and `core.lua`, pictures only). Letters that
+are part of a ship's hull art are mirrored with the hull. The asteroid
+field's backdrop is FTL's own, outside the view.
 
 ### A drone switched off by the host stayed lit on the guest (fixed in 264ba9e)
 

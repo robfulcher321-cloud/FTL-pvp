@@ -10,7 +10,12 @@ single-player game (Hyperspace + Multiverse) with PvP completely off for that
 run; `pvp_config.txt` is not changed. `ask_mode=0` in `pvp_config.txt` stops
 the question (always PvP).
 
-**Current state (0.12.0; the paragraph below describes the core, from 0.10):** two copies connect (same PC, LAN, through Steam's
+**The opponent faces you (0.13):** in a fight your ship is on the left facing
+right and the opponent's on the right facing left, on both screens (its
+picture is mirrored; `mirror_opponent=0` in the host's `pvp_config.txt` gives
+the old look with both ships facing right).
+
+**Current state (0.13.0; the paragraph below describes the core, from 0.10):** two copies connect (same PC, LAN, through Steam's
 networking or through a relay server), verify versions and mods (by what is
 in `ftl.dat`, not its bytes), and starting a new run in both drops you into
 a 1v1 fight. One copy (the host) runs the fight; the other (the guest) sends

@@ -105,7 +105,9 @@ round from FTL's own numbering; `state` gives `local_id` too.
 
 ### State
 
-`info`: role, build, PvP version, protocol, game-data hash, fight number,
+`info`: where the ships are drawn (`view_own_x/y`, `view_opp_x/y`, `view_scale`: a ship point p is at
+origin + scale * p; with `view_opp_mirror` the opponent's is at `view_opp_x + view_scale * (view_opp_axis - p.x)`
+across; `mirror_opponent` = the setting in force), role, build, PvP version, protocol, game-data hash, fight number,
 link (`ok` / `paused` / `over`), screen (`menu` / `hangar` / `game`), the
 three status lines, and per part: guest `buffer_ms`, `jitter_ms`,
 `behind_ms`, orders sent / unconfirmed; host `fair_delay_ms`, frames and
@@ -139,7 +141,8 @@ room[, room2 for a beam][, autofire_toggle]), `aim_clear`, `autofire`,
 `crew_move` (crew, room[, square]), `hack` (room or system, or pulse),
 `mind` (ship, room), `teleport` (mode send / return, room), `temporal`
 (ship, room, speed), `ability` (crew, index), `luabox` (system, x, y[, key]),
-`lobby` (see "The lobby" below), `film` (see "Films" below), and raw `mouse` (x, y in the game's 1280 x 720;
+`lobby` (see "The lobby" below), `film` (see "Films" below), `mirror` (on: the host's `mirror_opponent`,
+switched in the middle of a fight; the guest follows with the next frame), and raw `mouse` (x, y in the game's 1280 x 720;
 `do` = `click` (default) / `down` / `up` / `move`) / `key` (`do` = `press` /
 `down` / `up`) for anything else. FTL's own buttons light up from the mouse
 position of the frame before, so for them: `mouse do=move`, then `mouse`.
