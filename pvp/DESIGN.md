@@ -778,38 +778,87 @@ it happens again on 0.12: the guest's `pvp_netlog.txt` says whether its
 copies were made (`shot #N never left our copy`, `impact of shot #N but we
 have no copy of it`, `SYNC PROBLEMS` in its status line).
 
-### Asked for and not built: the opponent upright, both ships scaled to fit
+### Scale to fit (0.12, builds 264ba9e -> 850625c); the opponent upright: on hold
 
-Robert's decision after the first game (two flagship-size ships overlap; the
-opponent should be shown like a normal FTL enemy, bow up). Looked into, not
-built:
+Robert's decision after the first game: two flagship-size ships overlap; the
+opponent should be shown like a normal FTL enemy, bow up.
 
-* **FTL does not turn enemy ships when it draws them.** `CombatControl::
-  RenderTarget` (0x55ff00) translates to `targetPosition` and draws; there is
-  no rotation in it. A normal enemy faces up because its layout and hull art
-  are authored that way. `ShipGraph` does have a world position, rotation and
-  scale (`ConvertToWorldPosition` 0x45ab00, `ConvertToLocalPosition`
-  0x45abc0), but the whole exe calls them once (`ShipManager::ContainsPoint`):
-  nothing is drawn or clicked through them.
-* So a player-ship blueprint can only be shown upright by turning it
-  ourselves, and a quarter turn of the drawing lays everything in it on its
-  side: crew sprites, room icons, damage numbers, health bars, text. Each
-  would have to be turned back one by one, and every click path given the
-  inverse.
-* **Scale to fit without the turn** is the workable half: one uniform scale
-  per ship around FTL's own translate (render), and its inverse where the
-  mouse is mapped onto a ship. The places are known (they all go through
-  `combatControl.targetPosition` for the opponent and `shipPosition` for the
-  own ship): `CombatControl::MouseMove / MouseClick / MouseRClick / MouseUp`,
-  the weapon aiming and beam aiming, `CrewControl`, the door clicks, the
-  hacking / mind / teleporter / temporal targeting, the tooltips, plus the
-  drawing passes that use those positions outside `ShipManager::OnRender`
-  (projectiles and drones in a ship's space, the name tags, our own shield
-  re-centring). It is a change of its own size and needs its own test round
-  (real clicks on a scaled ship for every one of those paths).
-* The overlap itself: `shots/3d288cb_BEFORE_flagship_vs_pleasureflag_host_
-  overlap.png` (the wide opponent window covers the right part of the own
-  flagship).
+**What overlapped.** Not the hulls: PLAYER_SHIP_FLAGSHIP and
+PLAYER_SHIP_PLEASUREFLAG are 530 and 641 px of hull art, which fit side by
+side. Their shield bubbles are 682 and 805 px wide; our bubble ran under the
+opponent's window and off the left edge, the opponent's was cut by its
+window. The same is true of two MV Kestrels (700 + 700 px of bubble).
+
+**The rule** (`CombatControl::AddEnemyShip` hook, PvpArena.cpp). A ship's
+width is the widest of hull art, room grid and shield bubble; its height the
+taller of hull art and bubble. If the two widths add up to more than 1278 px,
+both ships are drawn at `1258 / sum`, rounded down to 0.01, never under 0.5
+(and never more than `570 / tallest`). Both copies work it out from the same
+two blueprints, so they get the same number: flagship against pleasure
+flagship 0.84, MV Kestrel against MV Kestrel 0.89. **This scales nearly every
+Multiverse match**, not only the flagships: counting the bubble is a choice
+(it is what makes the picture look like FTL's own, where the bubble is never
+cut); taking the bubble out of `extent()` gives back full-size ships with
+cut bubbles.
+
+**One place for drawing, one for the mouse.**
+* Ours: FTL's `CommandGui::RenderPlayerShip` (0x51eea0) already scales about
+  a centre for the jump animation; the hook hands it our scale with
+  `shipPosition` as the centre. Theirs: `CombatControl::RenderTarget`
+  (0x55ff00) translates to `position + targetPosition` and draws; the scale
+  goes in at the first thing drawn there (`CompleteShip::OnRenderShip`) and
+  FTL's own pop takes it away. So a ship point p is at `origin + scale * p`,
+  and everything FTL draws inside those two calls follows: hull, rooms,
+  crew, doors, the shield bubble, shots and drones in that ship's space,
+  beams, damage numbers, the aiming marks. The window, its clipping and its
+  texts are drawn outside and stay full size.
+* The mouse: `CommandGui::MouseMove / LButtonDown / LButtonUp / RButtonDown /
+  RButtonUp` (innermost hooks) hand FTL `origin + (mouse - origin) / scale`
+  when the mouse is on a ship's room grid (14 px margin, for airlocks), the
+  real position anywhere else. Everything FTL does with the mouse on a ship
+  starts there. A drag keeps the mapping it started with; the crew
+  selection box (drawn by `CrewControl::OnRender` from the two stored mouse
+  positions, full size) gets the real positions for the time it is drawn.
+* `IsPointInTargetBox` also accepts a mapped point that lies outside the
+  window. The name tags and the test interface (`info.view_*`) use
+  `PvpArenaView`.
+
+**Seen on the test PC** (0f59f6b, both copies; `shots/0f59f6b_scaled_*`):
+flagship against pleasure flagship and Kestrel against Kestrel fit with
+their bubbles; with real mouse clicks at positions worked out from
+`origin + scale * room`: a crew member selected and sent to a room (guest),
+a beam aimed with its line drawn from the first click to the cursor (guest),
+a laser aimed at room 11 and fired there twice (host), a door hovered and
+opened (host), a drag selection (host: the right crew member; the box itself
+was drawn in the wrong place until 850625c); a laser volley filmed on both
+copies arrives at the scaled ships' rooms; compare 0 hard differences.
+**Not tried with real clicks:** hacking, mind control, teleporter and
+temporal targeting (they take the mouse through the same `CombatControl`
+functions as weapon aiming), crew sent to the opponent's ship, tooltips.
+**Known leftovers:** asteroids in a hazard arena are drawn by
+`CommandGui::RenderStatic` itself and are not scaled; the scaled pictures
+are filtered pixel art (0.84 of a 35 px room); the two copies place our own
+ship from its real bubble centre, so a few px of hull art or bubble can
+still be off the left edge.
+
+**The opponent upright: not built, on hold.** FTL does not turn enemy ships
+when it draws them (`RenderTarget` has no rotation; a normal enemy faces up
+because its layout and art are authored that way; `ShipGraph::
+ConvertToWorldPosition` 0x45ab00 has a rotation but one caller in the whole
+exe). A quarter turn of the drawing lays crew sprites, room icons, damage
+numbers, bars and text on their side; each would have to be turned back and
+every click given the inverse.
+
+### A drone switched off by the host stayed lit on the guest (fixed in 264ba9e)
+
+Found by the `drones` scenario on 846a5a4 ("host switches the drone off
+again: off on both copies"; the step is newer than the last build that ran
+it). The guest writes the host's system bars before it switches drones;
+`DroneSystem::DePowerDrone` (0x611630) first takes the drone's bars off the
+drone system and returns without un-powering the drone when there are none.
+The guest now un-powers the drone itself when FTL's switch gave up (the
+mirror of the power-up case of 2026-12-02). Not new in 0.12: the path is
+unchanged since a0654b0.
 
 ### The lobby and shop on the test PC (builds 1eeaa9c -> 40265f0)
 
