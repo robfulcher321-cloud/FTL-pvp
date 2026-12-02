@@ -685,7 +685,7 @@ namespace
 HOOK_METHOD_PRIORITY(CommandGui, MouseMove, 9999, (int mX, int mY) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::MouseMove -> Begin (PvpArena.cpp)\n")
-    MapMouse(this, mX, mY, crewControl.selectingCrew ? g_mouseHeld : -1);
+    MapMouse(this, mX, mY, crewControl.mouseDown ? g_mouseHeld : -1);
     super(mX, mY);
 }
 
@@ -700,7 +700,7 @@ HOOK_METHOD_PRIORITY(CommandGui, LButtonDown, 9999, (int mX, int mY, bool shiftH
 HOOK_METHOD_PRIORITY(CommandGui, LButtonUp, 9999, (int mX, int mY, bool shiftHeld) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::LButtonUp -> Begin (PvpArena.cpp)\n")
-    MapMouse(this, mX, mY, crewControl.selectingCrew ? g_mouseHeld : -1);
+    MapMouse(this, mX, mY, crewControl.mouseDown ? g_mouseHeld : -1);
     g_mouseHeld = -1;
     super(mX, mY, shiftHeld);
 }
@@ -720,14 +720,14 @@ HOOK_METHOD_PRIORITY(CommandGui, RButtonUp, 9999, (int mX, int mY, bool shiftHel
 }
 
 // The crew selection box is drawn from the two mouse positions CrewControl
-// keeps (FTL's interface, at full size): for the time it is drawn they are
-// where the mouse really was.
+// keeps while the button is down (FTL's interface, at full size; 0x4f4250-
+// 0x4f42cb): for the time it is drawn they are where the mouse really was.
 HOOK_METHOD_PRIORITY(CrewControl, OnRender, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewControl::OnRender -> Begin (PvpArena.cpp)\n")
     Point o;
     CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
-    if (g_scale >= 1.f || g_state != ArenaState::Fighting || !selectingCrew || g_mouseHeld < 0 || g_mouseHeld > 1 ||
+    if (g_scale >= 1.f || g_state != ArenaState::Fighting || !mouseDown || g_mouseHeld < 0 || g_mouseHeld > 1 ||
         !ArenaShipOrigin(gui, g_mouseHeld, o)) { super(); return; }
     Point first = firstMouse, current = currentMouse;
     firstMouse = Point(o.x + (int)std::lround((first.x - o.x) * g_scale), o.y + (int)std::lround((first.y - o.y) * g_scale));
