@@ -26,6 +26,20 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
 function Stop-Install($t) { Say '' ; Say $t Red; Read-Host 'Press Enter to close'; exit 1 }
+# Runs a program and returns its exit code. With $ErrorActionPreference = 'Stop',
+# Windows PowerShell 5.1 turns anything a program writes to stderr into a fatal
+# error when the output is redirected - so it is switched off around the call.
+function Invoke-Native([string]$exe, [string[]]$argv, [switch]$Quiet) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($Quiet) { & $exe @argv 2>&1 | Out-Null }
+        else { & $exe @argv 2>&1 | ForEach-Object { Write-Host "$_" } }
+        return $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $old }
+}
+
 function Get-Web($url, $dest) {
     Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 3600 -Headers @{ 'User-Agent' = 'ftl-pvp-installer' }
 }
@@ -96,8 +110,8 @@ try {
         $patches = @(Get-ChildItem $patchDir -Filter 'Steam-*.bps') + @(Get-ChildItem $patchDir -Filter '*.bps' | Where-Object { $_.Name -notlike 'Steam-*' })
         foreach ($p in $patches) {
             Copy-Item -LiteralPath $source -Destination $work -Force
-            & $apply $work $p.FullName *> $null
-            if ($LASTEXITCODE -eq 0 -and (Test-Hash $work $M.files.'FTLGame.exe'.sha256)) { $done = $true; Say "  applied $($p.Name)"; break }
+            $rc = Invoke-Native $apply @($work, $p.FullName) -Quiet
+            if ($rc -eq 0 -and (Test-Hash $work $M.files.'FTLGame.exe'.sha256)) { $done = $true; Say "  applied $($p.Name)"; break }
         }
         if (-not $done) { Stop-Install "None of the official patches turns your FTLGame.exe into 1.6.9. In Steam, verify the game's files (Properties > Installed Files), then run this again." }
         if (-not (Test-Path $orig)) { Copy-Item -LiteralPath $exe -Destination $orig }
@@ -184,14 +198,12 @@ try {
             Copy-Item -LiteralPath $f -Destination $ftlman
         }
         Say 'Patching ftl.dat with ftlman (a few minutes)...'
-        $ftlArgs = @('patch', '--data-dir', $FtlDir) + $paths
-        & $ftlman @ftlArgs
-        if ($LASTEXITCODE -ne 0) {
+        $rc = Invoke-Native $ftlman (@('patch', '--data-dir', $FtlDir) + $paths)
+        if ($rc -ne 0) {
             # (older / newer ftlman: the folder option before the command)
-            $ftlArgs = @('--data-dir', $FtlDir, 'patch') + $paths
-            & $ftlman @ftlArgs
+            $rc = Invoke-Native $ftlman (@('--data-dir', $FtlDir, 'patch') + $paths)
         }
-        if ($LASTEXITCODE -ne 0) { Stop-Install 'ftlman could not patch the game data (see its message above).' }
+        if ($rc -ne 0) { Stop-Install 'ftlman could not patch the game data (see its message above).' }
         Say 'Checking the result...'
         if (-not (Test-Hash $dat $M.files.'ftl.dat'.sha256)) {
             Say '' ; Say 'ftl.dat was patched but is not byte-for-byte what the stable release expects.' Yellow
