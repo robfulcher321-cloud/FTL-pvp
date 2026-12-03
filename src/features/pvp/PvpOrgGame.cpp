@@ -730,14 +730,14 @@ namespace
         std::vector<int32_t> values;
         for (const pvp::OrgOffer &k : me.offers) values.push_back(k.value);
         int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
-        int x = 838, y = 296, w = 432, h = 152;
+        // Along the top, between the ship's name and the difficulty buttons: the right-hand column is where the
+        // hangar puts its info box for whatever the mouse is on (a panel there covered half of it: build daf18ae).
+        int x = 452, y = 4, w = 512, h = 58;
         Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 10, y + 8, "SHIP DRAFT  -  looking at ship " + std::to_string(g_preview + 1) + " of " + std::to_string(me.offers.size()), C_TEXT);
-        Text(12, x + 10, y + 36, o.name, C_TEXT);
-        Text(10, x + 10, y + 58, "Value " + std::to_string(o.value) + "  ->  you would start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
-        Text(10, x + 10, y + 76, "Point at a weapon, drone, augment, system or crew member for what it does.", C_DIM);
-        Button(x + 10, y + h - 44, 170, 34, "BACK TO DRAFT", A_INFO_BACK);
-        if (me.pick < 0) Button(x + 190, y + h - 44, w - 200, 34, "TAKE THIS SHIP", A_PICK, g_preview, 1);
+        Text(12, x + 10, y + 8, "DRAFT " + std::to_string(g_preview + 1) + "/" + std::to_string(me.offers.size()) + ": " + o.name, C_TEXT);
+        Text(10, x + 10, y + 34, "value " + std::to_string(o.value) + " -> start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
+        Button(x + w - 232, y + 6, 106, 46, "BACK", A_INFO_BACK);
+        if (me.pick < 0) Button(x + w - 120, y + 6, 114, 46, "TAKE SHIP", A_PICK, g_preview, 1);
     }
 
     void EndPreview(bool closeHangar)
@@ -924,11 +924,19 @@ bool PvpOrgMouseDown(int x, int y)
         return true;
     }
     StopEdit();
+    if (s == S_PREVIEW)
+    {
+        // A look, not a choice: the hangar's START is not pressed (TAKE SHIP is how a ship is taken).
+        CApp *app = App();
+        const Globals::Rect &r = app->menu.shipBuilder.startButton.hitbox;
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) { Say("START is off while you look at a draft ship: TAKE SHIP or BACK."); return true; }
+    }
     return modal; // (a screen of ours covers the menu: FTL's buttons under it get nothing)
 }
 
 bool PvpOrgKeyDown(int key, bool shift)
 {
+    if (!g_edit && Screen() == S_PREVIEW && (key == 13 || key == 271)) return true; // (Enter must not start a run from the preview)
     if (!g_edit) return false;
     std::string &t = g_edit == 1 ? g_name : g_address;
     size_t max = g_edit == 1 ? 16 : 40;
