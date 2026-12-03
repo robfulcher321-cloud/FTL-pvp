@@ -518,6 +518,14 @@ static void TestRoundMaths()
     st.players[1].metaHp = 80; st.players[2].eliminated = true; st.players[2].place = 4; st.players[3].wins = 3;
     std::vector<int> order = OrgStandings(st);
     CHECK(order.size() == 4 && order[0] == 1 && order[1] == 3 && order[2] == 0 && order[3] == 2, "standings: meta HP, then wins; the eliminated last");
+    auto net = [](const std::vector<std::pair<int, int32_t>> &v, int who) { for (const auto &x : v) if (x.first == who) return x.second; return (int32_t)-999; };
+    std::vector<OrgStake> st3 = { { 2, 0, 30 }, { 3, 1, 10 }, { 4, 0, 10 } };
+    auto r = OrgSettleBets(st3, 0);
+    CHECK(net(r, 2) == 7 && net(r, 3) == -10 && net(r, 4) == 2, "bets: the pool (50) goes to those who backed the winner, by their stakes (37 and 12, rounded down)");
+    r = OrgSettleBets(st3, 5);
+    CHECK(net(r, 2) == 0 && net(r, 3) == 0 && net(r, 4) == 0, "nobody backed the winner: every stake back");
+    r = OrgSettleBets(st3, -1);
+    CHECK(net(r, 2) == 0 && net(r, 3) == 0, "no winner: every stake back");
 }
 
 // A whole game of three to its end: the loop runs the rounds, the losers lose meta HP, somebody is
@@ -528,7 +536,7 @@ static void TestWholeGame()
     Organiser host, b, c;
     HelloInfo hello = MakeHello();
     OrgSettings set;
-    set.slots = 3; set.draft = 0; set.rounds = 6; set.metaHp = 40;
+    set.slots = 3; set.draft = 0; set.rounds = 6; set.metaHp = 60; set.betSeconds = 3;
     host.Host(PORT + 4, Who("A", 0, hello), set, "loop");
     b.Join("127.0.0.1", PORT + 4, Who("B", 1, hello));
     c.Join("127.0.0.1", PORT + 4, Who("C", 2, hello));
@@ -547,9 +555,27 @@ static void TestWholeGame()
         Run(all, 1500, [&]() { return c.State().round.number == host.State().round.number && b.State().round.number == host.State().round.number; });
         const OrgState s = host.State();
         if (s.round.number != last) { last = s.round.number; kinds += "PAST"[(int)s.round.kind]; host.FightsStarted({}); }
-        for (const OrgPairing &p : s.round.pairings)
+        if (s.round.kind == OrgRoundKind::Tournament && s.round.betting)
         {
-            if (p.done) continue;
+            // The one who sits it out bets on the fight (the lower id: the one this test lets win).
+            const OrgPairing &f = s.round.pairings[s.round.current];
+            for (const OrgPairing &p : s.round.pairings)
+                if (p.b == ORG_NOBODY && !s.players[p.a].eliminated)
+                {
+                    std::string why;
+                    bool ok = byId[p.a]->PlaceBet(std::min(f.a, f.b), 20, &why);
+                    Run(all, 1500, [&]() { return host.State().players[p.a].betAmount == 20; });
+                    CHECK(ok && host.State().players[p.a].betAmount == 20 && host.State().players[p.a].betOn == std::min(f.a, f.b), "the tournament: a player out of the fight bets on it");
+                    std::string why2;
+                    CHECK(!host.PlaceBet(f.a, 5, &why2) || (f.a != 0 && f.b != 0), "a fighter can't bet on its own fight");
+                }
+            Run(all, 5000, [&]() { return !host.State().round.betting; });
+            continue;
+        }
+        for (size_t pi = 0; pi < s.round.pairings.size(); ++pi)
+        {
+            const OrgPairing &p = s.round.pairings[pi];
+            if (p.done || (s.round.kind == OrgRoundKind::Tournament && pi != s.round.current)) continue;
             uint8_t w = p.b == ORG_NOBODY ? (p.a == 2 ? ORG_AI : p.a) : std::min(p.a, p.b);
             if (p.b != ORG_NOBODY && (p.a == 2 || p.b == 2)) w = p.a == 2 ? p.b : p.a;
             byId[p.a]->ReportResult(s.round.number, w);

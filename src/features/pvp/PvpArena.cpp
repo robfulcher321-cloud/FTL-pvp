@@ -385,7 +385,7 @@ void PvpArenaTick()
     {
         const pvp::OrgState &os = PvpOrg().State();
         const pvp::OrgPairing *pair = os.PairingOf(PvpOrg().MyId());
-        if (pair && pair->b == pvp::ORG_NOBODY && !PvpOrg().Me().eliminated)
+        if (pair && pair->b == pvp::ORG_NOBODY && !PvpOrg().Me().eliminated && os.round.kind != pvp::OrgRoundKind::Tournament)
         {
             if (world->playerShip->enemyShip) return;
             uint32_t seed = os.gameId * 2654435761u + os.round.number * 7919u + (uint32_t)PvpOrg().MyId() * 104729u;

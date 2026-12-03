@@ -666,6 +666,45 @@ class Session:
                 by_id[i].act("lobby", op="ready", on=True)
             step("round %d: everybody READY: GO" % n, self.wait_for(lambda: (game().get("round") or {}).get("fighting"), 40.0, 0.5), game().get("round"))
             pairs = (game().get("round") or {}).get("pairings") or []
+            if rd.get("kind_name") == "the tournament":
+                # one fight after another: betting (a player out of the fight bets), the fight, the bets paid
+                for _ in range(len(pairs) + 1):
+                    r2 = game().get("round") or {}
+                    if game().get("phase") != "playing" or (r2.get("number") != n):
+                        break
+                    cur = r2.get("current", -1)
+                    if cur < 0:
+                        break
+                    f = r2["pairings"][cur]
+                    step("tournament fight %d: %d v %d - betting is open" % (cur + 1, f["a"], f["b"]), r2.get("betting"), r2)
+                    bettors = [i for i in alive if i not in (f["a"], f["b"])]
+                    favourite = f["a"] if f["a"] != loser else f["b"]
+                    if bettors:
+                        by_id[bettors[0]].act("org", op="bet", on=favourite, amount=10)
+                        time.sleep(0.8)
+                        bp = (game().get("players") or {}).get(str(bettors[0])) or {}
+                        step("player %d bets 10 scrap on player %d" % (bettors[0], favourite), bp.get("bet_on") == favourite and bp.get("bet_amount") == 10, bp)
+                    step("tournament fight %d begins after the betting" % (cur + 1),
+                         self.wait_for(lambda: by_id[f["host"]].info().get("fighting") and by_id[f["host"]].info().get("roster_done"), 60.0, 0.5),
+                         {"round": game().get("round"), "arena": by_id[f["host"]].info().get("arena")})
+                    if bettors:
+                        spec = lambda: (((self.org(by_id[bettors[0]]).get("game") or {}).get("round") or {}).get("spectate") or {})
+                        step("the player who bet watches the fight by itself", self.wait_for(lambda: spec().get("watching", -1) >= 0, 10.0, 0.5), spec())
+                    time.sleep(2.0)
+                    who = "player" if f["host"] == loser else "enemy"
+                    by_id[f["host"]].lua("local s = Hyperspace.ships.%s; if s then s:DamageHull(s.ship.hullIntegrity.first + 5, true) end; return 1" % who)
+                    ok = self.wait_for(lambda: ((game().get("round") or {}).get("pairings") or [{}] * (cur + 1))[cur].get("done") or (game().get("round") or {}).get("number") != n, 60.0, 0.5)
+                    step("tournament fight %d's result reached the organiser" % (cur + 1), ok, game().get("round"))
+                    if bettors:
+                        bp = (game().get("players") or {}).get(str(bettors[0])) or {}
+                        step("the bet was settled (result %s)" % bp.get("bet_result"), bp.get("bet_result") is not None, bp)
+                ok = self.wait_for(lambda: (game().get("round") or {}).get("number") != n or game().get("phase") != "playing", 60.0, 0.5)
+                step("round %d (the tournament) is over" % n, ok, game().get("round"))
+                g2 = game()
+                after = {int(k): v for k, v in (g2.get("players") or {}).items()}
+                if loser in before and not before[loser].get("eliminated"):
+                    step("the tournament cost no meta HP", after[loser].get("meta_hp") == before[loser].get("meta_hp"), {"before": before[loser].get("meta_hp"), "after": after[loser].get("meta_hp")})
+                continue
             # every fight on screen
             def on(pr):
                 c = by_id[pr["a"]]

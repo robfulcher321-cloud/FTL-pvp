@@ -175,9 +175,13 @@ namespace
         if (!Org().InGame()) return out;
         const pvp::OrgState &st = Org().State();
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return out;
-        for (const pvp::OrgPairing &p : st.round.pairings)
+        bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
+        if (tournament && st.round.betting) return out; // (the next fight hasn't begun)
+        for (size_t pi = 0; pi < st.round.pairings.size(); ++pi)
         {
-            if (p.done || p.a == Org().MyId() || p.b == Org().MyId()) continue;
+            const pvp::OrgPairing &p = st.round.pairings[pi];
+            if (tournament && pi != st.round.current) continue;
+            if (p.done || (p.b == pvp::ORG_NOBODY && tournament) || p.a == Org().MyId() || p.b == Org().MyId()) continue;
             if (!st.players[p.a].connected && p.b != pvp::ORG_NOBODY && st.players[p.b].connected) out.push_back(p.b);
             else out.push_back(p.a);
         }
@@ -314,14 +318,17 @@ void PvpSpectateTick()
         if (from == g_watch) Unpack(payload);
     if (g_watch < 0)
     {
-        // Out of the game: the next round's fights are watched by themselves.
-        if (Org().InGame() && Org().Me().eliminated && !Watchable().empty() && g_problem.empty()) StartWatching(Watchable()[0]);
+        // Out of the game, or not in the tournament's fight that is on: the fight is watched by itself.
+        bool tournament = Org().InGame() && Org().State().round.kind == pvp::OrgRoundKind::Tournament;
+        if (Org().InGame() && (Org().Me().eliminated || tournament) && !Watchable().empty() && g_problem.empty()) StartWatching(Watchable()[0]);
         return;
     }
     if (!Org().InGame() || Org().State().phase != OrgPhase::Playing || !Org().State().round.fighting) { StopWatching("the round's fights are over"); return; }
     const pvp::OrgState &st = Org().State();
     const pvp::OrgPairing *mine = st.PairingOf(Org().MyId());
-    if (!Org().Me().eliminated && mine && !mine->done) { StopWatching("our own fight goes on"); return; }
+    bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
+    bool ourFightOn = mine && !mine->done && (!tournament || (!st.round.betting && st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == mine));
+    if (!Org().Me().eliminated && ourFightOn) { StopWatching("our own fight goes on"); return; }
     const pvp::OrgPairing *pr = st.PairingOf(g_watch);
     if (!pr || pr->done)
     {

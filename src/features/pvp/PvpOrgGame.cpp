@@ -405,8 +405,11 @@ namespace
             return;
         }
         // The fight's time limit (the organiser's countdown): the ship with more hull left, in per cent, wins.
-        bool timeUp = st.phase == OrgPhase::Playing && st.round.fighting && st.round.msLeft == 0;
-        if (st.phase == OrgPhase::Playing && pair && opp >= 0)
+        bool timeUp = st.phase == OrgPhase::Playing && st.round.fighting && !st.round.betting && st.round.msLeft == 0;
+        // The tournament's fights come one after another: a pair's link only when its turn has come.
+        bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
+        bool ourTurn = !tournament || (st.round.fighting && !st.round.betting && st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pair);
+        if (st.phase == OrgPhase::Playing && pair && opp >= 0 && ourTurn)
         {
             // The fight link the organiser asks for: the pair's host listens and says where; the other calls.
             if (g_linkRound != RoundKey())
@@ -447,7 +450,7 @@ namespace
                 }
             }
         }
-        else if (st.phase == OrgPhase::Playing && pair && pair->b == pvp::ORG_NOBODY)
+        else if (st.phase == OrgPhase::Playing && pair && pair->b == pvp::ORG_NOBODY && !tournament)
         {
             // An AI fight on this copy (PvpArena.cpp put the enemy up after GO).
             if (g_linkStarted && !PvpArenaFighting()) { net.Park("an AI round"); g_linkStarted = false; }
@@ -500,7 +503,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -898,7 +901,12 @@ namespace
             {
                 int o = st.OpponentOf(id);
                 std::string vs = o >= 0 ? "v " + st.players[o].name : std::string("v AI");
-                if (!st.round.fighting) what = vs + ": in the shop";
+                bool tour = st.round.kind == pvp::OrgRoundKind::Tournament;
+                bool turn = !tour || (st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pr);
+                if (tour && pr->b == pvp::ORG_NOBODY) what = pr->done || st.round.fighting ? "sits the tournament out" : "in the shop";
+                else if (!st.round.fighting) what = vs + ": in the shop";
+                else if (!pr->done && !turn) what = vs + ": waiting for its turn";
+                else if (!pr->done && st.round.betting) what = vs + ": next - betting";
                 else if (!pr->done) what = vs + ": fighting";
                 else if (pr->winner == (uint8_t)id) { what = vs + ": WON"; c = C_GOOD; }
                 else if (pr->winner == pvp::ORG_NOBODY) what = vs + ": no winner";
@@ -950,11 +958,69 @@ namespace
         Button(x + w - 140, y + h - 40, 128, 28, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
     }
 
+    // The tournament's betting: before each fight everybody else has betSeconds to put scrap on one of the two.
+    int g_betAmount = 20;
+    void DrawBetting()
+    {
+        const OrgState &st = g_org.State();
+        if (!g_org.InGame() || st.phase != OrgPhase::Playing || st.round.kind != pvp::OrgRoundKind::Tournament || !st.round.fighting || st.round.current >= st.round.pairings.size()) return;
+        const pvp::OrgPairing &f = st.round.pairings[st.round.current];
+        const OrgPlayer &me = g_org.Me();
+        int myId = g_org.MyId();
+        bool fighter = myId == f.a || myId == f.b;
+        int total = 0;
+        for (const pvp::OrgPairing &p : st.round.pairings) if (p.b != pvp::ORG_NOBODY) ++total;
+        int number = 0;
+        for (size_t i = 0; i <= st.round.current && i < st.round.pairings.size(); ++i) if (st.round.pairings[i].b != pvp::ORG_NOBODY) ++number;
+        if (!st.round.betting) return;
+        int w = 560, h = 236, x = 640 - w / 2, y = 150;
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        TextCentre(13, 640, y + 10, "TOURNAMENT  -  fight " + std::to_string(number) + " of " + std::to_string(total) + "  -  bets close in " + Clock(st.round.msLeft), C_TEXT);
+        TextCentre(16, 640, y + 38, st.players[f.a].name + "   v   " + st.players[f.b].name, C_TEXT);
+        // Who bet what.
+        std::string bets;
+        long long pool = 0;
+        for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
+        {
+            const OrgPlayer &p = st.players[i];
+            if (!p.present || p.betOn == pvp::ORG_NOBODY || p.betAmount <= 0) continue;
+            pool += p.betAmount;
+            bets += (bets.empty() ? "" : ",  ") + p.name + " " + std::to_string(p.betAmount) + " on " + st.players[p.betOn].name;
+        }
+        CSurface::GL_SetColor(C_DIM);
+        freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + 66), w - 32, bets.empty() ? std::string("No bets yet.") : "Pool " + std::to_string(pool) + " scrap:  " + bets);
+        if (fighter) { TextCentre(12, 640, y + h - 40, "It's your fight: no betting on it. Get ready!", C_GOOD); return; }
+        if (me.eliminated) { TextCentre(12, 640, y + h - 40, "You are out of the game: you watch.", C_DIM); return; }
+        g_betAmount = std::max(0, std::min(g_betAmount, std::max(0, me.scrap)));
+        Text(12, x + 16, y + 126, "Your bet: " + std::to_string(g_betAmount) + " scrap  (you have " + std::to_string(me.scrap) + ")", C_TEXT);
+        Button(x + 300, y + 120, 44, 26, "-10", A_BET_AMOUNT, -10);
+        Button(x + 348, y + 120, 44, 26, "+10", A_BET_AMOUNT, 10);
+        Button(x + 396, y + 120, 44, 26, "+50", A_BET_AMOUNT, 50);
+        Button(x + 444, y + 120, 100, 26, "ALL IN", A_BET_AMOUNT, 100000);
+        Button(x + 16, y + 160, 260, 30, "BET ON " + st.players[f.a].name, A_BET, f.a, me.betOn == f.a ? 1 : 0);
+        Button(x + w - 276, y + 160, 260, 30, "BET ON " + st.players[f.b].name, A_BET, f.b, me.betOn == f.b ? 1 : 0);
+        if (me.betOn != pvp::ORG_NOBODY) Button(x + w / 2 - 70, y + 198, 140, 26, "TAKE BET BACK", A_BET, -1);
+        else TextCentre(10, 640, y + 204, "Winning bets share the pool. If nobody backed the winner, every bet comes back.", C_DIM);
+    }
+
     // In a run: a strip at the top of the screen with the round, the clock and how the other fights stand.
     void DrawRunStrip()
     {
         const OrgState &st = g_org.State();
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
+        if (st.round.kind == pvp::OrgRoundKind::Tournament)
+        {
+            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   THE TOURNAMENT   ";
+            if (st.round.current < st.round.pairings.size())
+            {
+                const pvp::OrgPairing &f = st.round.pairings[st.round.current];
+                t += st.players[f.a].name + " v " + st.players[f.b].name + "   " + (st.round.betting ? "betting: " : "fight: ") + Clock(st.round.msLeft);
+            }
+            int w = 560, x = 640 - w / 2, y = 2;
+            Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
+            TextCentre(10, 640, y + 6, t, C_TEXT);
+            return;
+        }
         int done = 0, all = 0;
         for (const pvp::OrgPairing &p : st.round.pairings) { ++all; if (p.done) ++done; }
         const pvp::OrgPairing *mine = st.PairingOf(g_org.MyId());
@@ -1026,6 +1092,11 @@ namespace
             return true;
         case A_INFO_BACK: EndPreview(true); return true;
         case A_BACK_LOBBY: if (!g_org.BackToLobby()) { err = "only the host, after the game"; return false; } return true;
+        case A_BET_AMOUNT: g_betAmount = std::max(0, std::min(std::max(0, g_org.Me().scrap), arg >= 100000 ? g_org.Me().scrap : g_betAmount + arg)); return true;
+        case A_BET:
+            if (arg < 0) return g_org.PlaceBet(-1, 0, &err);
+            if (g_betAmount <= 0) { err = "set an amount first"; return false; }
+            return g_org.PlaceBet(arg, g_betAmount, &err);
         case A_WATCH:
             if (!PvpSpectateCanWatch(arg)) { err = "that fight isn't on (or it's yours)"; return false; }
             PvpSpectateWatch(arg);
@@ -1095,10 +1166,21 @@ void PvpOrgRender()
     }
     CSurface::GL_SetColor(COLOR_WHITE);
     PvpSpectateRender(); // (over all of it)
+    if (s == S_NONE || s == S_ROUND) DrawBetting(); // (over the picture too: betting happens while the last fight's end is shown)
+    CSurface::GL_SetColor(COLOR_WHITE);
 }
 
 bool PvpOrgMouseDown(int x, int y)
 {
+    // The betting panel's buttons are drawn over the spectator's picture: they come first.
+    for (size_t i = g_btns.size(); i-- > 0;)
+    {
+        const Btn b = g_btns[i];
+        if ((b.act != A_BET && b.act != A_BET_AMOUNT) || x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
+        std::string err;
+        if (!DoAct(b.act, b.arg, err) && !err.empty()) Say(err);
+        return true;
+    }
     if (PvpSpectateMouseDown(x, y)) return true;
     Scr s = Screen();
     if (s == S_NONE)
@@ -1325,13 +1407,13 @@ void PvpOrgTestState(pvp::JOut &j)
             j.EndArr();
             j.K("wins").I(p.wins).K("losses").I(p.losses).K("win_streak").I(p.winStreak).K("loss_streak").I(p.lossStreak).K("meta_hp").I(p.metaHp).K("eliminated").B(p.eliminated);
             j.K("loadout_bytes").I((long long)p.loadout.size()).K("place").I(p.place).K("missiles").I(p.missiles).K("drone_parts").I(p.droneParts);
-            j.K("last_damage").I(p.lastDamage).K("last_income").I(p.lastIncome);
+            j.K("last_damage").I(p.lastDamage).K("last_income").I(p.lastIncome).K("bet_on").I(p.betOn == pvp::ORG_NOBODY ? -1 : p.betOn).K("bet_amount").I(p.betAmount).K("bet_result").I(p.betResult);
             j.EndObj();
         }
         j.EndObj();
         j.K("round").Obj();
         j.K("number").I(st.round.number).K("kind").I((int)st.round.kind).K("kind_name").S(KindName(st.round.kind)).K("fighting").B(st.round.fighting).K("ms_left").I(st.round.msLeft).K("ai_level").I(st.round.aiLevel);
-        j.K("ai_fight").B(PvpArenaAiFighting());
+        j.K("ai_fight").B(PvpArenaAiFighting()).K("current").I(st.round.current == pvp::ORG_NOBODY ? -1 : st.round.current).K("betting").B(st.round.betting);
         j.K("spectate");
         PvpSpectateTestState(j);
         j.K("pairings").Arr();
@@ -1401,6 +1483,7 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     else if (op == "info_back") DoAct(A_INFO_BACK, 0, err);
     else if (op == "back") DoAct(A_BACK_LOBBY, 0, err);
     else if (op == "cut") g_org.DebugCutLine();
+    else if (op == "bet") { g_betAmount = req.IntOr("amount", 20); DoAct(A_BET, req.IntOr("on", -1), err); }
     else if (op == "watch") { int t = req.IntOr("player", -1); if (t < 0) PvpSpectateWatch(-1); else DoAct(A_WATCH, t, err); }
     else if (op == "ship_values") { PvpOrgTestShipValues(req, j, err); return; } // (the same as cmd ship_values, for a test MCP that only has `act`)
     else err = "org: unknown op '" + op + "' (host, list, list_close, join, leave, name, colour, ready, kick, settings, start, pick, back, cut)";

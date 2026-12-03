@@ -60,6 +60,7 @@ enum class OrgMsg : uint8_t
     Pong = 12,
     Watch = 13,    // player -> organiser: I watch this player's fight (ORG_NOBODY: I stop)
     Picture = 14,  // a fighter -> organiser -> whoever watches it: one picture of its screen (PvpSpectate.cpp)
+    Bet = 15,      // player -> organiser: in the tournament, my bet on the next fight (round, fight, on whom, scrap)
 };
 
 // ---- colours: eight that can be told apart, none of them the red FTL gives an AI enemy.
@@ -96,6 +97,7 @@ struct OrgSettings
     uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)
     int32_t incomeBase = 40;  // scrap after every fight
     int32_t incomeWin = 20;   // + this for a win
+    uint16_t betSeconds = 20; // the tournament: time to bet before each fight
 };
 
 struct OrgOffer
@@ -126,6 +128,9 @@ struct OrgPlayer
     int32_t missiles = -1, droneParts = -1; // left after its last fight (-1: as its loadout says)
     int32_t lastDamage = 0, lastIncome = 0; // what the last round did to it (the round screen says so)
     uint8_t watching = ORG_NOBODY; // whose fight it watches (stage 5): that player's copy sends pictures while somebody does
+    // The tournament's bets (stage 6): on whom and how much for the fight being bet on; what the last bet paid (+) or cost (-).
+    uint8_t betOn = ORG_NOBODY;
+    int32_t betAmount = 0, betResult = 0;
     uint32_t shopSeed = 0;      // its own stock for this round's shop
     uint16_t rerolls = 0;       // rerolls bought in this shop phase
     std::vector<uint8_t> loadout; // its ship as the organiser last accepted it (PvpLobby's Snapshot): the reset between fights, and what others inspect
@@ -151,6 +156,9 @@ struct OrgRound
     int32_t msLeft = -1;        // the countdown: the shop before GO, the fight limit after; -1 = none
     bool fighting = false;      // GO was given: the fights of this round are on
     uint8_t aiLevel = 0;        // AI rounds: the sector level the AI ships are made for (0 - 7)
+    // The tournament (stage 6): its fights one after another, everybody watching; before each, time to bet.
+    uint8_t current = ORG_NOBODY; // the pairing being bet on / fought
+    bool betting = false;
 };
 
 struct OrgState
@@ -211,6 +219,11 @@ int OrgAiLevel(int k, int total);
 int OrgAiRounds(int rounds, const OrgSettings &set);
 // Everybody's place: the alive by meta HP, then wins, then fewer losses; the eliminated after them, the last out last.
 std::vector<int> OrgStandings(const OrgState &s);
+// The tournament's bets on one fight, settled: each stake is (bettor, on whom, scrap). The pool is every stake;
+// it goes to those who backed the winner, in proportion to their stakes (rounded down); if nobody backed the
+// winner, or there is no winner, everybody gets its stake back. Returns each bettor's net change.
+struct OrgStake { int bettor; int on; int32_t amount; };
+std::vector<std::pair<int, int32_t>> OrgSettleBets(const std::vector<OrgStake> &stakes, int winner);
 
 // ---- finding games
 
@@ -319,6 +332,8 @@ public:
     bool PickShip(int index, std::string *why = nullptr);
     void ReportListening(uint32_t round, uint16_t fightPort);
     void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1);
+    // The tournament: bet `amount` scrap on player `on` winning the fight being bet on (0 takes the bet back).
+    bool PlaceBet(int on, int32_t amount, std::string *why = nullptr);
     // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
     void SendLobby(const std::vector<uint8_t> &frame, int to = -1);
     bool PopLobby(std::vector<uint8_t> &frame, int &from);
@@ -360,6 +375,9 @@ private:
         bool needKey = true;      // its picture stream broke (dropped for a slow line): only a key picture can restart it
     };
     void HostPicture(int from, const std::vector<uint8_t> &payload, bool key);
+    bool HostBet(int id, uint32_t round, int fight, int on, int32_t amount, std::string *why);
+    void HostNextTournamentFight();
+    void SettleTournamentFight();
 
     void Log(const std::string &s) { if (log) log("org: " + s); }
     void Changed() { ++revision; }

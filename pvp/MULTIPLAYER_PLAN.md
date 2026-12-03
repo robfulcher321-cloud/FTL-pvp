@@ -227,8 +227,14 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    the arrow keys). Only a watched player's copy sends pictures. Needs FTL
    1.6.9's graphics layer (frame read-back, texture from pixels: found by
    their bytes). Not built: watching a player's own view of both sides at once.
-6. **Mini tournament** every 4th round: sequential fights everyone watches,
-   scrap betting before each, no meta-HP damage.
+6. **Mini tournament** - BUILT (0.15): every 4th round, after its shop. The
+   players still in are paired (an odd one out sits it out); the fights are
+   played one after another; before each, everybody not in it has 20 s to bet
+   scrap on one of the two (BET ON / TAKE BET BACK, amounts -10 / +10 / +50 /
+   ALL IN; everybody sees the bets); the pool goes to those who backed the
+   winner, by their stakes; if nobody did, or nobody won, every bet comes back.
+   Everybody not fighting watches the fight by itself. No meta HP is lost; a
+   win pays the win bonus twice.
 7. **End of game** - BUILT with stage 4: last player standing (or the most
    meta HP after the last round) wins, places, back to the lobby for a rematch.
 8. **Later**:
