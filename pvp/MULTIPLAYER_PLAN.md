@@ -76,8 +76,10 @@ without hand-tuning:
 - hull above a baseline;
 - the drone parts, missiles and fuel the ship starts with.
 
-`starting scrap = host's setting - (ship value - average value of the three
-offered ships)`, with a floor so no one starts at 0. Optionally, calibrate a
+`starting scrap = host's setting - (ship value - median value of the three
+offered ships)`, the difference limited to +- 3/4 of the host's setting, with
+a floor so no one starts at 0. (Decided 2026-12-03 after the first table: the
+median and the limit keep one extreme ship from distorting the rest.) Optionally, calibrate a
 few known outliers (very strong or very weak ships) against community tier
 lists, as a small per-ship correction table. The formula stays the default.
 
@@ -152,15 +154,20 @@ lists, as a small per-ship correction table. The formula stays the default.
 2. **Player colours in fights** - BUILT (0.14): name tag and crew outline in
    the owner's colour on both screens; a selected crew member keeps FTL's
    green; AI keeps FTL's red (only fights between two players are tinted).
-3. **Ship draft + ship value** - BUILT (0.14): 3 random ships each (no ship
-   offered to two players), the value formula from the game's blueprints,
-   `starting scrap = host's figure - (value - average of the three)`, floor
-   30; each player's shop starts with its own scrap and the organiser checks
-   each against its own budget. The table of every ship: `pvp/ship_values.csv`.
-   A single price above 300 (the data's "never sold" markers) counts as 300.
-   Not built: the per-ship correction table for outliers (see the csv's notes
-   in `DESIGN.md`). Open for play: the scrap swing is large next to 150
-   starting scrap (a test draft gave 30 / 229 / 402 for one player's three).
+3. **Ship draft + ship value** - BUILT (0.14): 3 random ships each out of every
+   hangar layout (A, B and C of every ship are separate candidates: 312; no
+   ship offered to two players); pointing at one shows its description, INFO
+   opens FTL's own hangar on it as a preview (rooms, systems, crew, weapons,
+   drones, augments with the hangar's info boxes). The value formula from the
+   game's blueprints; a single price above 300 (the data's "never sold"
+   markers) counts as 300. `starting scrap = host's figure - (value - MEDIAN
+   of the three)`, the difference limited to +- 3/4 of the host's figure,
+   floor 30 (first built as the average without a limit; changed after the
+   table showed outliers such as a 40-crew ship worth 7485). Each player's
+   shop starts with its own scrap and the organiser checks each against its
+   own budget. The table: `pvp/ship_values.csv`.
+   Not built: a per-ship correction table. Open for play: the exchange rate
+   (the limit is reached often with three random ships).
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,

@@ -874,7 +874,21 @@ At START the organiser's copy lists every ship the hangar offers in PvP
 ship and layout: `AllShips`), works out each one's value, and deals: one
 shuffled deck, three each, so nobody is offered a ship somebody else is (with
 fewer ships than 3 x players: no ship twice in one offer). Every player sees
-everybody's offers and picks.
+everybody's offers and picks. **The pool is every layout the hangar has: A, B
+and C of every ship are separate candidates** (312 with Multiverse 5.5.1,
+`state.org.draft_pool`; Hyperspace has no layouts beyond C).
+
+On the draft screen, **pointing at a ship** shows its description (the
+blueprint's text, as the hangar's ship list has it), and **INFO** opens FTL's
+own hangar on that ship as a preview: the ship with its rooms and systems, its
+crew, weapons, drones and augments, and the hangar's own info box for whatever
+the mouse is on (a weapon's stats, a crew race's abilities, an augment's
+text) - nothing of that is drawn by us. A strip at the top (between the
+ship's name and the difficulty buttons, clear of the info box) has BACK and
+TAKE SHIP. It is a look, not a choice: the hangar's START and Enter are not
+passed on, and if the player switches ship or layout there the hangar goes
+back to the ship looked at (`TickPreview`). Esc closes it. Crew names and
+looks changed there are the hangar's own and carry into the run.
 
 Value (`PvpShipValue.h`, numbers read in `ShipInput`): weapons, drones,
 augments (hidden ones too) at blueprint cost; each starting system at its buy
@@ -885,8 +899,12 @@ Hyperspace's; a "one of this list" slot: the list's average); (hull - 30) x 3;
 missiles, drone parts and fuel at the item price. A single price above 300 is
 a "never sold" marker in the data and counts as 300.
 
-`starting scrap = host's figure - (ship value - average of the three offered)`,
-not below `scrap_floor` (30). The pick sets the player's scrap account; the
+`starting scrap = host's figure - (ship value - MEDIAN of the three offered)`,
+the difference limited to +- 3/4 of the host's figure, and not below
+`scrap_floor` (30). The median, so that one extreme ship among the three does
+not move the other two; the limit, so that a value far out (forty crew, a
+flagship) can neither empty nor flood a shop: with 150 a player starts with
+37 to 263. (Until build 296a133 it was the average and no limit.) The pick sets the player's scrap account; the
 shop then starts with it (`LobbySettings` already carried a scrap figure per
 receiver) and the organiser's audit checks every player against **its own**
 budget and against the ship it drafted.
@@ -953,8 +971,26 @@ game data), driven by `org_game` through the buttons' own functions:
   Dee's orange on his.
 * **Result.** Each fight ended by Lua on its host: both results reached the
   organiser, one win / one loss each, phase `results` on every copy.
-* **1v1 regression** on 1f407e1 (`launch_pair`, the direct mode): see the run's
-  notes for `run_scenario all`.
+* **Draft extras** (build df0304e, real mouse moves and clicks): the
+  description under the cards while the mouse is on one
+  (`daf18ae_draft_hover_description_copy_a`); INFO opens the hangar on the
+  ship; a click on a weapon box and on a crew box shows FTL's info box in full
+  (`df0304e_preview_weapon_info_...`, `df0304e_preview_crew_info_real_click`);
+  a click on START there does nothing; TAKE SHIP takes the ship and closes
+  the hangar. On daf18ae the panel covered half the info box and START
+  started a run in the middle of the draft: both fixed.
+* **A crash found on the way, fixed:** leaving a run while the shop's store
+  window is open (Esc > hangar, or the tests' `lobby start` twice) and
+  starting another killed the game within a second of the new run, every time
+  (1f407e1; not known whether older builds did, the tests never took that
+  path). FTL keeps the store screen "open" across runs, pointing at a store
+  that is gone; calling its Close when the run is left crashed on the spot
+  (9856320). Now only the two open flags are taken down
+  (`PvpLobbyArenaLeft`); on df0304e the second run opens its shop.
+* **1v1 regression** (`launch_pair`, the direct mode, `run_scenario all`): on
+  1f407e1 17 pass, `weapon_types` failed one step (`sync:` lines pairing) and
+  `lobby_shop` was blocked (the random stock's item could not be bought); the
+  rerun on the final code is in the run's notes.
 
 Seen, from running four copies in one folder (not from this code as far as
 seen): FTL's "unable to save progress" window on one copy (four processes
@@ -989,11 +1025,17 @@ Mean 1247, median 1170, sd 440; 80 % of the ships lie between 993 and 1512.
 * Nine ships have no crew in the blueprint (automated ships, and one
   crewser): their crew value is 0, which is right for the drones-only ones.
 * Fuel is 0 in every Multiverse ship definition, so it adds nothing.
-* **The swing is large next to the host's 150 scrap.** In the test draft one
-  player's three ships were worth 789, 962 and 1372: 402, 229 or 30 scrap.
-  The formula does what the plan says; whether a full price difference is the
-  right exchange rate (or half of it, or a cap) is a balance question for
-  play.
+* `CREW_SHIP_WITHER` in parts: 40 crew entries in the blueprint (4815: prices
+  5 to 500, one 999 capped), 16 systems (1447), weapons at level 6, 12 reactor
+  bars. The numbers are the data's; whether the hangar really puts all forty
+  aboard was not looked at.
+* **The swing was large next to the host's 150 scrap** with the first formula
+  (average, no limit): one player's three ships were worth 789, 962 and 1372,
+  giving 402, 229 or 30 scrap. Since build df0304e it is the median with the
+  +- 3/4 limit (seen in the game: 1572 against a median of 1212, and 1304
+  against 1112, both start with 37). With spreads of 200 - 400 between three
+  random ships the limit is reached often; the exchange rate (a full price
+  difference per scrap) is still a balance question for play.
 
 ### Open points
 
