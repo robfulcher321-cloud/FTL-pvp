@@ -1,0 +1,126 @@
+# Play-test notes
+
+## 2026-12-03 evening: Robert (host) v Hazard (guest), old direct 1v1 mode, build b824b19
+
+Both copies were still on `mode=auto` / a direct IP, so this was the 1v1 link, not the
+organised game. Ping ~34 ms, no replay mismatches, frames ~45 B.
+
+### Bugs to fix (after the session - nothing changed while playing)
+
+1. **Guest can't use crew active abilities** (Hazard: Suicide, Countdown, Zoltan Devotee
+   teleport; Robert's Engi ability on the host worked). Host log: 22x
+   `host: guest crew #N ability 0 -> refused (not ready)`, none `started`.
+   Likely cause: on the host the guest's crew have `GetPowerOwner() == 1`, so
+   `ActivatedPower::PowerReady()` checks `def->enemyReq` (the AI's requirements) instead of
+   `playerReq` (CrewAbilities.cpp:332).
+   Fix idea: in PvP, the guest's own crew (iShipId 1 / owner of the guest) count as the
+   player's for requirements on the host.
+
+2. **The host's AI fires the guest's abilities by itself.** Devotees teleported between rooms
+   on their own (`sync: host ship 1 crewfx N beamout`) while Hazard's presses were refused.
+   Hyperspace auto-activates enemy powers (CrewAbilities.cpp ~783: activateWhenReady /
+   the vanilla "fighting crew" condition with GetPowerOwner() == 1; CrewVTable.cpp
+   `_HS_ActivatePower`; StatBoost.cpp:2245 activateReadyEnemies).
+   Fix idea: in a PvP fight, never auto-activate the guest's crew powers on the host - only
+   the guest's own presses (SC_CREW_POWER) start them.
+
+3. **Phantom duplicate crew on the guest's screen.** Hazard's crew list showed
+   Anurak, Xemu, Maxim, **Maxim**; the host's real fight only ever had 4 -> 3 crew (Devorak
+   died ~352386330). Appeared while spam-clicking the Devotee teleport (also when targeting
+   Robert's ship - none of those orders ever reached the host). A teleport target marker
+   stayed stuck in a room on the guest's ship. Doesn't affect the result (host is
+   authoritative) but the guest can click a crew member that doesn't exist.
+   Probably tied to 1 + 2 (teleports the guest didn't order arriving mid-click); check how
+   the guest applies a host `crewfx beamout` / room change for a crew member whose own
+   teleport power the guest has just prepared locally, and that the guest's roster
+   reconciliation removes crew the host doesn't have.
+   Also check: can a Devotee teleport target the ENEMY ship in normal Multiverse? (crew data)
+
+### Other observations
+- Old 1v1 mode has no sudden death: a stalemate (hull unchanged ~6 min) can last forever.
+- Hazard's install has different art/sound files (hash 33D18C6D vs 5084178D); game data same.
+- Friends' `pvp_config.txt` from the old installer keeps `mode=auto` (the launcher never
+  touches it) - consider migrating `auto` -> `lobby` or telling players.
+
+## 2026-12-04 00:05: Hazard hosts the organised game, Robert joins (found in the list over ZeroTier)
+
+4. **Spurious "host REFUSED our ship" right after GO** (guest, round 1). After GO the host's
+   settings arrive with `starting scrap 136` (the scrap LEFT), and the guest re-checks its
+   accepted ship against that: "started the shop with 246 scrap, the host's figure is 136".
+   The GO had already gone through with "checked ok (spent 110)", so probably only a wrong
+   message on screen/in the log - check it doesn't count against the player next round.
+
+5. **Round-1 upgrades lost: paid 110 scrap, got nothing** (guest Robert, upgrades-only round).
+   Guest log: the scrap went 246 -> 136 while the upgrade window was open, but the systems
+   only changed (reactor 7 -> 9, shields 2 -> 4) at 353777018, when the window was closed by
+   READY; GO came 68 ms later at 353777086. The host accepted the snapshot it had checked
+   just before (scrap 136, OLD systems), stored that as the loadout, and round 2's restore put
+   back reactor 7 / shields 2. The scrap left (136) was used, so the 110 is gone.
+   Then the host checked the late record against the post-GO figure -> the spurious REFUSED (4).
+   Fix: READY must first apply/close the upgrade window and send the final record; the host
+   must only accept READY for the record that came with it (or wait for the record after READY
+   before GO); the upgrade window's pending cost should not count as spent until applied.
+
+6. **Duplicate crew mechanism caught (bug 3)**: guest Robert teleported unique_queen #1 (Spider
+   ship) to Hazard's ship. Guest log at 354142055: "crew: guest added unique_queen #1 (owner
+   ship 0) aboard ship 1 - the host has one" - instead of "moves" (as the spider teleport just
+   before, 354092525). PvpCombat.cpp ~1990-2035: when the guest can't match its own copy of an
+   id mid-teleport (not live / zombie / claimed), it AddCrewMemberFromString()s a new one and
+   rebinds the id; the original finishes beaming locally and stays as an id-less extra.
+   Fix: before adding, look for the guest's own crew of that id/race that is in transit
+   (teleporting / in the other ship's list / not yet in vCrewList) and move it instead; and
+   remove any local crew of the opponent's or ours that has no host id after a short grace.
+   Same likely for Hazard's Devotee teleport duplicate (Maxim x2).
+
+7. **Guest crew orders send a second "any square" order** after the chosen square (pairs
+   `room 8 slot 1` / `room 8 slot -1` in the guest log), which overrides the square. Fix: don't
+   send (or host: ignore) the slot -1 follow-up for the same crew + room right after a slot order.
+8. **Guest can't control own crew on the enemy ship** - likely the duplicate (6): the visible
+   one has no id, so MoveToRoom finds no id and sends nothing. Re-test after 6.
+9. **Fight end cuts straight to the hangar/shop**: no explosion, no VICTORY / DEFEAT. Log round 3:
+   "enemy ship is destroyed - reporting..." at 354592262, "arena: left (main menu)" 64 ms later.
+   Same in PvP. Also a crew-kill win vs AI showed no VICTORY while waiting for the other fight.
+   Fix idea: hold the arena ~4-5 s with the explosion + VICTORY / DEFEAT banner (and "waiting
+   for N more fights"), then leave.
+10. **AI enemies jump away** (FTL escape). Disable escape for AI arena ships. And nobody can
+   jump ever - hide/lock the JUMP button in the shop/start beacon too.
+11. **Spectating resolution poor** (640x360 RGB565). Options to discuss: 960x540 or 1280x720,
+   fewer pictures per second, 24-bit colour.
+12. **Pause works in AI fights** (design question asked: (a) no pause, (b) pause but the
+   sudden-death clock runs, (c) as is).
+13. **Weapons start the fight already charged** (seen on the host; guest unknown - Robert's
+   were unpowered). Weapons charge in the shop/hangar and keep it. Fix: every weapon (and
+   drones/other charge-ups) at 0 when the fight starts, on both copies.
+14. **Enemy crew health bars only show once hurt** (about half health). Wanted: always shown.
+15. **Meta HP always on screen** (wanted): an obvious bar of our meta HP at the bottom, in the
+   space below the weapon slots; the opponent's meta HP top right. In fights AND between
+   rounds (shop).
+16. **Crew get a new random look each round** (Hazard: a crew member who died came back next
+   round as the same race with a different skin). Keep each crew member's look (and name)
+   the same all game - store it in the loadout.
+- Mind control as guest: you can't order a mind-controlled enemy - that is FTL's normal
+  behaviour (it fights for you on its own). Not a bug.
+17. **Guest's boarders get teleported home on their own when low health** (Robert's spiders).
+   Guest log 355473059: queen + weaver re-added aboard their own ship by the host - no
+   teleporter press from the guest. Almost certainly the host's ENEMY AI (to the host, the
+   guest's ship is the enemy): FTL's AI recalls hurt boarders. Same family as 2 - the host's AI
+   must never drive the guest's ship (teleporter, crew powers, anything).
+   Also: every teleport makes the guest ADD its crew again ("guest added X #n ... the host has
+   one") - 10+ times this game - the duplicate source (6).
+18. **Sudden death: equal and at the same time.** Now ship 1's shots come half an interval after
+   ship 0's (TickSuddenDeath: next[1] = every/2) and fly from the planet (different distances
+   = different flight times), at a random room each. Wanted: both ships hit at the same moment
+   with the same shot.
+19. **Healing look on crew who aren't healing** (both host and guest), not in the medbay.
+   Investigate: health bar animation from sync smoothing, the re-added duplicates, or an MV
+   passive. Ask for a screenshot/clip next time.
+20. **AI ships too strong / ramp too fast.** This game (8 rounds): AI round 1 sector 0 (Rock
+   Fighter), round 3 sector 1, round 5 sector 4, round 7 sector 7 = Rebel Dropship ELITE
+   (21 hull). OrgAiLevel stretches 0-7 over the game; players have had only 3-4 shops.
+   Options put to Robert: (a) cap at 4, no elites; (b) +1 per AI round; (c) scale to what the
+   players spent; (d) = b + cap 4 + a hull/weapon check against the average player (recommended).
+21. **Battery (sudden death) shots: replay mismatch on the guest** - 39x "REPLAY MISMATCH shot #n
+   hit: host 1, our copy: dying=0 missed=0 hitTarget=0", all PDS_SHOT. Host is right (hull
+   synced); the guest's copy of the shot never "hits", so no impact effect at the right time.
+- Spurious REFUSED (4) seen again after GO in round 6 ("host's figure is 1").
+- Robert lost round 5 to the AI (sector 4 Dynasty Fighter, AI condition 99%).
