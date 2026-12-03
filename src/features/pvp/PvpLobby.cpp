@@ -1118,13 +1118,15 @@ void PvpLobbyArenaLeft()
     if (g_shopOpen)
     {
         // Leaving a run with the store window still open (Esc > hangar in the shop) and starting another crashed the
-        // game within a second of the new run (test PC, 2026-12-03, every time): FTL keeps CommandGui's store screen
-        // "open" across runs, pointing at a store that is gone. The window is closed here, while its store is alive.
+        // game within a second of the new run (test PC, 2026-12-03, every time). Closing the window here through
+        // FTL's own Close crashed at once (build 9856320): by now its store is gone. So only the two "open" flags
+        // are taken down - nothing of the window is called.
         CApp *app = App();
         if (app && app->gui && (app->gui->storeScreens.bOpen || app->gui->shipScreens.bOpen))
         {
-            CloseShopWindows(app->gui);
-            Note("shop: store / ship window closed with the run");
+            app->gui->storeScreens.bOpen = false;
+            app->gui->shipScreens.bOpen = false;
+            Note("shop: the store / ship window was open when the run was left - marked closed");
         }
     }
     g_released = true;
