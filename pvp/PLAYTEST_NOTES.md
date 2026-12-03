@@ -151,3 +151,4 @@ organised game. Ping ~34 ms, no replay mismatches, frames ~45 B.
   (Warcraft 3 / auto chess custom maps) - spectating moves your view to another fight and back.
   The screenshot stream (PvpSpectate.cpp pictures) is to be replaced, not improved.
 - Fight start: 3-2-1 countdown on screen while both ships are shown; time paused during it (Robert 00:58).
+- Shop between rounds: 2 min default, timer at the top, everybody READY skips it (Robert 01:06).

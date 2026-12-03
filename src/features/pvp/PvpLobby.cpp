@@ -1374,6 +1374,7 @@ std::string PvpLobbyNameOf(int localShip)
 }
 
 bool PvpLobbyShopping() { return !g_released; }
+bool PvpLobbyPlayerReady(int id) { return id >= 0 && id < MAX_PLAYERS && g_players[id].present && g_players[id].ready && g_players[id].round == g_set.round; }
 
 bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout, std::string &log)
 {

@@ -92,7 +92,7 @@ struct OrgSettings
     uint8_t draft = 3;        // ships offered to each player (0 = no draft: FTL's hangar)
     int32_t draftReference = 0; // the value a ship's worth is measured against: the median of the whole draft pool, set by the organiser at START
     int32_t metaHp = 100;     // every player's meta HP at the start
-    uint16_t shopSeconds = 50; // the shop phase before each round's fights
+    uint16_t shopSeconds = 120; // the shop phase before each round's fights (2 min, Robert 2026-12-04; everybody READY starts it sooner)
     int32_t rerollCost = 20;  // the first reroll of a shop phase (doubles each time)
     uint16_t fightSeconds = 300; // sudden death after this: an anti-ship battery fires at both ships, twice as often every minute (PvpOrgGame.cpp)
     uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)

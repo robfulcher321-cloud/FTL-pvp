@@ -1224,6 +1224,19 @@ namespace
         DrawGhostTag();
         DrawSuddenDeathBanner();
         const OrgState &st = g_org.State();
+        if (st.phase == OrgPhase::Playing && !st.round.fighting && st.round.msLeft >= 0)
+        {
+            // Between rounds (the shop): the time left at the top; everybody READY starts the round sooner.
+            int ready = 0, all = 0;
+            for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
+                if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
+            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP   " + Clock(st.round.msLeft) +
+                            "   -   ready " + std::to_string(ready) + " of " + std::to_string(all) + " (all ready: it starts now)";
+            int w = 560, x = 640 - w / 2, y = 2;
+            Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
+            TextCentre(10, 640, y + 6, t, C_TEXT);
+            return;
+        }
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
         if (st.round.kind == pvp::OrgRoundKind::Tournament)
         {

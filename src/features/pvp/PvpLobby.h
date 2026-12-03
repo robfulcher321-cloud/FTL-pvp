@@ -24,6 +24,7 @@ bool PvpLobbyRunStarted(const std::string &ship);
 bool PvpLobbyShopping();
 void PvpLobbyArenaLeft();
 std::string PvpLobbyStatus();                // one line for the overlay while shopping ("" otherwise)
+bool PvpLobbyPlayerReady(int id);            // that player has pressed READY in this round's shop (as this copy knows)
 void PvpArenaAnnounceShip();                 // PvpArena.cpp: the held-back ArenaShip goes out now
 
 // A ghost (organised games): an enemy ship made of a player's blueprint gets that player's loadout (as the
