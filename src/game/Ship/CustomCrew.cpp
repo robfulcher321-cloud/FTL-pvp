@@ -3708,8 +3708,11 @@ HOOK_METHOD(ShipObject, HasEquipment, (const std::string& name) -> int)
         std::vector<CrewMember*> vCrewList;
 
         auto world = G_->GetWorld();
-        // No player ship yet (the hangar, or a ship drawn outside a run): FTL's own answer.
-        if (!world || !world->playerShip) return super(name);
+        // No run going (the hangar's ship preview, the main menu): FTL's own answer. Outside a run the world's ship
+        // pointers can be left over from the run that just ended, crew already freed (FTL PvP 2026-12-04: a crash
+        // drawing the hangar right after a fight, in CalculateStat on one of the old run's crew).
+        CApp *app = G_->GetCApp();
+        if (!world || !world->playerShip || !world->bStartedGame || (app && app->menu.bOpen)) return super(name);
 
         ShipManager *playerShip = world->playerShip->shipManager;
         ShipManager *enemyShip = world->playerShip->enemyShip ? world->playerShip->enemyShip->shipManager : nullptr;
