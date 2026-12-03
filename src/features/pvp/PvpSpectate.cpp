@@ -245,18 +245,21 @@ namespace
         StartWatching(all[i]);
     }
 
-    void Unpack(const std::vector<uint8_t> &payload)
+    void Unpack(const std::vector<uint8_t> &payload, bool key)
     {
         if (payload.size() < 5) return;
         int w = payload[0] | (payload[1] << 8), h = payload[2] | (payload[3] << 8);
         if (w != PW || h != PH) return;
+        // A difference needs the picture before it: none yet (we just began watching this fight, or one was lost)
+        // means waiting for the next whole one.
+        if (!key && g_have.size() != (size_t)w * h) return;
         std::vector<uint16_t> body((size_t)w * h);
         uLongf len = (uLongf)(body.size() * 2);
         if (uncompress((Bytef *)body.data(), &len, payload.data() + 4, (uLong)(payload.size() - 4)) != Z_OK || len != body.size() * 2) { g_have.clear(); return; }
-        // A key picture is whole; the others are the difference to the one before (the organiser only passes a
-        // stream on from a key picture, so `g_have` is that one).
-        if (g_have.size() != body.size()) g_have.assign(body.size(), 0);
-        for (size_t i = 0; i < body.size(); ++i) g_have[i] ^= body[i];
+        // A key picture REPLACES what we have (XORing it in, as before, showed the difference between two
+        // pictures: black where nothing moved); the others are the difference to the one before.
+        if (key) g_have.swap(body);
+        else for (size_t i = 0; i < body.size(); ++i) g_have[i] ^= body[i];
         g_fresh = true;
         g_lastPicAt = pvp::NowMs();
         ++g_pics;
@@ -327,8 +330,9 @@ void PvpSpectateTick()
     // Watching: what arrived, and where the fight we watch stands.
     int from = -1;
     std::vector<uint8_t> payload;
-    while (Org().PopPicture(from, payload))
-        if (from == g_watch) Unpack(payload);
+    bool key = false;
+    while (Org().PopPicture(from, payload, key))
+        if (from == g_watch) Unpack(payload, key);
     if (g_watch < 0)
     {
         // Out of the game, or not in the tournament's fight that is on: the fight is watched by itself.

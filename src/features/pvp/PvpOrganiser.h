@@ -357,6 +357,7 @@ public:
     void Watch(int target);
     void SendPicture(const std::vector<uint8_t> &payload, bool key);
     bool PopPicture(int &from, std::vector<uint8_t> &payload);
+    bool PopPicture(int &from, std::vector<uint8_t> &payload, bool &key); // key: a whole picture (the others are differences)
     // Somebody watches this player (its copy should send pictures).
     bool Watched(int id) const;
     // Where the fight of this pairing is reached by its guest ("" = not known yet).
@@ -440,7 +441,7 @@ private:
     uint8_t wantColour = 0;
     bool wantReady = false;
 
-    struct LobbyMsg { std::vector<uint8_t> frame; int from; };
+    struct LobbyMsg { std::vector<uint8_t> frame; int from; bool key = false; };
     std::vector<LobbyMsg> lobbyIn;
     std::vector<LobbyMsg> picturesIn;
     bool picturesNeedKey = true;

@@ -1032,7 +1032,8 @@ namespace
             Text(12, x + 52, ry, p.name + (p.connected ? "" : "  (line down)"), p.eliminated ? C_DIM : ColourOf(p.colour));
             std::string ship = p.ship;
             for (const pvp::OrgOffer &o : p.offers) if (o.ship == p.ship) ship = o.name;
-            Text(10, x + 200, ry + 2, ship.substr(0, 30), C_DIM);
+            if (ship.size() > 26) ship = ship.substr(0, 24) + "..";  // (the next column starts 200 px on)
+            Text(10, x + 200, ry + 2, ship, C_DIM);
             Text(12, x + 400, ry, p.eliminated ? std::string("OUT") : std::to_string(p.metaHp) + (p.lastDamage ? "  (-" + std::to_string(p.lastDamage) + ")" : std::string()), p.eliminated ? C_BAD : C_TEXT);
             Text(12, x + 480, ry, std::to_string(p.wins) + " / " + std::to_string(p.losses), C_TEXT);
             Text(12, x + 540, ry, std::to_string(p.scrap), C_TEXT);
@@ -1091,7 +1092,10 @@ namespace
         {
             const OrgPlayer &wp = st.players[st.winner];
             TextCentre(24, x + w / 2, y + 44, wp.name + " WINS", ColourOf(wp.colour));
-            TextCentre(12, x + w / 2, y + 84, st.winner == g_org.MyId() ? std::string("Last one standing: that's you.") : "Meta HP left: " + std::to_string(wp.metaHp), C_TEXT);
+            int standing = 0;
+            for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i) if (st.players[i].present && !st.players[i].eliminated) ++standing;
+            std::string how = standing <= 1 ? "Last one standing" : "Top of the table after the last round";
+            TextCentre(12, x + w / 2, y + 84, st.winner == g_org.MyId() ? how + ": that's you." : how + " - meta HP left: " + std::to_string(wp.metaHp), C_TEXT);
         }
         else TextCentre(24, x + w / 2, y + 44, "NO WINNER", C_TEXT);
         DrawStandings(x + 22, y + 124, w - 32, true);

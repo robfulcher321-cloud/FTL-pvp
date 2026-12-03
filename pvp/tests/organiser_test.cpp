@@ -627,10 +627,13 @@ static void TestWholeGame()
         c.SendPicture(key, true);
         c.SendPicture(delta, false);
         std::vector<std::vector<uint8_t>> seen;
-        Run(all, 1500, [&]() { while (b.PopPicture(from, got)) seen.push_back(got); return seen.size() >= 2; });
+        std::vector<bool> keys;
+        bool isKey = false;
+        Run(all, 1500, [&]() { while (b.PopPicture(from, got, isKey)) { seen.push_back(got); keys.push_back(isKey); } return seen.size() >= 2; });
         std::vector<uint8_t> none;
         int f2 = -1;
         CHECK(seen.size() == 2 && seen[0] == key && seen[1] == delta && from == cid && !host.PopPicture(f2, none), "c's pictures reach b, starting at the key picture; not the organiser, who doesn't watch");
+        CHECK(keys.size() == 2 && keys[0] && !keys[1], "b is told which picture is whole (it replaces the picture) and which is a difference");
         b.Watch(-1);
         Run(all, 1500, [&]() { return host.State().players[bid].watching == ORG_NOBODY; });
         CHECK(!c.Watched(cid), "b stops watching: c stops being watched");

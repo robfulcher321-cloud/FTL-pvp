@@ -1262,6 +1262,7 @@ void Organiser::ClientHandle(const std::vector<uint8_t> &frame)
         LobbyMsg m;
         m.frame.assign(frame.begin() + 3, frame.end());
         m.from = from;
+        m.key = key;
         if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; break; } // (not shown fast enough: start again at a key picture)
         picturesIn.push_back(m);
         break;
@@ -1329,6 +1330,7 @@ void Organiser::HostPicture(int from, const std::vector<uint8_t> &payload, bool 
         LobbyMsg m;
         m.frame = payload;
         m.from = from;
+        m.key = key;
         if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; return; }
         picturesIn.push_back(m);
     }
@@ -1336,9 +1338,16 @@ void Organiser::HostPicture(int from, const std::vector<uint8_t> &payload, bool 
 
 bool Organiser::PopPicture(int &from, std::vector<uint8_t> &payload)
 {
+    bool key;
+    return PopPicture(from, payload, key);
+}
+
+bool Organiser::PopPicture(int &from, std::vector<uint8_t> &payload, bool &key)
+{
     if (picturesIn.empty()) return false;
     payload = std::move(picturesIn.front().frame);
     from = picturesIn.front().from;
+    key = picturesIn.front().key;
     picturesIn.erase(picturesIn.begin());
     return true;
 }

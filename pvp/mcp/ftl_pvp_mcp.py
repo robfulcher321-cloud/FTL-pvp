@@ -712,10 +712,12 @@ class Session:
                     cur = r2.get("current", -1)
                     if cur < 0:
                         break
-                    f = r2["pairings"][cur]
-                    step("tournament fight %d: %d v %d - betting is open" % (cur + 1, f["a"], f["b"]), r2.get("betting"), r2)
+                    f = dict(r2["pairings"][cur])
+                    if f.get("host", -1) < 0:
+                        f["host"] = f["a"]  # a fight against a ghost: the player's own copy runs it
+                    step("tournament fight %d: %d v %s - betting is open" % (cur + 1, f["a"], f["b"] if f["b"] >= 0 else "a ghost"), r2.get("betting"), r2)
                     bettors = [i for i in alive if i not in (f["a"], f["b"])]
-                    favourite = f["a"] if f["a"] != loser else f["b"]
+                    favourite = f["a"] if (f["a"] != loser or f["b"] < 0) else f["b"]
                     if bettors:
                         by_id[bettors[0]].act("org", op="bet", on=favourite, amount=10)
                         time.sleep(0.8)
