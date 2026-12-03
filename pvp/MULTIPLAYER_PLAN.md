@@ -105,6 +105,22 @@ lists, as a small per-ship correction table. The formula stays the default.
     Winning bets are paid out of the pool (pari-mutuel); an even payout if
     nobody bet on the winner.
   - **Tournament fights do NOT cost meta HP.** Winners get a scrap prize.
+- **Shop phase between rounds** (replaces the one-off start shop after the
+  first round):
+  - starts once **every** fight of the round has ended and lasts **50 seconds**
+    (a countdown everyone sees); then the next round begins;
+  - each player gets their **own random shop of about 3 pages**, a mixed
+    assortment across weapons, drones, augments, crew, systems and
+    consumables;
+  - **reroll**: costs 20 scrap; the price **doubles** with each reroll in the
+    same shop phase (20, 40, 80, ...) and is back to 20 next round;
+  - FTL's upgrade screen (system levels, reactor) is always available in the
+    shop phase;
+  - players can **inspect other players' ships** (loadout, systems, crew)
+    during the shop phase;
+  - Open: are systems always guaranteed in stock (like today's start shop),
+    or only when the random roll offers them? Default: one guaranteed system
+    slot per page plus the random rest.
 - **Fight time limit**: default 5 minutes; then the side with more hull
   percentage wins.
 
