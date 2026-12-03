@@ -37,6 +37,7 @@
 #include "features/pvp/net/PvpTestJson.h"
 
 #include <algorithm>
+#include <set>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -364,22 +365,76 @@ namespace
         if (app->gui->gameover) app->gui->gameOverScreen.command = 5; else app->gui->menuBox.command = 5;
     }
 
-    // Hull left, in thousandths (the time limit's measure).
-    int HullPermille(ShipManager *s)
+    // How well a ship comes out of a fight, 0 - 1000: the measure of a stomp (the loser's meta HP damage scales
+    // with the WINNER's condition, like TFT counting the winner's units left) and the time limit's tiebreak.
+    // Weights (Robert, 2026-12-03: crew builds win without hull damage, hazards count a little):
+    //   hull left 35 %, crew alive 20 %, crew health 20 % (dead = 0), systems' health 15 %, free of fires and
+    //   breaches 10 %. Crew are counted wherever they are (aboard the other ship too); the crew a ship had at the
+    //   start of the fight is the most seen during it.
+    struct CrewStart { int count = 0; float hp = 0.f; };
+    CrewStart g_crewStart[2];
+    uint32_t g_crewStartRound = 0;
+    void CountCrew(int ship, int &alive, float &hp)
     {
-        if (!s || s->bDestroyed || s->ship.hullIntegrity.second <= 0) return 0;
-        return (int)(1000LL * std::max(0, s->ship.hullIntegrity.first) / s->ship.hullIntegrity.second);
+        alive = 0; hp = 0.f;
+        std::set<CrewMember*> seen; // (a boarder may be listed by both ships)
+        for (int s = 0; s < 2; ++s)
+        {
+            ShipManager *m = G_->GetShipManager(s);
+            if (!m) continue;
+            for (CrewMember *c : m->vCrewList)
+                if (c && c->iShipId == ship && !c->bDead && !c->IsDrone() && seen.insert(c).second) { ++alive; hp += std::max(0.f, c->health.first); }
+        }
+    }
+    void NoteCrewStart()
+    {
+        if (g_crewStartRound != RoundKey()) { g_crewStartRound = RoundKey(); g_crewStart[0] = g_crewStart[1] = CrewStart(); }
+        for (int s = 0; s < 2; ++s)
+        {
+            int alive; float hp;
+            CountCrew(s, alive, hp);
+            g_crewStart[s].count = std::max(g_crewStart[s].count, alive);
+            g_crewStart[s].hp = std::max(g_crewStart[s].hp, hp);
+        }
+    }
+    int Condition(int ship)
+    {
+        ShipManager *m = G_->GetShipManager(ship);
+        if (!m || m->bDestroyed) return 0;
+        double hull = m->ship.hullIntegrity.second > 0 ? std::max(0, m->ship.hullIntegrity.first) / (double)m->ship.hullIntegrity.second : 0.0;
+        int alive; float hp;
+        CountCrew(ship, alive, hp);
+        const CrewStart &cs = g_crewStart[ship & 1];
+        double crewAlive = cs.count > 0 ? std::min(1.0, alive / (double)cs.count) : 1.0; // (a ship without crew: an automated one)
+        double crewHp = cs.hp > 0.f ? std::min(1.0, hp / (double)cs.hp) : 1.0;
+        double sys = 0.0; int n = 0;
+        for (ShipSystem *x : m->vSystemList) if (x && x->healthState.second > 0) { sys += std::max(0, x->healthState.first) / (double)x->healthState.second; ++n; }
+        sys = n ? sys / n : 1.0;
+        int rooms = std::max(1, (int)m->ship.vRoomList.size());
+        int hazards = m->GetFireCount() + (int)m->ship.GetHullBreaches(true).size();
+        double clean = 1.0 - std::min(1.0, hazards / (double)rooms);
+        double score = 0.35 * hull + 0.20 * crewAlive + 0.20 * crewHp + 0.15 * sys + 0.10 * clean;
+        return std::max(0, std::min(1000, (int)(score * 1000.0 + 0.5)));
+    }
+    // FTL's own verdict on this copy's ship: destroyed, or game over - its whole crew dead with nobody left to clone
+    // (CommandGui::CheckGameover: the same rule as a normal run, clone bay and Backup DNA included).
+    bool WeLost()
+    {
+        ShipManager *mine = G_->GetShipManager(0);
+        if (mine && mine->bDestroyed) return true;
+        CApp *app = App();
+        return app && app->gui && app->gui->gameover;
     }
 
-    void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how)
+    void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how, int stomp = 500)
     {
         g_resultRound = RoundKey();
         ShipManager *mine = G_->GetShipManager(0);
         int missiles = mine ? mine->GetMissileCount() : -1, parts = mine ? mine->GetDroneCount() : -1;
         Note("org: round " + std::to_string(st.round.number) + ": " + how + " - reporting " +
              (winner == pvp::ORG_AI ? std::string("the AI") : winner == pvp::ORG_NOBODY ? std::string("nobody") : "player " + std::to_string(winner) + " '" + st.players[winner].name + "'") +
-             " as the winner; " + std::to_string(missiles) + " missiles and " + std::to_string(parts) + " drone parts left");
-        g_org.ReportResult(st.round.number, winner, missiles, parts);
+             " as the winner (its condition " + std::to_string(stomp / 10) + "%); " + std::to_string(missiles) + " missiles and " + std::to_string(parts) + " drone parts left");
+        g_org.ReportResult(st.round.number, winner, missiles, parts, stomp);
     }
 
     void TickRound()
@@ -438,15 +493,17 @@ namespace
             // limit the one with more hull left.
             if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting())
             {
+                NoteCrewStart();
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
-                if (mine && mine->bDestroyed) ReportOnce(st, (uint8_t)opp, "our ship is destroyed");
-                else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed");
-                else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight");
+                // (a crew wiped out: the loser's own copy says so - FTL's game over there, clones and all)
+                if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Condition(1));
+                else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed", Condition(0));
+                else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight", Condition(0));
                 else if (timeUp)
                 {
-                    int a = HullPermille(mine), b = HullPermille(theirs);
+                    int a = Condition(0), b = Condition(1);
                     ReportOnce(st, a > b ? (uint8_t)me : b > a ? (uint8_t)opp : pvp::ORG_NOBODY,
-                               "time is up: our hull " + std::to_string(a / 10) + "%, theirs " + std::to_string(b / 10) + "%");
+                               "time is up: our condition " + std::to_string(a / 10) + "%, theirs " + std::to_string(b / 10) + "%", std::max(a, b) - std::min(a, b) + 300);
                 }
             }
         }
@@ -456,18 +513,19 @@ namespace
             if (g_linkStarted && !PvpArenaFighting()) { net.Park("an AI round"); g_linkStarted = false; }
             if (g_resultRound != RoundKey() && !pair->done && PvpArenaAiFighting())
             {
+                NoteCrewStart();
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
                 static int crewAtStart = -1;
                 static uint32_t crewRound = 0;
                 if (crewRound != RoundKey() && theirs) { crewRound = RoundKey(); crewAtStart = theirs->CountCrew(false); }
                 bool crewDead = theirs && crewAtStart > 0 && theirs->CountCrew(false) == 0 && pvp::NowMs() - PvpArenaFightSince() > 3000;
-                if (mine && mine->bDestroyed) ReportOnce(st, pvp::ORG_AI, pair->ghost != pvp::ORG_NOBODY ? "our ship is destroyed by the ghost" : "our ship is destroyed by the AI");
-                else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the AI ship is destroyed");
-                else if (crewDead) ReportOnce(st, (uint8_t)me, "the AI ship's crew is dead");
+                if (WeLost()) ReportOnce(st, pvp::ORG_AI, std::string(mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)") + (pair->ghost != pvp::ORG_NOBODY ? " - the ghost wins" : " - the AI wins"), Condition(1));
+                else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the enemy ship is destroyed", Condition(0));
+                else if (crewDead) ReportOnce(st, (uint8_t)me, "the enemy's crew is dead", Condition(0));
                 else if (timeUp)
                 {
-                    int a = HullPermille(mine), b = HullPermille(theirs);
-                    ReportOnce(st, a >= b ? (uint8_t)me : pvp::ORG_AI, "time is up against the AI: our hull " + std::to_string(a / 10) + "%, the AI's " + std::to_string(b / 10) + "%");
+                    int a = Condition(0), b = Condition(1);
+                    ReportOnce(st, a >= b ? (uint8_t)me : pvp::ORG_AI, "time is up: our condition " + std::to_string(a / 10) + "%, the enemy's " + std::to_string(b / 10) + "%", std::max(a, b) - std::min(a, b) + 300);
                 }
             }
         }

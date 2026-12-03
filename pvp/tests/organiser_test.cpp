@@ -326,7 +326,7 @@ static void TestGame()
     CHECK(d.State().round.fighting && d.State().players[b.MyId()].scrap == 90 && d.State().round.msLeft > 200000, "GO: the fights are on, each player's scrap is what it kept, the fight limit counts down");
     host.ReportResult(1, 0, 8, 2);
     b.ReportResult(1, b.MyId(), 3, 0);
-    c.ReportResult(1, ORG_AI, 0, 0);
+    c.ReportResult(1, ORG_AI, 0, 0, 1000); // (the AI was untouched: a stomp)
     Run(all, 1500, [&]() { return host.State().round.pairings[2].done; });
     CHECK(host.State().phase == OrgPhase::Playing && host.State().round.number == 1 && host.State().players[b.MyId()].missiles == 3, "three of four AI fights reported: the round waits; the missiles left are kept");
     d.ReportResult(1, ORG_AI, 4, 4);
@@ -336,8 +336,8 @@ static void TestGame()
         const OrgPlayer &w = s2.players[0], &l = s2.players[c.MyId()];
         CHECK(s2.round.number == 2 && s2.round.kind == OrgRoundKind::PvP && s2.phase == OrgPhase::Playing && !s2.round.fighting,
               "every AI fight reported: round 2 (players against each other) begins with its shop");
-        CHECK(w.metaHp == 100 && w.wins == 1 && w.scrap == 150 + 60 && l.metaHp == 100 - OrgLossDamage(1, OrgRoundKind::AI) && l.losses == 1 && l.scrap == 60 + 40 && l.lastDamage == 10 && l.lastIncome == 40,
-              "a win: no damage, base + win scrap; a loss to the AI: meta HP lost, base scrap");
+        CHECK(w.metaHp == 100 && w.wins == 1 && w.scrap == 150 + 60 && l.metaHp == 100 - 14 && l.losses == 1 && l.scrap == 60 + 40 && l.lastDamage == 14 && l.lastIncome == 40,
+              "a win: no damage, base + win scrap; a loss to the AI by a stomp: 1.4 x the round's 10 meta HP, base scrap");
     }
     // The pairings and the fight links the organiser asks for.
     const OrgRound &rd = d.State().round;
@@ -526,6 +526,7 @@ static void TestRoundMaths()
     CHECK(net(r, 2) == 0 && net(r, 3) == 0 && net(r, 4) == 0, "nobody backed the winner: every stake back");
     r = OrgSettleBets(st3, -1);
     CHECK(net(r, 2) == 0 && net(r, 3) == 0, "no winner: every stake back");
+    CHECK(OrgScaledDamage(20, 0) == 12 && OrgScaledDamage(20, 500) == 20 && OrgScaledDamage(20, 1000) == 28, "damage by how one-sided: 0.6x a narrow loss, 1x middling, 1.4x a stomp");
     // Ghosts.
     OrgState gs;
     for (int i = 0; i < 5; ++i) { gs.players[i].present = true; gs.players[i].ship = "S"; gs.players[i].loadout = { 1 }; }

@@ -218,6 +218,17 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    - Not built yet: rerolling the shop; inspecting another player's ship;
      settings for the shop / fight time and meta HP in the lobby (defaults;
      the test interface sets them).
+4c. **How a fight is won, and how much a loss costs** - BUILT (0.15):
+   - a fight is lost when FTL's own run would be over on the loser's copy: the
+     ship destroyed, or the whole crew dead with nobody left to clone (FTL's
+     game over: a clone bay off for 3 s loses its clones, Backup DNA keeps
+     them) - so crew-kill and boarding builds win as in the real game;
+   - the meta HP a loss costs scales with how one-sided it was (like TFT,
+     where the winner's units left add damage): x (0.6 + 0.8 x the winner's
+     condition), 0.6x a narrow loss, 1.4x a stomp. Condition, 0 - 100 %: hull
+     35 %, crew alive 20 %, crew health 20 % (dead = 0), systems' health 15 %,
+     free of fires and breaches 10 %;
+   - at the time limit the better condition wins (not hull alone).
 4b. **Ghosts** - BUILT (0.15, organiser protocol 4), like TFT / Battlegrounds:
    only when the number of players still in is odd, the one left over fights
    a GHOST - a copy of another player's ship as the organiser last accepted

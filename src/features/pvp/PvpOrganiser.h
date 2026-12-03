@@ -152,6 +152,7 @@ struct OrgPairing
     // before the fight): then the result is that player's. b stays ORG_NOBODY; a ghost win is reported as ORG_AI.
     uint8_t ghost = ORG_NOBODY;
     bool ghostStands = false;
+    uint16_t stomp = 0; // how well the winner came out of it, 0 - 1000 (OrgScaledDamage): from the first report that named the winner
 };
 
 struct OrgRound
@@ -218,6 +219,10 @@ OrgRoundKind OrgKindOfRound(uint32_t round, const OrgSettings &set);
 // The meta HP a lost fight costs: more in later rounds, more against a player than against the AI; nothing in
 // the tournament.
 int32_t OrgLossDamage(uint32_t round, OrgRoundKind kind);
+// The damage a loss does, by how one-sided it was (like TFT, where the winner's units left add damage): the
+// round's damage x (0.6 + 0.8 x stomp / 1000), stomp being the winner's condition at the end (PvpOrgGame.cpp:
+// hull, crew alive, crew health, systems, fires and breaches). A narrow loss 0.6x, a total stomp 1.4x.
+int32_t OrgScaledDamage(int32_t damage, int stompPermille);
 // Scrap after a fight: base, + the win bonus, + a streak bonus (2 in a row +10, 3 +20, 4 or more +30; a win
 // streak and a loss streak alike).
 int32_t OrgIncome(const OrgSettings &set, bool won, int winStreak, int lossStreak);
@@ -340,7 +345,7 @@ public:
     void SetReady(bool ready);
     bool PickShip(int index, std::string *why = nullptr);
     void ReportListening(uint32_t round, uint16_t fightPort);
-    void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1);
+    void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1, int stompPermille = 500);
     // The tournament: bet `amount` scrap on player `on` winning the fight being bet on (0 takes the bet back).
     bool PlaceBet(int on, int32_t amount, std::string *why = nullptr);
     // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
@@ -400,7 +405,7 @@ private:
     void HostApplyMe(int id, const std::string &name, uint8_t colour, bool ready);
     bool HostPick(int id, uint32_t draftNo, int index, std::string *why);
     void HostListening(int id, uint32_t round, uint16_t fightPort);
-    void HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts);
+    void HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stomp);
     void HostBeginRound();
     void HostEndRound();
     void HostTickRound(uint64_t now);
