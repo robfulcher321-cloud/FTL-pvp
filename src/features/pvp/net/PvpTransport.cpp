@@ -530,6 +530,153 @@ void Transport::PollListening()
     OnConnected();
 }
 
+bool Transport::Adopt(intptr_t accepted, const std::string &peer)
+{
+    Close();
+    sock = accepted;
+    if (!SetNonBlocking(sock)) { Fail("could not make socket non-blocking"); return false; }
+    peerAddress = peer;
+    OnConnected();
+    return true;
+}
+
+// ---------------------------------------------------------------- listener (many connections)
+
+Listener::Listener() : sock(BAD_SOCK) {}
+Listener::~Listener() { Close(); }
+bool Listener::IsOpen() const { return sock != BAD_SOCK; }
+
+void Listener::Close()
+{
+    if (sock != BAD_SOCK) CloseSock(sock);
+    sock = BAD_SOCK;
+    port = 0;
+}
+
+bool Listener::Listen(uint16_t p)
+{
+    Close();
+    if (!EnsureSocketsReady()) { lastError = "socket startup failed"; return false; }
+    sock = (intptr_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == BAD_SOCK) { lastError = "could not create socket"; return false; }
+    int on = 1;
+#ifdef _WIN32
+    setsockopt((sock_t)sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&on, sizeof(on));
+#else
+    setsockopt((sock_t)sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
+#endif
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(p);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind((sock_t)sock, (sockaddr *)&addr, sizeof(addr)) != 0) { Close(); lastError = "port " + std::to_string(p) + " is already in use"; return false; }
+    if (listen((sock_t)sock, 16) != 0 || !SetNonBlocking(sock)) { Close(); lastError = "listen failed"; return false; }
+    port = p;
+    return true;
+}
+
+bool Listener::Accept(intptr_t &out, std::string &peer)
+{
+    if (sock == BAD_SOCK) return false;
+    sockaddr_in from;
+    socklen_t len = sizeof(from);
+    intptr_t s = (intptr_t)accept((sock_t)sock, (sockaddr *)&from, &len);
+    if (s == BAD_SOCK) return false;
+    char buf[64] = {0};
+    inet_ntop(AF_INET, &from.sin_addr, buf, sizeof(buf));
+    peer = buf;
+    out = s;
+    return true;
+}
+
+// ---------------------------------------------------------------- UDP (finding games)
+
+UdpSocket::UdpSocket() : sock(BAD_SOCK) {}
+UdpSocket::~UdpSocket() { Close(); }
+bool UdpSocket::IsOpen() const { return sock != BAD_SOCK; }
+
+void UdpSocket::Close()
+{
+    if (sock != BAD_SOCK) CloseSock(sock);
+    sock = BAD_SOCK;
+}
+
+bool UdpSocket::Open(uint16_t port, const std::string &bindIp)
+{
+    Close();
+    if (!EnsureSocketsReady()) { lastError = "socket startup failed"; return false; }
+    sock = (intptr_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock == BAD_SOCK) { lastError = "could not create socket"; return false; }
+    int on = 1;
+    setsockopt((sock_t)sock, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof(on));
+    if (port) setsockopt((sock_t)sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (!bindIp.empty() && inet_pton(AF_INET, bindIp.c_str(), &addr.sin_addr) != 1) { Close(); lastError = "bad address " + bindIp; return false; }
+    if (bind((sock_t)sock, (sockaddr *)&addr, sizeof(addr)) != 0) { int e = LastSockError(); Close(); lastError = "could not bind UDP port " + std::to_string(port) + " (error " + std::to_string(e) + ")"; return false; }
+    if (!SetNonBlocking(sock)) { Close(); lastError = "could not make socket non-blocking"; return false; }
+    return true;
+}
+
+bool UdpSocket::SendTo(const std::string &ip, uint16_t port, const std::vector<uint8_t> &data)
+{
+    if (sock == BAD_SOCK) return false;
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) return false;
+    int n = sendto((sock_t)sock, (const char *)data.data(), (int)data.size(), 0, (sockaddr *)&addr, sizeof(addr));
+    if (n < 0) lastError = "sendto " + ip + " failed (error " + std::to_string(LastSockError()) + ")";
+    return n == (int)data.size();
+}
+
+bool UdpSocket::Recv(std::vector<uint8_t> &data, std::string &fromIp, uint16_t &fromPort)
+{
+    if (sock == BAD_SOCK) return false;
+    uint8_t buf[1500];
+    sockaddr_in from;
+    socklen_t len = sizeof(from);
+    int n = recvfrom((sock_t)sock, (char *)buf, sizeof(buf), 0, (sockaddr *)&from, &len);
+    if (n <= 0) return false; // nothing waiting (or an ICMP "port unreachable" from an earlier send: ignored)
+    data.assign(buf, buf + n);
+    char ip[64] = {0};
+    inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
+    fromIp = ip;
+    fromPort = ntohs(from.sin_port);
+    return true;
+}
+
+std::vector<std::string> UdpSocket::LocalAddresses()
+{
+    std::vector<std::string> out;
+    if (!EnsureSocketsReady()) return out;
+    char host[256] = {0};
+    if (gethostname(host, sizeof(host) - 1) != 0) return out;
+    addrinfo hints;
+    std::memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo *res = nullptr;
+    if (getaddrinfo(host, nullptr, &hints, &res) != 0 || !res) return out;
+    for (addrinfo *a = res; a; a = a->ai_next)
+    {
+        char ip[64] = {0};
+        inet_ntop(AF_INET, &((sockaddr_in *)a->ai_addr)->sin_addr, ip, sizeof(ip));
+        std::string s = ip;
+        if (s.compare(0, 4, "127.") == 0 || s == "0.0.0.0") continue;
+        bool have = false;
+        for (const std::string &o : out) if (o == s) have = true;
+        if (!have) out.push_back(s);
+    }
+    freeaddrinfo(res);
+    return out;
+}
+
 void Transport::PollConnected()
 {
     // Send whatever is queued.

@@ -23,10 +23,20 @@ namespace pvp
 
 struct Config
 {
-    enum class Mode { Off, Auto, Host, Join, Relay, Steam };
+    // Lobby (0.14): nothing is connected when the game starts; the main menu's
+    // Host game / Join game make an organised game (PvpOrganiser.h), and the
+    // organiser says who this copy fights and who hosts that fight.
+    enum class Mode { Off, Auto, Host, Join, Relay, Steam, Lobby };
     Mode mode = Mode::Off;
     std::string peerIp = "127.0.0.1";
     uint16_t port = 27015;
+    uint16_t lobbyPort = 0;         // lobby_port=: where a hosted game listens and is looked for (TCP and UDP); 0 = port + 1
+    uint16_t LobbyPort() const { return lobbyPort ? lobbyPort : (uint16_t)(port + 1); }
+    int lobbySlots = 4;             // host: slots= how many players a hosted game takes (2-8)
+    int lobbyRounds = 8;            // host: rounds= (used from the round loop on)
+    int scrapFloor = 30;            // host: scrap_floor= nobody starts the shop with less, whatever their ship is worth
+    int draftShips = 3;             // host: draft= how many ships each player is offered (0 = no draft: FTL's hangar, any ship)
+    std::string gameName;           // host: game_name= what the game is called in the Join list (default: "<name>'s game")
     // Internet play without port forwarding (see DESIGN.md "Internet play"):
     std::string relayHost;          // mode=relay: the relay server (name or IP), relay=host[:port]
     uint16_t relayPort = 27016;
@@ -75,6 +85,7 @@ public:
         WaitingForPeer, // hosting, nobody connected yet
         Handshaking,
         Ready,          // connected and verified
+        Idle,           // mode=lobby, or between an organised game's fights: no link is wanted right now
         Rejected,       // handshake failed; reason in StatusText()
         Lost,           // connection dropped; will search again (auto/join)
     };
@@ -114,6 +125,20 @@ public:
     // and the handshake carries the fight's number, so both sides know
     // whether the new connection continues it.
     void SetFight(uint8_t role, uint32_t fightId);
+
+    // ---- Fights of an organised game (0.14). The organiser pairs the players
+    // and says who hosts; the link itself is the one above.
+    // StartLink: drop whatever link there is and make this one. The host
+    // listens on `port` or, when that is taken (several copies on one PC), on
+    // one of the next `portTries - 1`; ListenPort() is where. The guest calls
+    // ip:port until it gets through. game / me / peer go into the handshake:
+    // only player `peer` of game `game` is accepted.
+    void StartLink(bool host, const std::string &ip, uint16_t port, int portTries, uint32_t game, int me, int peer);
+    // No link wanted (lobby, draft, a round without an opponent).
+    void Park(const std::string &why);
+    uint16_t ListenPort() const { return phase == Phase::WaitingForPeer || (isHost && (phase == Phase::Handshaking || phase == Phase::Ready)) ? listenPort : 0; }
+    // The game data has been read (Mine() is complete).
+    bool Hashed() const { return phase != Phase::Off && phase != Phase::HashingData; }
     // Counts connections that reached READY; the game notices a new one by it.
     uint32_t ConnectionNo() const { return connectionNo; }
     // The connection we have now continues the fight named in SetFight.
@@ -173,6 +198,9 @@ private:
     DataHasher hasher;
     bool hashOk = false;
     uint32_t connectionNo = 0;
+    uint16_t listenPort = 0;
+    int portTries = 1;
+    int expectPeer = -1;         // organised game: the player id the link is for
     bool resumed = false;
     bool peerLeft = false;
     std::string peerLeftWhy;

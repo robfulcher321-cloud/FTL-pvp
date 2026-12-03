@@ -62,6 +62,9 @@ public:
     // Listen for one incoming peer on all interfaces.
     bool Listen(uint16_t port);
 
+    // Take over a connection a Listener accepted (0.14: the organiser's links).
+    bool Adopt(intptr_t acceptedSocket, const std::string &peer);
+
     // Drive connects/accepts, send queued data, read incoming frames.
     void Poll();
 
@@ -110,6 +113,55 @@ private:
     std::string relayRoom, relayLine;
     bool steam = false;
     uint64_t steamPeer = 0, steamLastKnock = 0;
+};
+
+// Accepts any number of connections on a port (0.14: an organised game has a
+// link to every player). Each accepted one becomes a Transport via Adopt.
+class Listener
+{
+public:
+    Listener();
+    ~Listener();
+    Listener(const Listener &) = delete;
+    Listener &operator=(const Listener &) = delete;
+    bool Listen(uint16_t port);
+    // The next waiting connection: its socket (for Transport::Adopt) and who it is. False when none.
+    bool Accept(intptr_t &sock, std::string &peer);
+    void Close();
+    bool IsOpen() const;
+    uint16_t Port() const { return port; }
+    const std::string &LastError() const { return lastError; }
+
+private:
+    intptr_t sock;
+    uint16_t port = 0;
+    std::string lastError;
+};
+
+// One UDP socket for finding games on the local network (0.14, PvpOrganiser.cpp).
+// Non-blocking. A game's host binds the lobby port and answers; a player
+// looking for games sends from any port to the broadcast addresses.
+class UdpSocket
+{
+public:
+    UdpSocket();
+    ~UdpSocket();
+    UdpSocket(const UdpSocket &) = delete;
+    UdpSocket &operator=(const UdpSocket &) = delete;
+    // port 0 = any free port. bindIp "" = every interface. The port can be shared (several hosts on one PC).
+    bool Open(uint16_t port, const std::string &bindIp = std::string());
+    bool SendTo(const std::string &ip, uint16_t port, const std::vector<uint8_t> &data);
+    bool Recv(std::vector<uint8_t> &data, std::string &fromIp, uint16_t &fromPort);
+    void Close();
+    bool IsOpen() const;
+    const std::string &LastError() const { return lastError; }
+    // This PC's own IPv4 addresses (not 127.0.0.1): one per network it is on,
+    // a ZeroTier / Radmin network included.
+    static std::vector<std::string> LocalAddresses();
+
+private:
+    intptr_t sock;
+    std::string lastError;
 };
 
 // Milliseconds from a steady clock, for timeouts and ping.

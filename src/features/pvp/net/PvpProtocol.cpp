@@ -135,7 +135,7 @@ std::string Reader::Str()
 std::vector<uint8_t> EncodeHello(const HelloInfo &h)
 {
     Writer w(MsgType::Hello);
-    w.U32(h.magic).U16(h.protocolVersion).Str(h.pvpVersion).Str(h.hyperspaceVersion).U8(h.dataKind).U64(h.dataHash).U32(h.dataFiles).U64(h.otherHash).U64(h.dataSize).U8(h.resumeRole).U32(h.resumeFight);
+    w.U32(h.magic).U16(h.protocolVersion).Str(h.pvpVersion).Str(h.hyperspaceVersion).U8(h.dataKind).U64(h.dataHash).U32(h.dataFiles).U64(h.otherHash).U64(h.dataSize).U8(h.resumeRole).U32(h.resumeFight).U32(h.orgGame).U8(h.orgPlayer);
     return w.Data();
 }
 
@@ -152,6 +152,8 @@ bool DecodeHello(Reader &r, HelloInfo &out)
     out.dataSize = r.U64();
     out.resumeRole = r.U8();
     out.resumeFight = r.U32();
+    out.orgGame = r.U32();
+    out.orgPlayer = r.U8();
     return r.Ok();
 }
 
@@ -180,6 +182,8 @@ std::string CheckCompatible(const HelloInfo &mine, const HelloInfo &theirs)
     if (mine.dataKind == 2 && (theirs.dataHash != mine.dataHash || theirs.dataFiles != mine.dataFiles))
         return "installed mods differ (game data " + Hex(mine.dataHash) + " / " + std::to_string(mine.dataFiles) + " files vs " + Hex(theirs.dataHash) + " / " +
                std::to_string(theirs.dataFiles) + ") - both players need the same mods in the same order";
+    if (mine.orgGame != theirs.orgGame)
+        return mine.orgGame && theirs.orgGame ? "the other player is in a different game" : "one of the two players is in an organised game and the other is not";
     return std::string();
 }
 

@@ -1,0 +1,452 @@
+// The organiser (PvpOrganiser.cpp) without the game: four copies in one
+// process over localhost - lobby, colours, settings, kick, the draft, the
+// balanced scrap, pairings, fight links made the way the organiser says,
+// results. Also the ship value formula and the game list.
+// Build: see pvp/tests/run.sh
+#include "features/pvp/PvpOrganiser.h"
+#include "features/pvp/PvpSession.h"
+#include "features/pvp/PvpShipValue.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <set>
+#include <thread>
+
+using namespace pvp;
+
+static int failures = 0;
+#define CHECK(cond, msg) do { if (!(cond)) { std::printf("  FAIL: %s\n", msg); ++failures; } else std::printf("  ok: %s\n", msg); } while (0)
+
+static const uint16_t PORT = 27316;
+
+static bool Run(std::vector<Organiser *> orgs, int ms, const std::function<bool()> &done, std::vector<Session *> sessions = {}, GameList *list = nullptr)
+{
+    for (int t = 0; t < ms; t += 3)
+    {
+        for (Organiser *o : orgs) o->Tick();
+        for (Session *s : sessions) s->Tick();
+        if (list) list->Poll();
+        if (done()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    return false;
+}
+
+static Organiser::Identity Who(const char *name, uint8_t colour, const HelloInfo &h)
+{
+    Organiser::Identity id;
+    id.hello = h;
+    id.name = name;
+    id.wantColour = colour;
+    return id;
+}
+
+static void TestColours()
+{
+    std::printf("colours\n");
+    bool apart = true, notRed = true;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        auto dist = [](const OrgColour &a, const OrgColour &b) { int dr = a.r - b.r, dg = a.g - b.g, db = a.b - b.b; return dr * dr + dg * dg + db * db; };
+        for (int k = i + 1; k < ORG_MAX_PLAYERS; ++k) if (dist(ORG_PALETTE[i], ORG_PALETTE[k]) < 90 * 90) apart = false;
+        if (dist(ORG_PALETTE[i], ORG_AI_RED) < 100 * 100) notRed = false;
+    }
+    CHECK(apart, "the eight colours are apart from each other (RGB distance >= 90)");
+    CHECK(notRed, "none of them is near the AI's red (RGB distance >= 100)");
+    CHECK(OrgAssignColour(0, 3) == 3, "a free colour that was asked for is given");
+    CHECK(OrgAssignColour(1u << 3, 3) == 0, "a taken colour: the first free one instead");
+    CHECK(OrgAssignColour(0x0F, 2) == 4, "four taken: the fifth");
+    uint8_t mask = 0;
+    std::set<int> got;
+    for (int i = 0; i < 8; ++i) { uint8_t c = OrgAssignColour(mask, 0); mask |= (uint8_t)(1u << c); got.insert(c); }
+    CHECK(got.size() == 8, "eight players asking for the same colour get eight different ones");
+}
+
+static void TestDraftMaths()
+{
+    std::printf("draft, scrap, pairings\n");
+    std::vector<std::vector<int>> d = OrgDraftDeal(340, 8, 3, 12345);
+    std::set<int> all;
+    bool three = d.size() == 8;
+    for (const auto &v : d) { if (v.size() != 3) three = false; for (int i : v) all.insert(i); }
+    CHECK(three && all.size() == 24, "340 ships, 8 players: three each, no ship offered twice");
+    CHECK(OrgDraftDeal(340, 8, 3, 12345) == d && OrgDraftDeal(340, 8, 3, 12346) != d, "the same seed deals the same, another seed deals differently");
+    d = OrgDraftDeal(5, 4, 3, 7);
+    bool own = d.size() == 4;
+    for (const auto &v : d) { std::set<int> s(v.begin(), v.end()); if (v.size() != 3 || s.size() != 3) own = false; }
+    CHECK(own, "5 ships, 4 players: still three different ships per player");
+    d = OrgDraftDeal(2, 2, 3, 7);
+    CHECK(d[0].size() == 2 && d[1].size() == 2, "2 ships: two each (never the same ship twice in an offer)");
+
+    CHECK(OrgDraftScrap(150, 500, { 400, 500, 600 }, 30) == 150, "the middle ship of three: the host's figure");
+    CHECK(OrgDraftScrap(150, 600, { 400, 500, 600 }, 30) == 50, "the strongest (+100 over the average): 100 less");
+    CHECK(OrgDraftScrap(150, 400, { 400, 500, 600 }, 30) == 250, "the weakest (-100): 100 more");
+    CHECK(OrgDraftScrap(150, 900, { 400, 500, 900 }, 30) == 30, "a ship worth 300 over the average: the floor, not below");
+    CHECK(OrgDraftScrap(150, 401, { 400, 401, 401 }, 30) == 150, "the average is rounded (400.67 -> 401)");
+    CHECK(OrgDraftScrap(150, 0, {}, 30) == 150, "no draft: the host's figure");
+
+    uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS] = {};
+    std::vector<OrgPairing> p = OrgMakePairings({ 0, 1, 2, 3 }, met, 99);
+    std::set<int> seen;
+    bool hostsOk = true;
+    for (const OrgPairing &x : p) { seen.insert(x.a); seen.insert(x.b); if (x.host != x.a || x.a > x.b) hostsOk = false; }
+    CHECK(p.size() == 2 && seen.size() == 4, "four players: two pairs, everybody once");
+    CHECK(hostsOk, "the lower id of a pair hosts its fight (so the organiser, id 0, hosts its own)");
+    p = OrgMakePairings({ 0, 1, 2 }, met, 99);
+    CHECK(p.size() == 2 && p[1].b == ORG_NOBODY, "three players: one pair and one player without an opponent");
+    p = OrgMakePairings({ 0, 1, 2, 3, 4, 5, 6, 7 }, met, 5);
+    CHECK(p.size() == 4, "eight players: four pairs");
+    // Having met, the same two are not paired again while others are open.
+    std::set<std::pair<int, int>> had;
+    bool fresh = true;
+    for (int round = 0; round < 3; ++round)
+    {
+        p = OrgMakePairings({ 0, 1, 2, 3 }, met, 1000 + round);
+        for (const OrgPairing &x : p)
+        {
+            if (!had.insert(std::make_pair((int)x.a, (int)x.b)).second) fresh = false;
+            ++met[x.a][x.b]; ++met[x.b][x.a];
+        }
+    }
+    CHECK(fresh && had.size() == 6, "four players, three rounds: every player meets every other once");
+}
+
+static void TestShipValue()
+{
+    std::printf("ship value\n");
+    // The Kestrel A at vanilla prices: Burst Laser II 80 + Artemis 38; shields 2 (sold at 2), engines 2
+    // (sold at 1, level 2 costs 10), weapons 3 (sold at 1: 40 + 25), medbay / oxygen / pilot / sensors / doors 1;
+    // 8 reactor bars (5 x 30 + 3 x 20), 3 humans at 45, hull 30, 8 missiles, 16 fuel.
+    ShipValueInput in;
+    in.weaponCosts = { 80, 38 };
+    in.crewCosts = { 45, 45, 45 };
+    auto sys = [](const char *n, int buy, int sold, int level, std::vector<int> up) { ShipValueSystem s; s.name = n; s.buyCost = buy; s.soldAtLevel = sold; s.level = level; s.upgradeCosts = up; return s; };
+    in.systems = { sys("shields", 125, 2, 2, { 100, 20, 30 }), sys("engines", 0, 1, 2, { 10, 15, 30 }), sys("weapons", 0, 1, 3, { 40, 25, 35 }), sys("medbay", 50, 1, 1, { 35, 45 }),
+                   sys("oxygen", 0, 1, 1, { 25, 50 }), sys("pilot", 0, 1, 1, { 20, 50 }), sys("sensors", 40, 1, 1, { 25, 40 }), sys("doors", 60, 1, 1, { 35, 50 }), sys("cloaking", 150, 1, 0, { 30, 50 }) };
+    in.reactorBarCosts = { 30, 30, 30, 30, 30, 20, 20, 20 };
+    in.hull = 30; in.missiles = 8; in.fuel = 16;
+    ShipValue v = ComputeShipValue(in);
+    CHECK(v.weapons == 118 && v.crew == 135, "weapons and crew at their blueprint cost");
+    CHECK(v.systems == 125 + 10 + 65 + 50 + 40 + 60, "systems: buy price + the levels above the level they are sold at; a system it has not (level 0) counts nothing");
+    CHECK(v.reactor == 210, "reactor: every bar at its price");
+    CHECK(v.hull == 0 && v.consumables == 8 * 6 + 16 * 3, "hull 30 is the baseline; missiles and fuel at the item price");
+    CHECK(v.Total() == 118 + 135 + 350 + 210 + 96, "the total is the sum of the parts");
+    in.hull = 40;
+    CHECK(ComputeShipValue(in).hull == 10 * SHIP_VALUE_HULL_POINT, "ten hull above the baseline counts");
+    in.hull = 20;
+    CHECK(ComputeShipValue(in).hull == -10 * SHIP_VALUE_HULL_POINT, "ten below takes off");
+}
+
+static HelloInfo MakeHello(uint64_t data = 0xABCDEF)
+{
+    HelloInfo h;
+    h.hyperspaceVersion = "1.23.2 test";
+    h.dataKind = 2; h.dataHash = data; h.dataFiles = 10; h.otherHash = 1;
+    return h;
+}
+
+static void TestStateRoundTrip()
+{
+    std::printf("state on the wire\n");
+    OrgState s;
+    s.gameId = 77; s.gameName = "Rob's game"; s.phase = OrgPhase::Playing; s.draftNo = 2;
+    s.set.slots = 6; s.set.rounds = 12; s.set.scrap = 200; s.set.scrapFloor = 40; s.set.shopSeconds = 50; s.set.rerollCost = 20; s.set.metaHp = 80;
+    s.round.number = 3; s.round.kind = OrgRoundKind::Tournament; s.round.msLeft = 41000;
+    OrgPairing p; p.a = 0; p.b = 5; p.host = 0; p.hostAddr = "10.1.2.3"; p.hostPort = 27015; p.winner = 5; p.done = true;
+    s.round.pairings.push_back(p);
+    OrgPlayer &pl = s.players[5];
+    pl.present = pl.connected = pl.ready = true; pl.name = "Five"; pl.colour = 6; pl.pick = 1; pl.ship = "PLAYER_SHIP_HARD"; pl.shipValue = 812; pl.scrap = 133;
+    OrgOffer o; o.ship = "PLAYER_SHIP_HARD"; o.name = "The Kestrel"; o.value = 812; pl.offers.push_back(o);
+    pl.metaHp = 55; pl.wins = 3; pl.losses = 1; pl.winStreak = 2; pl.lossStreak = 0; pl.shopSeed = 4242; pl.rerolls = 2; pl.loadout = { 1, 2, 3, 0, 255 }; pl.eliminated = true;
+    s.met[0][5] = s.met[5][0] = 2;
+    Writer w((MsgType)OrgMsg::State);
+    OrgWriteState(w, s);
+    Reader r(w.Data());
+    r.U8();
+    OrgState t;
+    CHECK(OrgReadState(r, t) && r.Left() == 0, "a state is read back whole");
+    const OrgPlayer &q = t.players[5];
+    CHECK(t.gameId == 77 && t.gameName == "Rob's game" && t.phase == OrgPhase::Playing && t.set.slots == 6 && t.set.rounds == 12 && t.set.scrap == 200 && t.set.scrapFloor == 40, "game and settings");
+    CHECK(t.round.number == 3 && t.round.kind == OrgRoundKind::Tournament && t.round.msLeft == 41000 && t.round.pairings.size() == 1 && t.round.pairings[0].hostAddr == "10.1.2.3" && t.round.pairings[0].winner == 5 && t.round.pairings[0].done,
+          "round: number, kind, countdown, pairings with fight host and result");
+    CHECK(q.present && q.name == "Five" && q.colour == 6 && q.pick == 1 && q.ship == "PLAYER_SHIP_HARD" && q.shipValue == 812 && q.scrap == 133 && q.offers.size() == 1 && q.offers[0].name == "The Kestrel", "player: name, colour, draft, scrap");
+    CHECK(q.metaHp == 55 && q.wins == 3 && q.winStreak == 2 && q.shopSeed == 4242 && q.rerolls == 2 && q.eliminated && q.loadout.size() == 5 && q.loadout[4] == 255 && t.met[5][0] == 2 && t.set.shopSeconds == 50 && t.set.rerollCost == 20 && t.set.metaHp == 80,
+          "what the later stages need travels too: meta HP, streaks, elimination, shop seed, rerolls, loadout, shop time, who met whom");
+    CHECK(!t.players[1].present && t.OpponentOf(5) == 0 && t.OpponentOf(2) == -1, "absent players stay absent; a pairing gives the opponent");
+}
+
+static std::vector<OrgOffer> Pool(int n)
+{
+    std::vector<OrgOffer> pool;
+    for (int i = 0; i < n; ++i) { OrgOffer o; o.ship = "SHIP_" + std::to_string(i); o.name = "Ship " + std::to_string(i); o.value = 400 + i * 10; pool.push_back(o); }
+    return pool;
+}
+
+static void TestGame()
+{
+    std::printf("a game of four\n");
+    std::vector<std::string> lines;
+    Organiser host, b, c, d, e;
+    host.log = [&lines](const std::string &s) { lines.push_back(s); };
+    HelloInfo hello = MakeHello();
+    OrgSettings set;
+    set.slots = 4;
+    CHECK(host.Host(PORT, Who("Rob", 0, hello), set, ""), "host: a game with four slots");
+    CHECK(host.InGame() && host.MyId() == 0 && host.State().gameName == "Rob's game" && host.State().players[0].colour == 0, "the host is player 0, the game is named after it");
+
+    // The list of games (asked on localhost here).
+    LanGameList list(PORT);
+    CHECK(list.Start(), "the game list starts");
+    bool found = Run({ &host }, 3000, [&list]() { return !list.Games().empty(); }, {}, &list);
+    CHECK(found && list.Games()[0].name == "Rob's game" && list.Games()[0].port == PORT && list.Games()[0].players == 1 && list.Games()[0].slots == 4 && list.Games()[0].gameId == host.State().gameId,
+          "the game shows in the list: name, port, 1 of 4 players");
+    std::string addr = found ? list.Games()[0].address : "127.0.0.1";
+
+    CHECK(b.Join(addr, PORT, Who("Ann", 0, hello)), "player 2 joins from the list entry");
+    CHECK(c.Join("127.0.0.1", PORT, Who("Rob", 5, hello)), "player 3 joins by address (same name as the host)");
+    CHECK(d.Join("127.0.0.1", PORT, Who("Dee", 5, hello)), "player 4 joins");
+    std::vector<Organiser *> all = { &host, &b, &c, &d };
+    bool in = Run(all, 3000, [&]() { return b.InGame() && c.InGame() && d.InGame() && b.State().Count() == 4 && c.State().Count() == 4 && d.State().Count() == 4; });
+    CHECK(in, "all three are in and see four players");
+    const OrgState &hs = host.State();
+    std::set<int> colours;
+    for (const OrgPlayer &p : hs.players) if (p.present) colours.insert(p.colour);
+    CHECK(colours.size() == 4, "four players, four different colours");
+    CHECK(hs.players[b.MyId()].colour != 0 && hs.players[c.MyId()].colour == 5 && hs.players[d.MyId()].colour != 5, "a colour that was asked for and is free is given; a taken one is replaced");
+    CHECK(hs.players[c.MyId()].name == "Rob 2", "a name somebody has gets a number");
+    Run(all, 3000, [&]() { return !list.Games().empty() && list.Games()[0].players == 4; }, {}, &list);
+    CHECK(!list.Games().empty() && list.Games()[0].players == 4, "the list shows 4 of 4");
+
+    // A fifth player: full. One with other game data: refused with the reason.
+    e.Join("127.0.0.1", PORT, Who("Eve", 1, hello));
+    Run({ &host, &e }, 3000, [&]() { return !e.Problem().empty(); });
+    CHECK(e.GetRole() == Organiser::Role::None && e.Problem() == "the game is full", "a fifth player is told the game is full");
+    OrgSettings six = host.State().set;
+    six.slots = 6;
+    CHECK(host.SetSettings(six), "the host opens two more slots");
+    e.Join("127.0.0.1", PORT, Who("Eve", 1, MakeHello(0x999)));
+    Run({ &host, &e }, 3000, [&]() { return !e.Problem().empty(); });
+    CHECK(e.Problem().find("installed mods differ") != std::string::npos, "a player with other mods is refused with that reason");
+    e.Join("127.0.0.1", PORT, Who("Eve", 1, hello));
+    Run({ &host, &b, &c, &d, &e }, 3000, [&]() { return e.InGame() && host.State().Count() == 5; });
+    CHECK(e.InGame() && e.MyId() == 4, "with a free slot it gets in (player 4)");
+
+    // Name, colour, ready.
+    d.SetColour(hs.players[b.MyId()].colour);
+    d.SetName("Deedee");
+    b.SetColour(7);
+    Run({ &host, &b, &c, &d, &e }, 1500, [&]() { return hs.players[d.MyId()].name == "Deedee" && hs.players[b.MyId()].colour == 7 && b.Me().colour == 7; });
+    colours.clear();
+    for (const OrgPlayer &p : hs.players) if (p.present) colours.insert(p.colour);
+    CHECK(hs.players[d.MyId()].name == "Deedee" && hs.players[b.MyId()].colour == 7 && colours.size() == 5, "a name and a colour can be changed; colours stay unique (asking for a taken one changes nothing)");
+    std::string why;
+    CHECK(!host.CanStart(&why) && why.find("waiting for") == 0, "no start while somebody is not ready");
+    b.SetReady(true); c.SetReady(true); d.SetReady(true); e.SetReady(true);
+    Run({ &host, &b, &c, &d, &e }, 1500, [&]() { return host.CanStart(); });
+    CHECK(host.CanStart(), "everybody ready: the host can start");
+    OrgSettings more = host.State().set;
+    more.scrap = 200; more.rounds = 6;
+    host.SetSettings(more);
+    Run({ &host, &b, &c, &d, &e }, 1500, [&]() { return b.State().set.scrap == 200 && !b.Me().ready; });
+    CHECK(b.State().set.scrap == 200 && b.State().set.rounds == 6 && !b.Me().ready && !host.CanStart(), "a changed setting reaches everybody and takes their READY back");
+    CHECK(!b.SetSettings(more) && !b.Kick(2, "") && !b.Start(Pool(20), 1), "a player who is not the host cannot change settings, kick or start");
+
+    // Kick.
+    CHECK(host.Kick(e.MyId(), ""), "the host kicks player 4");
+    Run({ &host, &b, &c, &d, &e }, 1500, [&]() { return !e.Problem().empty() && b.State().Count() == 4; });
+    CHECK(e.GetRole() == Organiser::Role::None && e.Problem().find("removed you") != std::string::npos && b.State().Count() == 4, "it is out, with the reason, and the others see four players");
+
+    // Start: the draft.
+    b.SetReady(true); c.SetReady(true); d.SetReady(true);
+    Run(all, 1500, [&]() { return host.CanStart(); });
+    std::vector<OrgOffer> pool = Pool(20);
+    CHECK(host.Start(pool, 4242), "the host starts the game");
+    Run(all, 1500, [&]() { return d.State().phase == OrgPhase::Draft && d.Me().offers.size() == 3 && b.Me().offers.size() == 3 && c.Me().offers.size() == 3; });
+    std::set<std::string> offered;
+    for (const OrgPlayer &p : d.State().players) if (p.present) for (const OrgOffer &o : p.offers) offered.insert(o.ship);
+    CHECK(d.State().phase == OrgPhase::Draft && offered.size() == 12, "everybody is offered three ships, twelve different ones, and everybody sees all offers");
+    Organiser late;
+    late.Join("127.0.0.1", PORT, Who("Late", 1, hello));
+    Run({ &host, &late }, 3000, [&]() { return !late.Problem().empty(); });
+    CHECK(late.Problem() == "the game has already started", "nobody new gets in once the game has started");
+    CHECK(!b.PickShip(7), "a pick outside the offer is not taken");
+    // Everybody takes a different place of their offer.
+    host.PickShip(0); b.PickShip(1); c.PickShip(2);
+    Run(all, 1500, [&]() { return d.State().players[c.MyId()].pick == 2; });
+    CHECK(d.State().phase == OrgPhase::Draft && d.State().players[0].pick == 0 && d.State().players[b.MyId()].pick == 1, "picks are seen by everybody; the draft waits for the last player");
+    auto expect = [&](const OrgPlayer &p) { std::vector<int32_t> v; for (const OrgOffer &o : p.offers) v.push_back(o.value); return OrgDraftScrap(200, p.offers[p.pick].value, v, 30); };
+    d.PickShip(1);
+    Run(all, 2000, [&]() { return d.State().phase == OrgPhase::Playing && b.State().phase == OrgPhase::Playing && c.State().phase == OrgPhase::Playing; });
+    CHECK(d.State().phase == OrgPhase::Playing && d.State().round.number == 1, "the last pick starts round 1");
+    bool scrapOk = true, different = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        const OrgPlayer &p = d.State().players[i];
+        if (p.scrap != expect(p) || p.ship != p.offers[p.pick].ship || p.shipValue != p.offers[p.pick].value) scrapOk = false;
+        if (p.scrap != 200) different = true;
+    }
+    CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the average of their three), on every copy");
+
+    // The pairings and the fight links the organiser asks for.
+    const OrgRound &rd = d.State().round;
+    std::set<int> paired;
+    for (const OrgPairing &p : rd.pairings) { paired.insert(p.a); paired.insert(p.b); }
+    CHECK(rd.pairings.size() == 2 && paired.size() == 4 && rd.pairings[0].host == rd.pairings[0].a, "two pairs of the four, each with a fight host");
+    // Each pair makes its link: the fight host listens (two of them on one PC: the second takes the next port), tells the organiser, the guest is told where.
+    std::ofstream("org_data.bin") << "same data for everybody";
+    Organiser *org[4] = { &host, &b, &c, &d };
+    Session sess[4];
+    std::vector<Session *> sp;
+    for (int i = 0; i < 4; ++i)
+    {
+        Config cfg;
+        cfg.mode = Config::Mode::Lobby;
+        cfg.port = 27320;
+        cfg.lobbyPort = PORT;
+        cfg.dataFile = "org_data.bin";
+        cfg.logFile = "org_test_log.txt";
+        sess[i].Start(cfg, "1.23.2 test");
+        sp.push_back(&sess[i]);
+    }
+    Run(all, 3000, [&]() { for (Session &s : sess) if (!s.Hashed()) return false; return true; }, sp);
+    CHECK(sess[0].GetPhase() == Session::Phase::Idle && sess[3].GetPhase() == Session::Phase::Idle, "mode=lobby: a session reads the game data and then waits (no link)");
+    bool started[4] = {};
+    auto drive = [&]() {
+        for (int i = 0; i < 4; ++i)
+        {
+            Organiser &o = *org[i];
+            const OrgPairing *p = o.State().PairingOf(o.MyId());
+            if (!p || p->b == ORG_NOBODY) continue;
+            int opp = o.State().OpponentOf(o.MyId());
+            if (p->host == o.MyId())
+            {
+                if (!started[i]) { started[i] = true; sess[i].StartLink(true, "", 27320, 8, o.State().gameId, o.MyId(), opp); }
+                if (sess[i].ListenPort() && p->hostPort != sess[i].ListenPort()) o.ReportListening(o.State().round.number, sess[i].ListenPort());
+            }
+            else if (!started[i] && p->hostPort)
+            {
+                started[i] = true;
+                sess[i].StartLink(false, o.FightAddress(*p), p->hostPort, 1, o.State().gameId, o.MyId(), opp);
+            }
+        }
+        for (Session &s : sess) if (!s.IsReady()) return false;
+        return true;
+    };
+    bool linked = Run(all, 8000, drive, sp);
+    CHECK(linked, "both pairs have their fight link up (two fight hosts on one PC, two ports)");
+    bool roles = true, ports = true;
+    std::set<int> listenPorts;
+    for (int i = 0; i < 4; ++i)
+    {
+        const OrgPairing *p = org[i]->State().PairingOf(org[i]->MyId());
+        if (!p) { roles = false; continue; }
+        if (sess[i].IsHost() != (p->host == org[i]->MyId())) roles = false;
+        if (sess[i].IsHost()) listenPorts.insert(sess[i].ListenPort());
+        if (p->hostPort == 0) ports = false;
+    }
+    CHECK(roles, "in each pair the player the organiser named hosts the fight");
+    CHECK(ports && listenPorts.size() == 2 && !listenPorts.count(PORT), "the two fights listen on two different ports, neither the organiser's");
+    // A link only joins the pair it is for.
+    {
+        Session stray;
+        Config cfg;
+        cfg.mode = Config::Mode::Lobby; cfg.port = 27320; cfg.lobbyPort = PORT; cfg.dataFile = "org_data.bin"; cfg.logFile = "org_test_log.txt";
+        stray.Start(cfg, "1.23.2 test");
+        Run({}, 2000, [&]() { return stray.Hashed(); }, { &stray });
+        // (the fight hosts are busy with their opponents; a third copy that calls the organiser's own game with a wrong id is what the handshake stops)
+        HelloInfo mineH = sess[0].Mine(), other = sess[0].Mine();
+        other.orgGame = mineH.orgGame + 2;
+        CHECK(CheckCompatible(mineH, other) == "the other player is in a different game", "a fight link's handshake refuses a player of another game");
+        other.orgGame = 0;
+        CHECK(!CheckCompatible(mineH, other).empty(), "... and a copy that is in no game");
+        stray.Stop("test");
+    }
+
+    // Results.
+    const OrgPairing p0 = host.State().round.pairings[0], p1 = host.State().round.pairings[1];
+    org[p0.a]->ReportResult(1, p0.a);
+    org[p0.b]->ReportResult(1, p0.a); // (both fighters report; the same winner)
+    Run(all, 1500, [&]() { return d.State().round.pairings[0].done; }, sp);
+    CHECK(d.State().round.pairings[0].done && d.State().round.pairings[0].winner == p0.a && d.State().phase == OrgPhase::Playing, "a fight's result reaches everybody; the round waits for the other fight");
+    org[p1.b]->ReportResult(1, p1.b);
+    Run(all, 1500, [&]() { return d.State().phase == OrgPhase::Results; }, sp);
+    const OrgState &ds = d.State();
+    CHECK(ds.phase == OrgPhase::Results && ds.players[p0.a].wins == 1 && ds.players[p0.a].winStreak == 1 && ds.players[p0.b].losses == 1 && ds.players[p0.b].lossStreak == 1 && ds.players[p1.b].wins == 1 && ds.players[p1.a].losses == 1,
+          "both fights reported: the round is over, wins / losses / streaks are counted once per fight");
+
+    // A player whose line to the organiser drops in a running game keeps its place and comes back.
+    for (Session &s : sess) s.Park("test over");
+    CHECK(sess[1].GetPhase() == Session::Phase::Idle && sess[1].ListenPort() == 0, "after the fights the links are closed again");
+    int cid = c.MyId();
+    c.DebugCutLine();
+    Run(all, 4000, [&]() { return !host.State().players[cid].connected; });
+    bool keptPlace = host.State().players[cid].present && !host.State().players[cid].connected;
+    Run(all, 6000, [&]() { return host.State().players[cid].connected && c.State().phase == OrgPhase::Results; });
+    CHECK(keptPlace && host.State().players[cid].connected && c.MyId() == cid, "a dropped line in a running game: the place is kept and the player gets it back");
+
+    // Back to the lobby; then the host leaves.
+    CHECK(host.BackToLobby(), "the host takes everybody back to the lobby");
+    Run(all, 1500, [&]() { return d.State().phase == OrgPhase::Lobby; });
+    CHECK(d.State().phase == OrgPhase::Lobby && d.State().Count() == 4 && d.Me().offers.empty() && !d.Me().ready, "everybody is back in the lobby, un-ready, the draft forgotten");
+    // The shop's messages ride the organiser link both ways.
+    std::vector<uint8_t> shop = { 22, 1, 2, 3 }, got;
+    int from = -1;
+    b.SendLobby(shop);
+    Run(all, 1000, [&]() { return host.PopLobby(got, from); });
+    CHECK(got == shop && from == b.MyId(), "a player's shop message reaches the organiser with who sent it");
+    got.clear();
+    host.SendLobby(shop, d.MyId());
+    bool dGot = Run(all, 1000, [&]() { return d.PopLobby(got, from); });
+    std::vector<uint8_t> none;
+    CHECK(dGot && got == shop && !b.PopLobby(none, from), "the organiser's message to one player reaches that player only");
+    host.Leave("test over");
+    Run(all, 2000, [&]() { return !b.InGame() && !c.InGame() && !d.InGame(); });
+    CHECK(!b.InGame() && b.Problem().find("the host closed the game") == 0, "the host leaves: everybody is told the game is closed");
+    list.Stop();
+    bool logged = false;
+    for (const std::string &l : lines) if (l.find("draft: player 0") != std::string::npos && l.find("starting scrap") != std::string::npos) logged = true;
+    CHECK(logged, "the organiser's log says what each player was offered, took and starts with");
+}
+
+static void TestTwoPlayers()
+{
+    std::printf("a game of two, no draft\n");
+    Organiser host, guest;
+    HelloInfo hello = MakeHello();
+    OrgSettings set;
+    set.slots = 2; set.draft = 0; set.scrap = 120;
+    host.Host(PORT + 2, Who("A", 0, hello), set, "duel");
+    guest.Join("127.0.0.1", PORT + 2, Who("B", 0, hello));
+    std::vector<Organiser *> both = { &host, &guest };
+    Run(both, 3000, [&]() { return guest.InGame() && guest.State().Count() == 2; });
+    guest.SetReady(true);
+    Run(both, 1500, [&]() { return host.CanStart(); });
+    CHECK(host.Start({}, 1), "two players, draft off: start");
+    Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Playing; });
+    const OrgState &s = guest.State();
+    CHECK(s.phase == OrgPhase::Playing && s.round.pairings.size() == 1 && s.round.pairings[0].a == 0 && s.round.pairings[0].b == 1 && s.round.pairings[0].host == 0, "straight to round 1: player 0 against player 1, the organiser hosts the fight");
+    CHECK(s.players[0].scrap == 120 && s.players[1].scrap == 120, "no draft: both start with the host's scrap figure");
+    // The guest leaves in the lobby of a later game: its slot is free again.
+    host.ReportResult(1, 0);
+    Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Results; });
+    host.BackToLobby();
+    Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Lobby; });
+    guest.Leave("bye");
+    Run(both, 1500, [&]() { return host.State().Count() == 1; });
+    CHECK(host.State().Count() == 1 && !host.State().players[1].present, "a player who leaves the lobby frees its slot");
+}
+
+int main()
+{
+    TestColours();
+    TestDraftMaths();
+    TestShipValue();
+    TestStateRoundTrip();
+    TestGame();
+    TestTwoPlayers();
+    std::printf(failures ? "\n%d FAILED\n" : "\nall organiser tests passed\n", failures);
+    return failures ? 1 : 0;
+}

@@ -52,6 +52,7 @@ Config Config::Load(const std::string &path, std::string *problem)
             else if (v == "off") c.mode = Mode::Off;
             else if (v == "relay") c.mode = Mode::Relay;
             else if (v == "steam") c.mode = Mode::Steam;
+            else if (v == "lobby" || v == "menu") c.mode = Mode::Lobby;
             else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": unknown mode '" + val + "'";
         }
         else if (key == "ip" || key == "peer_ip" || key == "host_ip") c.peerIp = val;
@@ -61,6 +62,17 @@ Config Config::Load(const std::string &path, std::string *problem)
             if (p > 0 && p < 65536) c.port = (uint16_t)p;
             else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": bad port";
         }
+        else if (key == "lobby_port")
+        {
+            int p = std::atoi(val.c_str());
+            if (p > 0 && p < 65536) c.lobbyPort = (uint16_t)p;
+            else if (problem) *problem = "pvp_config.txt line " + std::to_string(lineNo) + ": bad lobby_port";
+        }
+        else if (key == "slots") c.lobbySlots = std::max(2, std::min(8, std::atoi(val.c_str())));
+        else if (key == "rounds") c.lobbyRounds = std::max(1, std::min(99, std::atoi(val.c_str())));
+        else if (key == "scrap_floor") c.scrapFloor = std::max(0, std::min(2000, std::atoi(val.c_str())));
+        else if (key == "draft") c.draftShips = std::max(0, std::min(3, std::atoi(val.c_str())));
+        else if (key == "game_name") c.gameName = val.substr(0, 24);
         else if (key == "relay")
         {
             size_t colon = val.rfind(':');
@@ -223,14 +235,33 @@ void Session::BeginSearch()
     lastPingMs = -1;
     phaseStartMs = NowMs();
 
+    if (cfg.mode == Config::Mode::Lobby)
+    {
+        // Nothing to look for until the organiser pairs us (StartLink).
+        transport.Close();
+        phase = Phase::Idle;
+        detail.clear();
+        return;
+    }
+
     // In the middle of a fight the parts are kept: its host waits to be
     // called, its guest calls.
     if (cfg.mode == Config::Mode::Host || (cfg.mode == Config::Mode::Auto && mine.resumeRole == 1))
     {
-        if (transport.Listen(cfg.port))
+        // (once a port has been taken the same one is asked for again: the guest was told it)
+        bool ok = false;
+        for (int k = 0; k < (listenPort ? 1 : std::max(1, portTries)) && !ok; ++k)
+        {
+            uint16_t p = listenPort ? listenPort : (uint16_t)(cfg.port + k);
+            if (portTries > 1 && !listenPort && p == cfg.LobbyPort()) continue; // (the organiser's own)
+            ok = transport.Listen(p);
+            if (ok) listenPort = p;
+        }
+        if (ok)
         {
             phase = Phase::WaitingForPeer;
             detail.clear();
+            if (portTries > 1) LogLine("fight link: listening on port " + std::to_string(listenPort));
         }
         else
         {
@@ -268,6 +299,7 @@ void Session::Tick()
     {
     case Phase::Off:
     case Phase::Rejected:
+    case Phase::Idle:
         return;
 
     case Phase::HashingData:
@@ -415,6 +447,8 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
         HelloInfo theirs;
         bool decoded = DecodeHello(r, theirs);
         std::string reason = decoded ? CheckCompatible(mine, theirs) : "malformed handshake";
+        if (reason.empty() && mine.orgGame && expectPeer >= 0 && theirs.orgPlayer != expectPeer + 1)
+            reason = "not the opponent the organiser paired this player with (player " + std::to_string((int)theirs.orgPlayer - 1) + " called, player " + std::to_string(expectPeer) + " is expected)";
         Log("RECV", frame, "hs=" + theirs.hyperspaceVersion + " pvp=" + theirs.pvpVersion);
         Send(Writer(MsgType::HelloResult).U8(reason.empty() ? 1 : 0).Str(reason).Data());
         if (!reason.empty())
@@ -521,6 +555,63 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
     }
 }
 
+void Session::StartLink(bool host, const std::string &ip, uint16_t port, int tries, uint32_t game, int me, int peer)
+{
+    if (phase == Phase::Off) return;
+    if (transport.GetState() == Transport::State::Connected)
+    {
+        Send(Writer(MsgType::Bye).Str("next fight").Data());
+        transport.Poll();
+    }
+    transport.Close();
+    opponentArenaShip.clear();
+    lastOpponentShip.clear();
+    gameInbox.clear();
+    peerLeft = false;
+    resumed = false;
+    mine.resumeRole = 0;
+    mine.resumeFight = 0;
+    mine.orgGame = game;
+    mine.orgPlayer = (uint8_t)(me + 1);
+    expectPeer = peer;
+    cfg.mode = host ? Config::Mode::Host : Config::Mode::Join;
+    cfg.peerIp = ip;
+    cfg.port = port;
+    portTries = host ? std::max(1, tries) : 1;
+    listenPort = 0;
+    LogLine(std::string("fight link: game ") + std::to_string(game) + ", we are player " + std::to_string(me) + " and " + (host ? "HOST the fight against player " + std::to_string(peer) + " (port " + std::to_string(port) + (tries > 1 ? " or one of the next" : "") + ")"
+                                                                                                                        : "JOIN player " + std::to_string(peer) + " at " + ip + ":" + std::to_string(port)));
+    // (still reading the game data: the search begins when that is done)
+    if (phase != Phase::HashingData) BeginSearch();
+}
+
+void Session::Park(const std::string &why)
+{
+    if (phase == Phase::Off) return;
+    bool had = phase != Phase::Idle && phase != Phase::HashingData;
+    if (transport.GetState() == Transport::State::Connected)
+    {
+        Send(Writer(MsgType::Bye).Str(why).Data());
+        transport.Poll();
+    }
+    transport.Close();
+    opponentArenaShip.clear();
+    lastOpponentShip.clear();
+    myArenaShip.clear();
+    gameInbox.clear();
+    mine.resumeRole = 0;
+    mine.resumeFight = 0;
+    mine.orgGame = 0;
+    mine.orgPlayer = 0;
+    expectPeer = -1;
+    listenPort = 0;
+    portTries = 1;
+    resumed = peerLeft = false;
+    cfg.mode = Config::Mode::Lobby;
+    if (had) LogLine("fight link: closed (" + why + ")");
+    if (phase != Phase::HashingData) { phase = Phase::Idle; detail.clear(); }
+}
+
 void Session::SetFight(uint8_t role, uint32_t fightId)
 {
     if (mine.resumeRole == role && mine.resumeFight == fightId) return;
@@ -610,12 +701,13 @@ std::string Session::StatusText() const
     switch (phase)
     {
     case Phase::Off: return std::string();
+    case Phase::Idle: return std::string();
     case Phase::HashingData: return "PvP: checking game data...";
     case Phase::Searching:
         if (cfg.mode == Config::Mode::Relay || cfg.mode == Config::Mode::Steam)
             return "PvP: waiting for " + (transport.WaitingFor().empty() ? std::string("the opponent") : transport.WaitingFor()) + "...";
         return "PvP: looking for opponent at " + where + "...";
-    case Phase::WaitingForPeer: return "PvP: hosting on port " + std::to_string(cfg.port) + ", waiting for opponent...";
+    case Phase::WaitingForPeer: return "PvP: hosting on port " + std::to_string(listenPort ? listenPort : cfg.port) + ", waiting for opponent...";
     case Phase::Handshaking: return "PvP: connected to " + transport.PeerAddress() + ", verifying...";
     case Phase::Ready:
     {

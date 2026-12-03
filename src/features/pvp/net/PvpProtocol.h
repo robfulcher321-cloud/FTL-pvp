@@ -21,8 +21,8 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 25;
-static const char *const PVP_MOD_VERSION = "0.13.0";
+static const uint16_t PROTOCOL_VERSION = 26;
+static const char *const PVP_MOD_VERSION = "0.14.0";
 
 enum class MsgType : uint8_t
 {
@@ -146,6 +146,11 @@ struct HelloInfo
     // them happened to connect / listen this time.
     uint8_t resumeRole = 0;
     uint32_t resumeFight = 0;
+    // A fight inside an organised game (0.14, protocol 26; PvpOrganiser.h):
+    // the game's number and this player's id in it + 1 (0 = not in one), so
+    // a fight link only ever joins the two players the organiser paired.
+    uint32_t orgGame = 0;
+    uint8_t orgPlayer = 0;
 };
 
 std::vector<uint8_t> EncodeHello(const HelloInfo &h);

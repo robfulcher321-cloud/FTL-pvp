@@ -1,0 +1,1104 @@
+// FTL PvP - the organiser (0.14). See PvpOrganiser.h.
+
+#include "PvpOrganiser.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+
+namespace pvp
+{
+
+// ---------------------------------------------------------------- colours
+
+// Told apart at a glance on FTL's dark backgrounds, and none close to the red
+// of an AI enemy's crew (pvp/tests/organiser_test.cpp checks the distances).
+const OrgColour ORG_PALETTE[ORG_MAX_PLAYERS] = {
+    { 70, 140, 255, "Blue" },
+    { 60, 220, 90, "Green" },
+    { 255, 240, 90, "Yellow" },
+    { 255, 150, 30, "Orange" },
+    { 180, 100, 255, "Purple" },
+    { 50, 225, 225, "Cyan" },
+    { 255, 120, 205, "Pink" },
+    { 240, 240, 240, "White" },
+};
+const OrgColour ORG_AI_RED = { 235, 50, 40, "AI red" };
+
+uint8_t OrgAssignColour(uint8_t usedMask, uint8_t wanted)
+{
+    if (wanted < ORG_MAX_PLAYERS && !(usedMask & (1u << wanted))) return wanted;
+    for (uint8_t c = 0; c < ORG_MAX_PLAYERS; ++c)
+        if (!(usedMask & (1u << c))) return c;
+    return (uint8_t)(wanted % ORG_MAX_PLAYERS); // (more players than colours cannot happen: both are 8)
+}
+
+const char *OrgPhaseName(OrgPhase p)
+{
+    switch (p)
+    {
+    case OrgPhase::Lobby: return "lobby";
+    case OrgPhase::Draft: return "draft";
+    case OrgPhase::Playing: return "playing";
+    case OrgPhase::Results: return "results";
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------- state
+
+const OrgPairing *OrgState::PairingOf(int id) const
+{
+    if (id < 0) return nullptr;
+    for (const OrgPairing &p : round.pairings)
+        if (p.a == id || p.b == id) return &p;
+    return nullptr;
+}
+
+int OrgState::OpponentOf(int id) const
+{
+    const OrgPairing *p = PairingOf(id);
+    if (!p || p->b == ORG_NOBODY) return -1;
+    return p->a == id ? p->b : p->a;
+}
+
+static void WriteBytes(Writer &w, const std::vector<uint8_t> &b)
+{
+    w.Str(std::string(b.begin(), b.end()));
+}
+
+void OrgWriteState(Writer &w, const OrgState &s)
+{
+    w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
+    w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
+    w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8((uint8_t)s.round.pairings.size());
+    for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0);
+    uint8_t mask = 0;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (s.players[i].present) mask |= (uint8_t)(1u << i);
+    w.U8(mask);
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        const OrgPlayer &p = s.players[i];
+        if (!p.present) continue;
+        w.Str(p.name).U8(p.colour).U8((uint8_t)((p.ready ? 1 : 0) | (p.connected ? 2 : 0) | (p.eliminated ? 4 : 0)));
+        w.U8((uint8_t)p.offers.size());
+        for (const OrgOffer &o : p.offers) w.Str(o.ship).Str(o.name).I32(o.value);
+        w.U8((uint8_t)p.pick).Str(p.ship).I32(p.shipValue).I32(p.scrap);
+        w.I32(p.metaHp).U16(p.wins).U16(p.losses).U16(p.winStreak).U16(p.lossStreak).U32(p.shopSeed).U16(p.rerolls);
+        WriteBytes(w, p.loadout);
+    }
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+        for (int k = i + 1; k < ORG_MAX_PLAYERS; ++k) w.U8(s.met[i][k]);
+}
+
+bool OrgReadState(Reader &r, OrgState &s)
+{
+    s = OrgState();
+    s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
+    s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
+    s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32();
+    int n = r.U8();
+    for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
+    {
+        OrgPairing p;
+        p.a = r.U8(); p.b = r.U8(); p.host = r.U8(); p.hostAddr = r.Str(); p.hostPort = r.U16(); p.winner = r.U8(); p.done = r.U8() != 0;
+        s.round.pairings.push_back(p);
+    }
+    uint8_t mask = r.U8();
+    for (int i = 0; i < ORG_MAX_PLAYERS && r.Ok(); ++i)
+    {
+        if (!(mask & (1u << i))) continue;
+        OrgPlayer &p = s.players[i];
+        p.present = true;
+        p.name = r.Str(); p.colour = (uint8_t)(r.U8() % ORG_MAX_PLAYERS);
+        uint8_t flags = r.U8();
+        p.ready = (flags & 1) != 0; p.connected = (flags & 2) != 0; p.eliminated = (flags & 4) != 0;
+        int offers = r.U8();
+        for (int k = 0; k < offers && r.Ok() && k < 8; ++k) { OrgOffer o; o.ship = r.Str(); o.name = r.Str(); o.value = r.I32(); p.offers.push_back(o); }
+        p.pick = (int8_t)r.U8(); p.ship = r.Str(); p.shipValue = r.I32(); p.scrap = r.I32();
+        p.metaHp = r.I32(); p.wins = r.U16(); p.losses = r.U16(); p.winStreak = r.U16(); p.lossStreak = r.U16(); p.shopSeed = r.U32(); p.rerolls = r.U16();
+        std::string lo = r.Str();
+        p.loadout.assign(lo.begin(), lo.end());
+    }
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+        for (int k = i + 1; k < ORG_MAX_PLAYERS; ++k) s.met[i][k] = s.met[k][i] = r.U8();
+    return r.Ok();
+}
+
+// ---------------------------------------------------------------- draft, scrap, pairings
+
+namespace
+{
+    struct Rng
+    {
+        uint32_t s;
+        explicit Rng(uint32_t seed) : s(seed ? seed : 0x9E3779B9u) { for (int i = 0; i < 8; ++i) Next(); }
+        uint32_t Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+        int Below(int n) { return n > 0 ? (int)(Next() % (uint32_t)n) : 0; }
+    };
+    template <class T> void Shuffle(std::vector<T> &v, Rng &rng)
+    {
+        for (int i = (int)v.size() - 1; i > 0; --i) std::swap(v[i], v[rng.Below(i + 1)]);
+    }
+    bool Loopback(const std::string &a) { return a.compare(0, 4, "127.") == 0; }
+}
+
+std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, uint32_t seed)
+{
+    std::vector<std::vector<int>> out((size_t)std::max(0, players));
+    if (poolSize <= 0 || per <= 0) return out;
+    Rng rng(seed);
+    std::vector<int> all;
+    for (int i = 0; i < poolSize; ++i) all.push_back(i);
+    Shuffle(all, rng);
+    if (poolSize >= players * per)
+    {
+        // One shuffled deck dealt out: nobody is offered a ship somebody else is.
+        for (int p = 0; p < players; ++p) out[p].assign(all.begin() + p * per, all.begin() + (p + 1) * per);
+        return out;
+    }
+    // Too few ships for that: each player's offer has no ship twice, and the
+    // deck is run through before a ship comes round again.
+    size_t at = 0;
+    for (int p = 0; p < players; ++p)
+        for (int k = 0; k < per && k < poolSize; ++k)
+        {
+            for (int guard = 0; guard < poolSize; ++guard)
+            {
+                int c = all[at++ % all.size()];
+                if (std::find(out[p].begin(), out[p].end(), c) == out[p].end()) { out[p].push_back(c); break; }
+            }
+        }
+    return out;
+}
+
+int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offered, int32_t floor)
+{
+    if (offered.empty()) return std::max(floor, setting);
+    long long sum = 0;
+    for (int32_t v : offered) sum += v;
+    long long n = (long long)offered.size();
+    long long avg = (sum >= 0 ? sum + n / 2 : sum - n / 2) / n; // rounded
+    long long scrap = (long long)setting - ((long long)pickedValue - avg);
+    return (int32_t)std::max<long long>(floor, scrap);
+}
+
+std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &idsIn, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed)
+{
+    std::vector<OrgPairing> best;
+    long bestCost = -1;
+    Rng rng(seed);
+    for (int attempt = 0; attempt < 40; ++attempt)
+    {
+        std::vector<int> ids = idsIn;
+        Shuffle(ids, rng);
+        std::vector<OrgPairing> pairs;
+        long cost = 0;
+        for (size_t i = 0; i + 1 < ids.size(); i += 2)
+        {
+            OrgPairing p;
+            p.a = (uint8_t)std::min(ids[i], ids[i + 1]);
+            p.b = (uint8_t)std::max(ids[i], ids[i + 1]);
+            p.host = p.a; // (the organiser is id 0, so it hosts whenever it is one of the two)
+            cost += (long)met[p.a][p.b] * met[p.a][p.b];
+            pairs.push_back(p);
+        }
+        if (ids.size() % 2 == 1) { OrgPairing p; p.a = (uint8_t)ids.back(); pairs.push_back(p); }
+        if (bestCost < 0 || cost < bestCost) { bestCost = cost; best = pairs; }
+        if (cost == 0) break;
+    }
+    return best;
+}
+
+// ---------------------------------------------------------------- finding games
+
+namespace
+{
+    const uint32_t ASK_MAGIC = 0x51565046;    // "FPVQ"
+    const uint32_t ANSWER_MAGIC = 0x41565046; // "FPVA"
+
+    std::vector<uint8_t> Datagram(uint32_t magic)
+    {
+        std::vector<uint8_t> d;
+        for (int i = 0; i < 4; ++i) d.push_back((uint8_t)(magic >> (8 * i)));
+        d.push_back((uint8_t)ORG_PROTOCOL_VERSION);
+        d.push_back((uint8_t)(ORG_PROTOCOL_VERSION >> 8));
+        return d;
+    }
+    // A datagram as a Reader sees it: the first byte is skipped as the "type".
+    bool IsDatagram(const std::vector<uint8_t> &d, uint32_t magic)
+    {
+        if (d.size() < 6) return false;
+        uint32_t m = 0;
+        for (int i = 0; i < 4; ++i) m |= (uint32_t)d[i] << (8 * i);
+        return m == magic && (d[4] | (d[5] << 8)) == ORG_PROTOCOL_VERSION;
+    }
+}
+
+bool LanGameList::Start()
+{
+    Stop();
+    problem.clear();
+    // A broadcast to 255.255.255.255 leaves by ONE network (Windows: the one
+    // with the best metric, which is rarely the ZeroTier one). So: one socket
+    // bound to each of this PC's addresses, each sending its own broadcast,
+    // plus one unbound socket for the default network and this PC itself.
+    std::vector<std::string> addrs = UdpSocket::LocalAddresses();
+    addrs.insert(addrs.begin(), std::string());
+    for (const std::string &a : addrs)
+    {
+        std::unique_ptr<UdpSocket> s(new UdpSocket());
+        if (s->Open(0, a)) { socks.push_back(std::move(s)); sockAddr.push_back(a); }
+        else if (a.empty()) problem = s->LastError();
+    }
+    if (socks.empty()) { if (problem.empty()) problem = "no network socket could be opened"; return false; }
+    lastAsk = 0;
+    return true;
+}
+
+void LanGameList::Stop()
+{
+    socks.clear();
+    sockAddr.clear();
+    games.clear();
+    asked.clear();
+}
+
+void LanGameList::Ask()
+{
+    std::vector<uint8_t> q = Datagram(ASK_MAGIC);
+    asked.clear();
+    for (size_t i = 0; i < socks.size(); ++i)
+    {
+        std::vector<std::string> to;
+        to.push_back("255.255.255.255");
+        if (sockAddr[i].empty()) to.push_back("127.0.0.1"); // a game hosted by another copy on this PC
+        else
+        {
+            // The network's own broadcast address, taking it for a /24 (the usual
+            // home and ZeroTier size); 255.255.255.255 above covers the others.
+            size_t dot = sockAddr[i].rfind('.');
+            if (dot != std::string::npos) to.push_back(sockAddr[i].substr(0, dot) + ".255");
+        }
+        for (const std::string &t : to)
+            if (socks[i]->SendTo(t, port, q)) asked.push_back((sockAddr[i].empty() ? std::string("any") : sockAddr[i]) + " -> " + t);
+    }
+}
+
+void LanGameList::Poll()
+{
+    if (socks.empty()) return;
+    uint64_t now = NowMs();
+    if (!lastAsk || now - lastAsk >= 1000) { lastAsk = now; Ask(); }
+    for (auto &s : socks)
+    {
+        std::vector<uint8_t> d;
+        std::string ip;
+        uint16_t fromPort = 0;
+        while (s->Recv(d, ip, fromPort))
+        {
+            if (!IsDatagram(d, ANSWER_MAGIC)) continue;
+            std::vector<uint8_t> body(d.begin() + 5, d.end()); // (Reader takes the first byte as a type)
+            Reader r(body);
+            r.U8();
+            GameAd ad;
+            ad.protocol = r.U16(); ad.pvpVersion = r.Str(); ad.gameId = r.U32(); ad.port = r.U16(); ad.name = r.Str(); ad.hostName = r.Str();
+            ad.players = r.U8(); ad.slots = r.U8(); ad.phase = (OrgPhase)r.U8();
+            if (!r.Ok()) continue;
+            ad.address = ip;
+            ad.seenMs = now;
+            ad.source = "lan";
+            bool known = false;
+            for (GameAd &g : games)
+                if (g.gameId == ad.gameId)
+                {
+                    // (the same game heard over two networks: keep the first address that answered, unless that was this PC's loopback)
+                    std::string keep = g.address;
+                    g = ad;
+                    if (!Loopback(keep) || Loopback(ad.address)) g.address = keep;
+                    known = true;
+                }
+            if (!known) games.push_back(ad);
+        }
+    }
+    // A game that stopped answering is gone.
+    games.erase(std::remove_if(games.begin(), games.end(), [now](const GameAd &g) { return now - g.seenMs > 4000; }), games.end());
+}
+
+// ---------------------------------------------------------------- the organiser
+
+static const uint64_t ORG_PING_MS = 1000, ORG_SILENCE_MS = 12000, ORG_JOIN_MS = 8000, ORG_REJOIN_MS = 60000;
+
+Organiser::Organiser() {}
+Organiser::~Organiser() { Leave("shutdown"); }
+
+void Organiser::Reset()
+{
+    peers.clear();
+    listener.Close();
+    announce.Close();
+    link.Close();
+    role = Role::None;
+    myId = -1;
+    state = OrgState();
+    sentJoin = false;
+    pingMs = -1;
+    lobbyIn.clear();
+    Changed();
+}
+
+bool Organiser::Host(uint16_t p, const Identity &id, const OrgSettings &set, const std::string &gameName)
+{
+    Leave("hosting a new game");
+    problem.clear();
+    if (!listener.Listen(p)) { problem = "can't host: " + listener.LastError(); Log(problem); return false; }
+    if (!announce.Open(p)) Log("the game will not show in the list of games (" + announce.LastError() + "); it can still be joined by address");
+    role = Role::Host;
+    me = id;
+    port = p;
+    myId = 0;
+    seed = (uint32_t)(NowMs() * 2654435761u) ^ (uint32_t)std::rand();
+    state = OrgState();
+    state.gameId = seed | 1u;
+    state.set = set;
+    state.set.slots = (uint8_t)std::max(2, std::min<int>(ORG_MAX_PLAYERS, set.slots));
+    OrgPlayer &h = state.players[0];
+    h.present = h.connected = true;
+    h.name = id.name.empty() ? "Host" : id.name;
+    h.colour = OrgAssignColour(0, id.wantColour);
+    h.address = "127.0.0.1";
+    state.gameName = gameName.empty() ? h.name + "'s game" : gameName;
+    wantName = h.name; wantColour = h.colour; wantReady = false;
+    Changed();
+    Log("hosting game " + std::to_string(state.gameId) + " '" + state.gameName + "' on port " + std::to_string(p) + ", " + std::to_string(state.set.slots) + " slots, organiser protocol " + std::to_string(ORG_PROTOCOL_VERSION));
+    return true;
+}
+
+bool Organiser::Join(const std::string &address, uint16_t p, const Identity &id)
+{
+    Leave("joining another game");
+    problem.clear();
+    if (!link.Connect(address, p) && link.GetState() == Transport::State::Failed) { problem = "can't join " + address + ": " + link.LastError(); Log(problem); return false; }
+    role = Role::Client;
+    me = id;
+    hostAddress = address;
+    port = p;
+    myId = -1;
+    sentJoin = false;
+    since = heard = NowMs();
+    wantName = id.name; wantColour = id.wantColour; wantReady = false;
+    Changed();
+    Log("joining the game at " + address + ":" + std::to_string(p));
+    return true;
+}
+
+void Organiser::Leave(const std::string &why)
+{
+    if (role == Role::None) return;
+    if (role == Role::Host)
+    {
+        for (auto &p : peers)
+            if (p->link.GetState() == Transport::State::Connected)
+            {
+                p->link.SendFrame(Writer((MsgType)OrgMsg::Refuse).Str("the host closed the game (" + why + ")").Data());
+                p->link.Poll();
+            }
+    }
+    else if (link.GetState() == Transport::State::Connected)
+    {
+        link.SendFrame(Writer((MsgType)OrgMsg::Leave).Str(why).Data());
+        link.Poll();
+    }
+    Log(std::string(role == Role::Host ? "game closed" : "left the game") + " (" + why + ")");
+    Reset();
+}
+
+void Organiser::DebugCutLine()
+{
+    if (role == Role::Client) link.Close();
+}
+
+Organiser::Peer *Organiser::PeerOf(int id)
+{
+    for (auto &p : peers) if (p->id == id) return p.get();
+    return nullptr;
+}
+
+uint8_t Organiser::UsedColours(int except) const
+{
+    uint8_t mask = 0;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+        if (i != except && state.players[i].present) mask |= (uint8_t)(1u << state.players[i].colour);
+    return mask;
+}
+
+static std::string CleanOrgName(const std::string &in)
+{
+    std::string out;
+    for (char c : in) if ((unsigned char)c >= 32 && (unsigned char)c < 127 && out.size() < 16) out += c;
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    size_t a = 0;
+    while (a < out.size() && out[a] == ' ') ++a;
+    return out.substr(a);
+}
+
+std::string Organiser::UniqueName(const std::string &wantIn, int except) const
+{
+    std::string want = CleanOrgName(wantIn);
+    if (want.empty()) want = except == 0 ? "Host" : "Player " + std::to_string(except + 1);
+    for (int n = 1; n < 20; ++n)
+    {
+        std::string name = n == 1 ? want : want.substr(0, 14) + " " + std::to_string(n);
+        bool taken = false;
+        for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+            if (i != except && state.players[i].present && state.players[i].name == name) taken = true;
+        if (!taken) return name;
+    }
+    return want;
+}
+
+void Organiser::Tick()
+{
+    uint64_t now = NowMs();
+    if (role == Role::Host) TickHost(now);
+    else if (role == Role::Client) TickClient(now);
+}
+
+// ---- host
+
+void Organiser::AnswerQueries()
+{
+    if (!announce.IsOpen()) return;
+    std::vector<uint8_t> d;
+    std::string ip;
+    uint16_t fromPort = 0;
+    for (int guard = 0; guard < 32 && announce.Recv(d, ip, fromPort); ++guard)
+    {
+        if (!IsDatagram(d, ASK_MAGIC)) continue;
+        std::vector<uint8_t> a = Datagram(ANSWER_MAGIC);
+        Writer w((MsgType)0);
+        w.U16(PROTOCOL_VERSION).Str(PVP_MOD_VERSION).U32(state.gameId).U16(port).Str(state.gameName).Str(state.players[0].name).U8((uint8_t)state.Count()).U8(state.set.slots).U8((uint8_t)state.phase);
+        a.insert(a.end(), w.Data().begin() + 1, w.Data().end());
+        announce.SendTo(ip, fromPort, a);
+    }
+}
+
+void Organiser::HostSendState(Peer &p)
+{
+    if (p.id < 0) return;
+    // The pairings as this player needs them: where its fight's host is reached FROM THERE.
+    OrgState s = state;
+    for (OrgPairing &pr : s.round.pairings)
+    {
+        if (pr.host == ORG_NOBODY || pr.host == 0) { pr.hostAddr.clear(); continue; } // (the organiser hosts: at the address this player joined)
+        const std::string &a = state.players[pr.host].address;
+        pr.hostAddr = (Loopback(a) && !Loopback(p.address)) ? std::string() : a; // (the fight host sits on the organiser's PC)
+    }
+    Writer w((MsgType)OrgMsg::State);
+    w.U8((uint8_t)p.id);
+    OrgWriteState(w, s);
+    p.link.SendFrame(w.Data());
+    p.sentRevision = revision;
+}
+
+void Organiser::HostDrop(Peer &p, const std::string &why)
+{
+    p.link.Close();
+    p.closing = true;
+    if (p.id < 0) return;
+    OrgPlayer &pl = state.players[p.id];
+    if (state.phase == OrgPhase::Lobby || state.phase == OrgPhase::Draft)
+    {
+        Log("player " + std::to_string(p.id) + " '" + pl.name + "' is out of the game (" + why + ")");
+        pl = OrgPlayer();
+        if (state.phase == OrgPhase::Draft)
+        {
+            // The draft goes on without it.
+            bool all = state.Count() >= 2;
+            for (const OrgPlayer &q : state.players) if (q.present && q.pick < 0) all = false;
+            if (state.Count() < 2) { Log("fewer than two players left: back to the lobby"); BackToLobby(); }
+            else if (all) HostBeginRound();
+        }
+    }
+    else
+    {
+        // In a round its fight has a link of its own; it keeps its place and can come back.
+        Log("player " + std::to_string(p.id) + " '" + pl.name + "' lost its line to the organiser (" + why + ") - its place is kept");
+        pl.connected = false;
+    }
+    p.id = -1;
+    Changed();
+}
+
+void Organiser::HostApplyMe(int id, const std::string &name, uint8_t colour, bool ready)
+{
+    OrgPlayer &pl = state.players[id];
+    if (!pl.present) return;
+    std::string n = UniqueName(name, id);
+    uint8_t c = OrgAssignColour(UsedColours(id), colour < ORG_MAX_PLAYERS ? colour : pl.colour);
+    if (state.phase != OrgPhase::Lobby) { n = pl.name; c = pl.colour; } // names and colours are fixed once the game runs
+    bool r = state.phase == OrgPhase::Lobby ? ready : pl.ready;
+    if (n == pl.name && c == pl.colour && r == pl.ready) return;
+    if (n != pl.name || c != pl.colour) Log("player " + std::to_string(id) + " is '" + n + "', colour " + ORG_PALETTE[c].name);
+    if (r != pl.ready) Log("player " + std::to_string(id) + " '" + n + "' " + (r ? "is READY" : "is not ready"));
+    pl.name = n; pl.colour = c; pl.ready = r;
+    Changed();
+}
+
+bool Organiser::HostPick(int id, uint32_t draftNo, int index, std::string *why)
+{
+    OrgPlayer &pl = state.players[id];
+    if (state.phase != OrgPhase::Draft || draftNo != state.draftNo) { if (why) *why = "no draft is on"; return false; }
+    if (!pl.present || index < 0 || index >= (int)pl.offers.size()) { if (why) *why = "not one of the ships offered"; return false; }
+    if (pl.pick >= 0) { if (why) *why = "already picked"; return false; }
+    pl.pick = (int8_t)index;
+    pl.ship = pl.offers[index].ship;
+    pl.shipValue = pl.offers[index].value;
+    std::vector<int32_t> values;
+    for (const OrgOffer &o : pl.offers) values.push_back(o.value);
+    pl.scrap = OrgDraftScrap(state.set.scrap, pl.shipValue, values, state.set.scrapFloor);
+    std::string offered;
+    for (const OrgOffer &o : pl.offers) offered += (offered.empty() ? "" : ", ") + o.ship + " " + std::to_string(o.value);
+    Log("draft: player " + std::to_string(id) + " '" + pl.name + "' takes " + pl.ship + " (value " + std::to_string(pl.shipValue) + "; offered " + offered + ") -> starting scrap " + std::to_string(pl.scrap) +
+        " (the host's figure is " + std::to_string(state.set.scrap) + ", floor " + std::to_string(state.set.scrapFloor) + ")");
+    Changed();
+    bool all = true;
+    for (const OrgPlayer &q : state.players) if (q.present && q.pick < 0) all = false;
+    if (all) HostBeginRound();
+    return true;
+}
+
+void Organiser::HostBeginRound()
+{
+    std::vector<int> ids;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+        if (state.players[i].present && !state.players[i].eliminated) ids.push_back(i);
+    state.round.number += 1;
+    state.round.kind = OrgRoundKind::PvP;
+    state.round.msLeft = -1;
+    state.round.pairings = OrgMakePairings(ids, state.met, seed + state.round.number * 7919u);
+    std::string text;
+    for (OrgPairing &p : state.round.pairings)
+    {
+        if (p.b == ORG_NOBODY) { text += (text.empty() ? "" : "; ") + std::string("player ") + std::to_string(p.a) + " has no opponent"; continue; }
+        ++state.met[p.a][p.b]; ++state.met[p.b][p.a];
+        p.hostAddr = p.host == 0 ? std::string() : state.players[p.host].address;
+        text += (text.empty() ? "" : "; ") + std::to_string(p.a) + " v " + std::to_string(p.b) + " (player " + std::to_string(p.host) + " hosts the fight)";
+    }
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        OrgPlayer &pl = state.players[i];
+        if (!pl.present) continue;
+        pl.shopSeed = seed + state.round.number * 104729u + (uint32_t)i * 15485863u;
+        pl.rerolls = 0;
+    }
+    state.phase = OrgPhase::Playing;
+    Log("round " + std::to_string(state.round.number) + ": " + text);
+    Changed();
+}
+
+void Organiser::HostListening(int id, uint32_t round, uint16_t fightPort)
+{
+    if (round != state.round.number) return;
+    for (OrgPairing &p : state.round.pairings)
+        if (p.host == id && p.b != ORG_NOBODY && p.hostPort != fightPort)
+        {
+            p.hostPort = fightPort;
+            Log("round " + std::to_string(round) + ": player " + std::to_string(id) + " hosts its fight on port " + std::to_string(fightPort));
+            Changed();
+        }
+}
+
+void Organiser::HostResult(int id, uint32_t round, uint8_t winner)
+{
+    if (round != state.round.number || state.phase != OrgPhase::Playing) return;
+    for (OrgPairing &p : state.round.pairings)
+    {
+        if (p.a != id && p.b != id) continue;
+        if (p.done) { if (p.winner != winner) Log("round " + std::to_string(round) + ": player " + std::to_string(id) + " reports winner " + std::to_string(winner) + ", but " + std::to_string(p.winner) + " is already recorded (the first report stands)"); return; }
+        if (winner != p.a && winner != p.b && winner != ORG_NOBODY) return;
+        p.done = true;
+        p.winner = winner;
+        for (uint8_t who : { p.a, p.b })
+        {
+            if (who == ORG_NOBODY || winner == ORG_NOBODY) continue;
+            OrgPlayer &pl = state.players[who];
+            if (who == winner) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
+            else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
+        }
+        Log("round " + std::to_string(round) + ": fight " + std::to_string(p.a) + " v " + std::to_string(p.b) + " - " + (winner == ORG_NOBODY ? std::string("no winner") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
+            " (reported by player " + std::to_string(id) + ")");
+        Changed();
+    }
+    bool all = true;
+    for (const OrgPairing &p : state.round.pairings) if (p.b != ORG_NOBODY && !p.done) all = false;
+    if (all)
+    {
+        state.phase = OrgPhase::Results;
+        for (OrgPlayer &pl : state.players) pl.ready = false;
+        Log("round " + std::to_string(round) + " is over");
+        Changed();
+    }
+}
+
+void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
+{
+    Reader r(frame);
+    OrgMsg type = (OrgMsg)r.U8();
+    if (p.id < 0)
+    {
+        if (type != OrgMsg::Join) return;
+        uint32_t magic = r.U32();
+        uint16_t version = r.U16();
+        HelloInfo theirs;
+        bool ok = DecodeHello(r, theirs);
+        std::string name = r.Str();
+        uint8_t colour = r.U8();
+        uint32_t rejoinGame = r.U32();
+        int rejoinId = (int)r.U8() - 1;
+        std::string reason;
+        if (magic != ORG_MAGIC || !ok || !r.Ok()) reason = "the other program is not FTL PvP (or a much older build)";
+        else if (version != ORG_PROTOCOL_VERSION) reason = "organiser protocol mismatch (the host has " + std::to_string(ORG_PROTOCOL_VERSION) + ", you " + std::to_string(version) + ") - everyone needs the same PvP build";
+        else reason = CheckCompatible(me.hello, theirs);
+        int id = -1;
+        if (reason.empty())
+        {
+            if (rejoinGame == state.gameId && rejoinId > 0 && rejoinId < ORG_MAX_PLAYERS && state.players[rejoinId].present && !state.players[rejoinId].connected && !PeerOf(rejoinId))
+                id = rejoinId; // back after a dropped line
+            else if (state.phase != OrgPhase::Lobby) reason = "the game has already started";
+            else
+            {
+                for (int i = 1; i < state.set.slots && i < ORG_MAX_PLAYERS && id < 0; ++i) if (!state.players[i].present) id = i;
+                if (id < 0) reason = "the game is full";
+            }
+        }
+        if (!reason.empty())
+        {
+            Log("refused " + p.address + " '" + name + "': " + reason);
+            p.link.SendFrame(Writer((MsgType)OrgMsg::Refuse).Str(reason).Data());
+            p.link.Poll();
+            p.closing = true;
+            return;
+        }
+        p.id = id;
+        OrgPlayer &pl = state.players[id];
+        bool back = pl.present;
+        if (!back)
+        {
+            pl = OrgPlayer();
+            pl.present = true;
+            pl.name = UniqueName(name, id);
+            pl.colour = OrgAssignColour(UsedColours(id), colour);
+        }
+        pl.connected = true;
+        pl.address = p.address;
+        Log(std::string(back ? "player " + std::to_string(id) + " '" + pl.name + "' is back" : "player " + std::to_string(id) + " '" + pl.name + "' joined") + " from " + p.address + ", colour " + ORG_PALETTE[pl.colour].name);
+        p.link.SendFrame(Writer((MsgType)OrgMsg::Welcome).U8((uint8_t)id).U32(state.gameId).Data());
+        Changed();
+        return;
+    }
+    switch (type)
+    {
+    case OrgMsg::Me:
+    {
+        std::string name = r.Str();
+        uint8_t colour = r.U8();
+        bool ready = r.U8() != 0;
+        if (r.Ok()) HostApplyMe(p.id, name, colour, ready);
+        break;
+    }
+    case OrgMsg::Pick:
+    {
+        uint32_t draftNo = r.U32();
+        int index = r.U8();
+        if (r.Ok()) HostPick(p.id, draftNo, index, nullptr);
+        break;
+    }
+    case OrgMsg::Listening:
+    {
+        uint32_t round = r.U32();
+        uint16_t fp = r.U16();
+        if (r.Ok()) HostListening(p.id, round, fp);
+        break;
+    }
+    case OrgMsg::Result:
+    {
+        uint32_t round = r.U32();
+        uint8_t winner = r.U8();
+        if (r.Ok()) HostResult(p.id, round, winner);
+        break;
+    }
+    case OrgMsg::Lobby:
+    {
+        LobbyMsg m;
+        m.frame.assign(frame.begin() + 1, frame.end());
+        m.from = p.id;
+        if (lobbyIn.size() < 4000) lobbyIn.push_back(m);
+        break;
+    }
+    case OrgMsg::Leave:
+        HostDrop(p, "left: " + r.Str());
+        break;
+    case OrgMsg::Ping:
+    {
+        uint64_t t = r.U64();
+        p.link.SendFrame(Writer((MsgType)OrgMsg::Pong).U64(t).Data());
+        break;
+    }
+    default: break;
+    }
+}
+
+void Organiser::TickHost(uint64_t now)
+{
+    intptr_t s;
+    std::string from;
+    while (listener.Accept(s, from))
+    {
+        std::unique_ptr<Peer> p(new Peer());
+        if (!p->link.Adopt(s, from)) continue;
+        p->address = from;
+        p->since = p->heard = now;
+        peers.push_back(std::move(p));
+    }
+    AnswerQueries();
+    for (auto &pp : peers)
+    {
+        Peer &p = *pp;
+        if (p.closing) continue;
+        p.link.Poll();
+        std::vector<uint8_t> frame;
+        while (!p.closing && p.link.PopFrame(frame))
+        {
+            p.heard = now;
+            if (!frame.empty()) HostHandle(p, frame);
+        }
+        if (p.closing) continue;
+        if (p.link.GetState() != Transport::State::Connected) { HostDrop(p, "connection lost"); continue; }
+        if (p.id < 0 && now - p.since > ORG_JOIN_MS) { p.closing = true; continue; }
+        if (p.id >= 0 && now - p.heard > ORG_SILENCE_MS) { HostDrop(p, "stopped responding"); continue; }
+    }
+    for (auto &pp : peers)
+    {
+        Peer &p = *pp;
+        if (p.closing || p.id < 0) continue;
+        if (p.sentRevision != revision) HostSendState(p);
+        p.link.Poll();
+    }
+    for (size_t i = 0; i < peers.size();)
+    {
+        if (peers[i]->closing) { peers[i]->link.Poll(); peers.erase(peers.begin() + (long)i); }
+        else ++i;
+    }
+}
+
+// ---- client
+
+void Organiser::ClientHandle(const std::vector<uint8_t> &frame)
+{
+    Reader r(frame);
+    OrgMsg type = (OrgMsg)r.U8();
+    switch (type)
+    {
+    case OrgMsg::Welcome:
+    {
+        int id = r.U8();
+        uint32_t game = r.U32();
+        if (!r.Ok() || id <= 0 || id >= ORG_MAX_PLAYERS) return;
+        myId = id;
+        state.gameId = game;
+        Log("in game " + std::to_string(game) + " as player " + std::to_string(id));
+        Changed();
+        break;
+    }
+    case OrgMsg::Refuse:
+    {
+        std::string why = r.Str();
+        Log("out of the game: " + why);
+        Reset();
+        problem = why;
+        break;
+    }
+    case OrgMsg::State:
+    {
+        int id = r.U8();
+        OrgState s;
+        if (!OrgReadState(r, s)) { Log("malformed game state from the organiser"); return; }
+        if (id != myId) return;
+        if (s.phase != state.phase) Log("the game is now: " + std::string(OrgPhaseName(s.phase)));
+        state = s;
+        Changed();
+        break;
+    }
+    case OrgMsg::Lobby:
+    {
+        LobbyMsg m;
+        m.frame.assign(frame.begin() + 1, frame.end());
+        m.from = 0;
+        if (lobbyIn.size() < 4000) lobbyIn.push_back(m);
+        break;
+    }
+    case OrgMsg::Pong:
+    {
+        uint64_t t = r.U64();
+        if (r.Ok()) pingMs = (int)(NowMs() - t);
+        break;
+    }
+    default: break;
+    }
+}
+
+void Organiser::TickClient(uint64_t now)
+{
+    link.Poll();
+    if (link.GetState() == Transport::State::Connected)
+    {
+        if (!sentJoin)
+        {
+            sentJoin = true;
+            heard = now;
+            Writer w((MsgType)OrgMsg::Join);
+            w.U32(ORG_MAGIC).U16(ORG_PROTOCOL_VERSION);
+            std::vector<uint8_t> hello = EncodeHello(me.hello);
+            for (size_t i = 1; i < hello.size(); ++i) w.U8(hello[i]);
+            w.Str(wantName).U8(wantColour).U32(state.gameId).U8((uint8_t)(myId + 1));
+            link.SendFrame(w.Data());
+        }
+        std::vector<uint8_t> frame;
+        while (role == Role::Client && link.PopFrame(frame))
+        {
+            heard = now;
+            if (!frame.empty()) ClientHandle(frame);
+        }
+        if (role != Role::Client) return;
+        if (now - lastPing > ORG_PING_MS)
+        {
+            lastPing = now;
+            link.SendFrame(Writer((MsgType)OrgMsg::Ping).U64(now).Data());
+        }
+        if (now - heard > ORG_SILENCE_MS) link.Close();
+        else { link.Poll(); return; }
+    }
+    if (link.GetState() == Transport::State::Connecting)
+    {
+        if (now - since > ORG_JOIN_MS && myId < 0) { Reset(); problem = "nobody answers at " + hostAddress + ":" + std::to_string(port); Log(problem); }
+        else if (myId >= 0 && now - lastPing > 5000) link.Close(); // (a call back into a running game that goes nowhere: try again)
+        return;
+    }
+    // The line is down. A refusal may still be waiting to be read.
+    std::vector<uint8_t> frame;
+    while (role == Role::Client && link.PopFrame(frame)) if (!frame.empty()) ClientHandle(frame);
+    if (role != Role::Client) return;
+    bool midGame = myId >= 0 && state.phase != OrgPhase::Lobby;
+    if (!midGame)
+    {
+        std::string why = myId < 0 ? "could not reach the game at " + hostAddress + ":" + std::to_string(port) : "lost the connection to the host";
+        Reset();
+        problem = why;
+        Log(why);
+        return;
+    }
+    // In a running game: keep calling, our place is kept.
+    if (sentJoin) { sentJoin = false; since = now; lastPing = now; Log("lost the line to the organiser - calling again"); Changed(); }
+    if (now - since > ORG_REJOIN_MS) { Reset(); problem = "lost the connection to the host"; Log(problem); return; }
+    if (now - lastPing > 2000 || link.GetState() == Transport::State::Idle)
+    {
+        lastPing = now;
+        link.Connect(hostAddress, port);
+    }
+}
+
+// ---- what a player does
+
+void Organiser::SetName(const std::string &name)
+{
+    wantName = CleanOrgName(name);
+    if (role == Role::Host) HostApplyMe(0, wantName, wantColour, wantReady);
+    else if (InGame()) link.SendFrame(Writer((MsgType)OrgMsg::Me).Str(wantName).U8(wantColour).U8(wantReady ? 1 : 0).Data());
+}
+
+void Organiser::SetColour(uint8_t colour)
+{
+    wantColour = (uint8_t)(colour % ORG_MAX_PLAYERS);
+    if (role == Role::Host) HostApplyMe(0, wantName, wantColour, wantReady);
+    else if (InGame()) link.SendFrame(Writer((MsgType)OrgMsg::Me).Str(wantName).U8(wantColour).U8(wantReady ? 1 : 0).Data());
+}
+
+void Organiser::SetReady(bool ready)
+{
+    wantReady = ready;
+    if (!InGame()) return;
+    // (the colour a player has may not be the one it asked for: keep what it was given)
+    wantColour = Me().colour;
+    wantName = Me().name;
+    if (role == Role::Host) HostApplyMe(0, wantName, wantColour, wantReady);
+    else link.SendFrame(Writer((MsgType)OrgMsg::Me).Str(wantName).U8(wantColour).U8(wantReady ? 1 : 0).Data());
+}
+
+bool Organiser::PickShip(int index, std::string *why)
+{
+    if (!InGame() || state.phase != OrgPhase::Draft) { if (why) *why = "no draft is on"; return false; }
+    if (index < 0 || index >= (int)Me().offers.size()) { if (why) *why = "not one of the ships offered"; return false; }
+    if (Me().pick >= 0) { if (why) *why = "already picked"; return false; }
+    if (role == Role::Host) return HostPick(0, state.draftNo, index, why);
+    link.SendFrame(Writer((MsgType)OrgMsg::Pick).U32(state.draftNo).U8((uint8_t)index).Data());
+    return true;
+}
+
+void Organiser::ReportListening(uint32_t round, uint16_t fightPort)
+{
+    if (!InGame()) return;
+    if (role == Role::Host) HostListening(0, round, fightPort);
+    else link.SendFrame(Writer((MsgType)OrgMsg::Listening).U32(round).U16(fightPort).Data());
+}
+
+void Organiser::ReportResult(uint32_t round, uint8_t winner)
+{
+    if (!InGame()) return;
+    if (role == Role::Host) HostResult(0, round, winner);
+    else link.SendFrame(Writer((MsgType)OrgMsg::Result).U32(round).U8(winner).Data());
+}
+
+void Organiser::SendLobby(const std::vector<uint8_t> &frame, int to)
+{
+    if (!InGame() || frame.empty()) return;
+    std::vector<uint8_t> out;
+    out.push_back((uint8_t)OrgMsg::Lobby);
+    out.insert(out.end(), frame.begin(), frame.end());
+    if (role == Role::Client) { link.SendFrame(out); return; }
+    for (auto &p : peers)
+        if (!p->closing && p->id > 0 && (to < 0 || p->id == to)) p->link.SendFrame(out);
+}
+
+bool Organiser::PopLobby(std::vector<uint8_t> &frame, int &from)
+{
+    if (lobbyIn.empty()) return false;
+    frame = std::move(lobbyIn.front().frame);
+    from = lobbyIn.front().from;
+    lobbyIn.erase(lobbyIn.begin());
+    return true;
+}
+
+std::string Organiser::FightAddress(const OrgPairing &p) const
+{
+    if (p.host == ORG_NOBODY || p.hostPort == 0) return std::string();
+    if (!p.hostAddr.empty()) return p.hostAddr;
+    return role == Role::Host ? std::string("127.0.0.1") : hostAddress;
+}
+
+// ---- what the organiser does
+
+bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
+{
+    if (role != Role::Host) { if (why) *why = "only the host changes the settings"; return false; }
+    if (state.phase != OrgPhase::Lobby) { if (why) *why = "the settings are fixed once the game has started"; return false; }
+    OrgSettings s = sIn;
+    int highest = 0;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (state.players[i].present) highest = i;
+    s.slots = (uint8_t)std::max(std::max(2, highest + 1), std::min<int>(ORG_MAX_PLAYERS, s.slots));
+    s.rounds = (uint16_t)std::max(1, std::min<int>(99, s.rounds));
+    s.scrap = std::max(0, std::min(2000, s.scrap));
+    s.scrapFloor = std::max(0, std::min(s.scrap, s.scrapFloor));
+    s.draft = (uint8_t)std::min<int>(3, s.draft);
+    const OrgSettings &o = state.set;
+    if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds && s.rerollCost == o.rerollCost) return true;
+    state.set = s;
+    // What everybody said READY to has changed.
+    for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
+    Log("settings: " + std::to_string(s.slots) + " slots, " + std::to_string(s.rounds) + " rounds, starting scrap " + std::to_string(s.scrap) + " (floor " + std::to_string(s.scrapFloor) + "), draft of " + std::to_string(s.draft));
+    Changed();
+    return true;
+}
+
+bool Organiser::Kick(int id, const std::string &why)
+{
+    if (role != Role::Host || id <= 0 || id >= ORG_MAX_PLAYERS || !state.players[id].present) return false;
+    Log("player " + std::to_string(id) + " '" + state.players[id].name + "' was kicked");
+    if (Peer *p = PeerOf(id))
+    {
+        p->link.SendFrame(Writer((MsgType)OrgMsg::Refuse).Str(why.empty() ? "the host removed you from the game" : why).Data());
+        p->link.Poll();
+        p->closing = true;
+        p->id = -1;
+    }
+    state.players[id] = OrgPlayer();
+    Changed();
+    return true;
+}
+
+bool Organiser::CanStart(std::string *why) const
+{
+    if (role != Role::Host) { if (why) *why = "only the host starts the game"; return false; }
+    if (state.phase != OrgPhase::Lobby) { if (why) *why = "the game has started"; return false; }
+    if (state.Count() < 2) { if (why) *why = "waiting for players"; return false; }
+    for (int i = 1; i < ORG_MAX_PLAYERS; ++i)
+        if (state.players[i].present && !state.players[i].ready) { if (why) *why = "waiting for " + state.players[i].name + " to be ready"; return false; }
+    return true;
+}
+
+bool Organiser::Start(const std::vector<OrgOffer> &pool, uint32_t startSeed, std::string *why)
+{
+    if (!CanStart(why)) return false;
+    if (startSeed) seed = startSeed;
+    std::vector<int> ids;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (state.players[i].present) ids.push_back(i);
+    ++state.draftNo;
+    state.round = OrgRound();
+    std::memset(state.met, 0, sizeof(state.met));
+    for (int id : ids)
+    {
+        OrgPlayer &pl = state.players[id];
+        pl.offers.clear(); pl.pick = -1; pl.ship.clear(); pl.shipValue = 0;
+        pl.scrap = state.set.scrap;
+        pl.metaHp = state.set.metaHp;
+        pl.wins = pl.losses = pl.winStreak = pl.lossStreak = 0;
+        pl.eliminated = false;
+        pl.loadout.clear();
+        pl.ready = false;
+    }
+    int per = std::min<int>(state.set.draft, (int)pool.size());
+    if (per <= 0)
+    {
+        Log("game started with " + std::to_string(ids.size()) + " players, no draft (everybody picks in the hangar; starting scrap " + std::to_string(state.set.scrap) + ")");
+        HostBeginRound();
+        return true;
+    }
+    std::vector<std::vector<int>> deal = OrgDraftDeal((int)pool.size(), (int)ids.size(), per, seed);
+    for (size_t k = 0; k < ids.size(); ++k)
+    {
+        OrgPlayer &pl = state.players[ids[k]];
+        std::string text;
+        for (int idx : deal[k]) { pl.offers.push_back(pool[idx]); text += (text.empty() ? "" : ", ") + pool[idx].ship + " " + std::to_string(pool[idx].value); }
+        Log("draft: player " + std::to_string(ids[k]) + " '" + pl.name + "' is offered " + text);
+    }
+    state.phase = OrgPhase::Draft;
+    Log("game started with " + std::to_string(ids.size()) + " players: the draft (" + std::to_string(per) + " ships each out of " + std::to_string(pool.size()) + ", seed " + std::to_string(seed) + ")");
+    Changed();
+    return true;
+}
+
+bool Organiser::BackToLobby()
+{
+    if (role != Role::Host || state.phase == OrgPhase::Lobby) return false;
+    state.phase = OrgPhase::Lobby;
+    state.round = OrgRound();
+    for (OrgPlayer &pl : state.players)
+    {
+        if (pl.present && !pl.connected) { pl = OrgPlayer(); continue; } // (whoever dropped out for good frees its slot)
+        pl.ready = false; pl.offers.clear(); pl.pick = -1; pl.ship.clear(); pl.shipValue = 0; pl.scrap = 0; pl.loadout.clear();
+    }
+    Log("back in the lobby");
+    Changed();
+    return true;
+}
+
+void Organiser::SetLoadout(int id, const std::vector<uint8_t> &loadout)
+{
+    if (role != Role::Host || id < 0 || id >= ORG_MAX_PLAYERS || !state.players[id].present) return;
+    OrgPlayer &pl = state.players[id];
+    if (pl.loadout == loadout) return;
+    pl.loadout = loadout;
+    Changed();
+}
+
+} // namespace pvp

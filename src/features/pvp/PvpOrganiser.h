@@ -1,0 +1,359 @@
+#pragma once
+
+// FTL PvP - the organiser (0.14): a game of 2 - 8 players.
+//
+// One player HOSTS a game; the others JOIN it (from the list of games found
+// on the local network, or by address). The host's copy is the ORGANISER: it
+// owns the lobby (slots, names, colours, ready, settings), deals the ship
+// draft, works out everybody's starting scrap, pairs the players for a round
+// and says which of the two hosts their fight. It does NOT run the fights:
+// FTL runs one fight per process, so each pair fights over its own link
+// (pvp::Session, the 1v1 sync that existed before), one of the two as that
+// fight's host, and reports the result here.
+//
+//   every player  ---- organiser link (this file, TCP, lobby port) ---->  organiser
+//   player A      <--- fight link (PvpSession, TCP, game port) ------->  player B
+//
+// The organiser link has its own message numbers and its own version
+// (ORG_PROTOCOL_VERSION), apart from the fight link's. The four messages of
+// the shop (LobbyPlayer, LobbySettings, ShopStock, LobbyGo: PvpLobby.cpp)
+// travel inside it unchanged (OrgMsg::Lobby).
+//
+// Pure C++ with no FTL headers (pvp/tests/organiser_test.cpp runs several of
+// these against each other in one process). The game side is PvpOrgGame.cpp.
+//
+// The state is kept per player id and per round so that the round loop, AI
+// rounds, meta HP, streaks, the timed shop phase with rerolls and inspecting
+// another player's ship (MULTIPLAYER_PLAN.md stages 4+) fit without a new
+// layout: see OrgPlayer and OrgRound.
+
+#include "net/PvpProtocol.h"
+#include "net/PvpTransport.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace pvp
+{
+
+static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
+static const uint16_t ORG_PROTOCOL_VERSION = 1;
+static const int ORG_MAX_PLAYERS = 8;
+static const uint8_t ORG_NOBODY = 255;
+
+enum class OrgMsg : uint8_t
+{
+    Join = 1,      // player -> organiser: versions + game data (as the fight link's Hello), name, wanted colour
+    Welcome = 2,   // organiser -> player: your id, the game's number
+    Refuse = 3,    // organiser -> player: not let in / kicked (+ reason); the link closes
+    State = 4,     // organiser -> player: the whole game state, as that player sees it
+    Me = 5,        // player -> organiser: my name, colour, ready
+    Pick = 6,      // player -> organiser: the ship I take from my draft offer
+    Listening = 7, // fight host -> organiser: my fight link listens on this port
+    Result = 8,    // fighter -> organiser: who won my fight of this round
+    Lobby = 9,     // both ways: one of the shop's messages (PvpLobby.cpp), unchanged
+    Leave = 10,    // player -> organiser: goodbye (+ reason)
+    Ping = 11,
+    Pong = 12,
+};
+
+// ---- colours: eight that can be told apart, none of them the red FTL gives an AI enemy.
+struct OrgColour { uint8_t r, g, b; const char *name; };
+extern const OrgColour ORG_PALETTE[ORG_MAX_PLAYERS];
+extern const OrgColour ORG_AI_RED;
+// The colour a player gets: the one asked for when it is free, otherwise the first free one. usedMask: bit per colour.
+uint8_t OrgAssignColour(uint8_t usedMask, uint8_t wanted);
+
+enum class OrgPhase : uint8_t
+{
+    Lobby = 0,   // players come and go, settings, ready
+    Draft = 1,   // everybody picks one of the ships offered
+    Playing = 2, // a round is on (shop -> fights)
+    Results = 3, // the last round's fights are over
+};
+const char *OrgPhaseName(OrgPhase p);
+
+enum class OrgRoundKind : uint8_t { PvP = 0, AI = 1, Shop = 2, Tournament = 3 };
+
+struct OrgSettings
+{
+    uint8_t slots = 4;        // 2 - 8
+    uint16_t rounds = 8;      // how many rounds the game has (the round loop: stage 4)
+    int32_t scrap = 150;      // starting scrap before the ship's value is taken into account
+    int32_t scrapFloor = 30;  // nobody starts with less
+    uint8_t draft = 3;        // ships offered to each player (0 = no draft: FTL's hangar)
+    // Stage 4+ (carried, not used yet):
+    int32_t metaHp = 100;     // every player's meta HP at the start
+    uint16_t shopSeconds = 50; // the shop phase between rounds
+    int32_t rerollCost = 20;  // the first reroll of a shop phase (doubles each time)
+};
+
+struct OrgOffer
+{
+    std::string ship;   // blueprint name
+    std::string name;   // what the hangar calls it
+    int32_t value = 0;  // PvpShipValue.h
+};
+
+struct OrgPlayer
+{
+    bool present = false;
+    bool connected = false;     // its link is up (a player who dropped mid-game keeps its place)
+    std::string name;
+    uint8_t colour = 0;         // index into ORG_PALETTE, unique in the game
+    bool ready = false;
+    // Draft.
+    std::vector<OrgOffer> offers;
+    int8_t pick = -1;           // index into offers
+    std::string ship;           // the blueprint it plays
+    int32_t shipValue = 0;
+    int32_t scrap = 0;          // its scrap account (the starting scrap now; income and bets later)
+    // Stage 4+ (carried in the state, not driven yet).
+    int32_t metaHp = 0;
+    uint16_t wins = 0, losses = 0, winStreak = 0, lossStreak = 0;
+    bool eliminated = false;
+    uint32_t shopSeed = 0;      // its own stock for this round's shop
+    uint16_t rerolls = 0;       // rerolls bought in this shop phase
+    std::vector<uint8_t> loadout; // its ship as the organiser last accepted it (PvpLobby's Snapshot): the reset between fights, and what others inspect
+    // Organiser only (never sent): where its fight link can be reached.
+    std::string address;
+};
+
+struct OrgPairing
+{
+    uint8_t a = ORG_NOBODY, b = ORG_NOBODY; // b == ORG_NOBODY: a has no opponent this round (an AI fight later)
+    uint8_t host = ORG_NOBODY;              // which of the two runs the fight
+    std::string hostAddr;                   // where the other one reaches it ("" = at the organiser's own address)
+    uint16_t hostPort = 0;                  // 0 until the fight host says it listens
+    uint8_t winner = ORG_NOBODY;            // the result, once reported
+    bool done = false;
+};
+
+struct OrgRound
+{
+    uint32_t number = 0;
+    OrgRoundKind kind = OrgRoundKind::PvP;
+    std::vector<OrgPairing> pairings;
+    int32_t msLeft = -1;        // the phase's countdown (the timed shop: stage 4); -1 = none
+};
+
+struct OrgState
+{
+    uint32_t gameId = 0;
+    std::string gameName;
+    OrgPhase phase = OrgPhase::Lobby;
+    OrgSettings set;
+    OrgPlayer players[ORG_MAX_PLAYERS]; // id 0 = the organiser
+    OrgRound round;
+    uint32_t draftNo = 0;       // counts drafts (a pick names the draft it is for)
+    uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS] = {}; // how often two players have been paired
+
+    int Count() const { int n = 0; for (const OrgPlayer &p : players) n += p.present ? 1 : 0; return n; }
+    // The pairing a player is in this round (nullptr: none).
+    const OrgPairing *PairingOf(int id) const;
+    int OpponentOf(int id) const; // -1: none
+};
+
+void OrgWriteState(Writer &w, const OrgState &s);
+bool OrgReadState(Reader &r, OrgState &s);
+
+// ---- the draft and the scrap (pure functions)
+
+// Which ships each player is offered: `players` lists of `per` indexes into a
+// pool of `poolSize`. No ship twice in one list; none in two lists when the
+// pool is big enough (poolSize >= players * per).
+std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, uint32_t seed);
+// starting scrap = the host's figure - (the picked ship's value - the average value of the ships offered), not below the floor.
+int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offeredValues, int32_t floor);
+// Pairs for a round: random, the pairs that have met least first; with an odd
+// number one player has no opponent. The fight's host: the organiser (id 0)
+// when it is one of the two, otherwise the lower id.
+std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &ids, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed);
+
+// ---- finding games
+
+struct GameAd
+{
+    std::string address;     // where to join
+    uint16_t port = 0;
+    uint32_t gameId = 0;
+    std::string name, hostName, pvpVersion;
+    uint16_t protocol = 0;
+    uint8_t players = 0, slots = 0;
+    OrgPhase phase = OrgPhase::Lobby;
+    uint64_t seenMs = 0;
+    std::string source;      // which list found it ("lan")
+};
+
+// A source of games to join. The lobby only knows this interface: the local
+// network list below is the first one; a Steam lobby list or a list kept by a
+// small server can be added as two more of these.
+class GameList
+{
+public:
+    virtual ~GameList() {}
+    virtual const char *Name() const = 0;
+    virtual bool Start() = 0;                 // begin looking
+    virtual void Poll() = 0;                  // every frame while the list is shown
+    virtual void Stop() = 0;
+    virtual const std::vector<GameAd> &Games() const = 0;
+    virtual std::string Problem() const = 0;  // "" = fine
+};
+
+// Games on the local network, a virtual one (ZeroTier, Radmin) included: once
+// a second a question goes out by UDP broadcast on every network this PC is
+// on, and every hosting copy answers with what its game is.
+class LanGameList : public GameList
+{
+public:
+    explicit LanGameList(uint16_t lobbyPort) : port(lobbyPort) {}
+    const char *Name() const override { return "lan"; }
+    bool Start() override;
+    void Poll() override;
+    void Stop() override;
+    const std::vector<GameAd> &Games() const override { return games; }
+    std::string Problem() const override { return problem; }
+    // For the log / the test interface: where the last question was sent from and to.
+    const std::vector<std::string> &Asked() const { return asked; }
+
+private:
+    void Ask();
+    uint16_t port;
+    std::vector<std::unique_ptr<UdpSocket>> socks; // one per local address (a broadcast leaves by the network its socket is bound to) + one unbound
+    std::vector<std::string> sockAddr;
+    std::vector<GameAd> games;
+    std::vector<std::string> asked;
+    std::string problem;
+    uint64_t lastAsk = 0;
+};
+
+// ---- one copy's part in an organised game
+
+class Organiser
+{
+public:
+    enum class Role { None, Host, Client };
+
+    struct Identity
+    {
+        HelloInfo hello;       // versions and game data, as in the fight link's handshake
+        std::string name;
+        uint8_t wantColour = 0;
+    };
+
+    Organiser();
+    ~Organiser();
+
+    std::function<void(const std::string &)> log; // a line for the PvP log
+
+    // Host a game on `port` (TCP for the players, UDP for the list).
+    bool Host(uint16_t port, const Identity &me, const OrgSettings &set, const std::string &gameName);
+    // Join the game at address:port.
+    bool Join(const std::string &address, uint16_t port, const Identity &me);
+    void Leave(const std::string &why);
+    void Tick();
+
+    Role GetRole() const { return role; }
+    bool IsHost() const { return role == Role::Host; }
+    // In a game: hosting, or joined and let in.
+    bool InGame() const { return role == Role::Host || (role == Role::Client && myId >= 0); }
+    bool Joining() const { return role == Role::Client && myId < 0; }
+    int MyId() const { return myId; }
+    const OrgState &State() const { return state; }
+    const OrgPlayer &Me() const { return state.players[myId < 0 ? 0 : myId]; }
+    // Goes up whenever the state changed.
+    uint32_t Revision() const { return revision; }
+    // Why we are not in a game any more (refused, kicked, the host left, the line dropped). "" = nothing to say.
+    const std::string &Problem() const { return problem; }
+    void ClearProblem() { problem.clear(); }
+    const std::string &HostAddress() const { return hostAddress; }
+    uint16_t Port() const { return port; }
+    int PingMs() const { return pingMs; }
+
+    // ---- every player
+    void SetName(const std::string &name);
+    void SetColour(uint8_t colour);
+    void SetReady(bool ready);
+    bool PickShip(int index, std::string *why = nullptr);
+    void ReportListening(uint32_t round, uint16_t fightPort);
+    void ReportResult(uint32_t round, uint8_t winner);
+    // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
+    void SendLobby(const std::vector<uint8_t> &frame, int to = -1);
+    bool PopLobby(std::vector<uint8_t> &frame, int &from);
+    // Where the fight of this pairing is reached by its guest ("" = not known yet).
+    std::string FightAddress(const OrgPairing &p) const;
+
+    // ---- the organiser only
+    bool SetSettings(const OrgSettings &s, std::string *why = nullptr);
+    bool Kick(int id, const std::string &why);
+    bool CanStart(std::string *why = nullptr) const;
+    // Leaves the lobby: deals the draft out of `pool` (or, with draft = 0 or an empty pool, goes straight to round 1).
+    bool Start(const std::vector<OrgOffer> &pool, uint32_t seed, std::string *why = nullptr);
+    // Results -> Lobby (everybody un-ready, the draft forgotten).
+    bool BackToLobby();
+    // What the organiser accepted as a player's ship (the shop's audit): kept in the state for the reset and for inspection.
+    void SetLoadout(int id, const std::vector<uint8_t> &loadout);
+
+    // Tests.
+    void DebugCutLine();
+
+private:
+    struct Peer
+    {
+        Transport link;
+        int id = -1;              // -1 until its Join was accepted
+        uint64_t since = 0, heard = 0, lastPing = 0;
+        std::string address;
+        uint32_t sentRevision = 0;
+        bool closing = false;
+    };
+
+    void Log(const std::string &s) { if (log) log("org: " + s); }
+    void Changed() { ++revision; }
+    void Reset();
+    void TickHost(uint64_t now);
+    void TickClient(uint64_t now);
+    void HostHandle(Peer &p, const std::vector<uint8_t> &frame);
+    void ClientHandle(const std::vector<uint8_t> &frame);
+    void HostDrop(Peer &p, const std::string &why);
+    void HostSendState(Peer &p);
+    void HostApplyMe(int id, const std::string &name, uint8_t colour, bool ready);
+    bool HostPick(int id, uint32_t draftNo, int index, std::string *why);
+    void HostListening(int id, uint32_t round, uint16_t fightPort);
+    void HostResult(int id, uint32_t round, uint8_t winner);
+    void HostBeginRound();
+    void AnswerQueries();
+    Peer *PeerOf(int id);
+    uint8_t UsedColours(int except) const;
+    std::string UniqueName(const std::string &want, int except) const;
+
+    Role role = Role::None;
+    Identity me;
+    int myId = -1;
+    OrgState state;
+    uint32_t revision = 1;
+    std::string problem, hostAddress;
+    uint16_t port = 0;
+    int pingMs = -1;
+    uint32_t seed = 0;
+
+    // Host.
+    Listener listener;
+    UdpSocket announce;
+    std::vector<std::unique_ptr<Peer>> peers;
+    // Client.
+    Transport link;
+    bool sentJoin = false;
+    uint64_t since = 0, heard = 0, lastPing = 0;
+    // Me, as last asked for (a client sends it; the organiser applies it).
+    std::string wantName;
+    uint8_t wantColour = 0;
+    bool wantReady = false;
+
+    struct LobbyMsg { std::vector<uint8_t> frame; int from; };
+    std::vector<LobbyMsg> lobbyIn;
+};
+
+} // namespace pvp
