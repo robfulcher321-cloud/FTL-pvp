@@ -311,6 +311,19 @@ namespace
 
     // The drafted ship's run starts by itself: the menu's NEW GAME, the ship, the hangar's START.
     bool WeLost();
+    // Ship `id`'s own crew are all gone: none alive aboard either ship, none waiting in its clone bay.
+    bool CrewGone(int id)
+    {
+        int alive = 0;
+        for (int s = 0; s < 2; ++s)
+            if (ShipManager *sm = G_->GetShipManager(s))
+                for (CrewMember *c : sm->vCrewList)
+                    if (c && c->iShipId == id && !c->bDead && !c->IsDrone() && !c->bOutOfGame) ++alive;
+        if (alive > 0) return false;
+        std::vector<CrewMember*> clones;
+        G_->GetCrewFactory()->GetCloneReadyList(clones, id == 0);
+        return clones.empty();
+    }
     void FightOver(int result)
     {
         if (g_overKey == PvpArenaFightNo()) return;
@@ -622,10 +635,18 @@ namespace
                 SampleLowest();
                 TickSuddenDeath(Net().IsHost()); // (the fight's host fires; the shots reach the guest like any other)
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
-                // (a crew wiped out: the loser's own copy says so - FTL's game over there, clones and all)
+                // A crew wiped out is judged by the fight's host only: it runs the real crew. The guest's own FTL
+                // "game over" can come up while its crew are alive on the host (2026-12-04 test: a guest using the
+                // Ex-Duskbringer's abilities reported its own crew dead and lost a fight it was still in).
+                bool host = net.IsHost();
+                static uint64_t theirCrewGoneSince = 0;
+                bool theirCrewGone = host && CrewGone(1);
+                if (!theirCrewGone) theirCrewGoneSince = 0; else if (!theirCrewGoneSince) theirCrewGoneSince = pvp::NowMs();
+                bool weLost = host ? WeLost() : (mine && mine->bDestroyed);
                 if (mine && mine->bDestroyed && theirs && theirs->bDestroyed) ReportOnce(st, pvp::ORG_BOTH, "both ships are destroyed: both lose", 500);
-                else if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Lowest(1));
+                else if (weLost) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Lowest(1));
                 else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed", Lowest(0));
+                else if (theirCrewGone && pvp::NowMs() - theirCrewGoneSince > 2000) ReportOnce(st, (uint8_t)me, "the opponent's crew is dead (none left to clone)", Lowest(0));
                 else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight", Lowest(0));
             }
         }
