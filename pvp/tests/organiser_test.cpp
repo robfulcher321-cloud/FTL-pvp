@@ -596,6 +596,17 @@ static void TestWholeGame()
             byId[p.a]->ReportResult(s.round.number, w);
         }
         Run(all, 1500, [&]() { return host.State().round.number != s.round.number || host.State().phase != OrgPhase::Playing; });
+        if (s.round.kind == OrgRoundKind::AI)
+        {
+            bool aiKilled = false, floored = false;
+            for (int i = 0; i < 3; ++i)
+            {
+                if (host.State().players[i].eliminated && !s.players[i].eliminated) aiKilled = true;
+                if (host.State().players[i].metaHp == 1 && s.players[i].metaHp - OrgLossDamage(s.round.number, OrgRoundKind::AI) < 1) floored = true;
+            }
+            CHECK(!aiKilled, ("round " + std::to_string(s.round.number) + ": a loss to the AI eliminates nobody").c_str());
+            if (floored) CHECK(true, "a loss to the AI that would have finished a player leaves it at 1 meta HP");
+        }
     }
     Run(all, 1500, [&]() { return b.State().phase == OrgPhase::Over && c.State().phase == OrgPhase::Over; });
     const OrgState &e = c.State();
