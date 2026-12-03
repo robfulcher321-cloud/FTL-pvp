@@ -1080,7 +1080,9 @@ namespace
         for (const std::string &d : sn.drones) if (!d.empty()) line(col2, y2, Title("d", d));
         y2 += 8;
         head(col2, y2, "AUGMENTS");
-        for (const auto &a : sn.augments) line(col2, y2, (a.second > 1 ? std::to_string(a.second) + " x " : std::string()) + Title("a", a.first));
+        for (const auto &a : sn.augments)
+            if (a.first.compare(0, 7, "HIDDEN ") != 0) // (the mods' bookkeeping augments, invisible in the game too)
+                line(col2, y2, (a.second > 1 ? std::to_string(a.second) + " x " : std::string()) + Title("a", a.first));
         y2 += 8;
         head(col2, y2, "MISSILES " + std::to_string(sn.missiles) + "   DRONE PARTS " + std::to_string(sn.droneParts));
         CSurface::GL_SetColor(dim);
@@ -1830,7 +1832,7 @@ void PvpLobbyTestState(pvp::JOut &j)
     j.Obj();
     j.K("on").B(g_set.lobbyOn).K("active").B(Active()).K("my_id").I(MyId()).K("round").I(g_set.round).K("scrap").I(g_set.scrap);
     j.K("stock_mode").S(g_set.stockMode == 1 ? "per_player" : "shared").K("seed").I(g_set.seed);
-    j.K("shopping").B(!g_released).K("shop_open").B(g_shopOpen).K("shop_round").I(g_shopRound).K("ready").B(g_ready).K("go_round").I(g_goRound);
+    j.K("shopping").B(!g_released).K("shop_open").B(g_shopOpen).K("shop_round").I(g_shopRound).K("upgrade_only").B(g_shopOpen && UpgradeOnly(g_shopRound)).K("ready").B(g_ready).K("go_round").I(g_goRound);
     j.K("note").S(g_note).K("status").S(PvpLobbyStatus()).K("editing_name").B(g_editingName);
     {
         // What this player's profile REALLY has unlocked (what gets saved), next to what the hangar shows.
