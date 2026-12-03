@@ -181,7 +181,7 @@ FTL runs for a player's crew: repair what's in your room
 (`CrewAI::SelectRepair`), never walk unasked. AI task assignment and AI door
 venting are blocked for that ship.
 
-### Messages (protocol 25; the lobby's four are under "Lobby and shop")
+### Messages (protocol 26; the lobby's four are under "Lobby and shop", the organiser's under "Organised games")
 
 | Message | Direction | Content |
 |---|---|---|
@@ -732,6 +732,213 @@ button's own click, then close the screen. The panel's own buttons are
 reached with raw `mouse` / `key`. The tests' `new_game` request goes
 straight into the fight (no shop), so every older scenario runs as before;
 `act lobby op=start` is the way through the shop. Scenario: `lobby_shop`.
+
+## Organised games (0.14, protocol 26, organiser protocol 1)
+
+Stages 1 - 3 of `MULTIPLAYER_PLAN.md`: a game of 2 - 8 players with a lobby,
+player colours and a ship draft. The round loop (AI rounds, meta HP, the
+timed shop, tournaments, spectating) is not built; what is built ends after
+one PvP round and goes back to the lobby.
+
+What a player does: **PvP** at the start; the main menu has **HOST GAME** and
+**JOIN GAME** (top left). The host gets a lobby with slots; the others see the
+game in a list (same network: LAN, ZeroTier, Radmin) and click it, or type the
+host's address. In the lobby everybody sets a name and picks one of eight
+colours (one each); the host sets players (2 - 8), rounds, starting scrap and
+draft on / off, can kick, and presses **START GAME** when everybody is READY.
+Then the **draft**: three ships each (picture, name, value, "you start with N
+scrap"), take one. The run starts by itself with that ship, in the **shop**
+that existed before, with that player's own scrap; READY; the fights start -
+two at once in a game of four - with each player's name tag and crew outline in
+its colour on both screens. When every fight is over the lobby shows the
+results and the host opens it again.
+
+### The pieces
+
+| File | What |
+|---|---|
+| `PvpOrganiser.h/.cpp` | Pure C++ (no FTL): `pvp::Organiser` (one copy's part in a game: hosting = the organiser, or joined), the state (`OrgState`), the draft / scrap / pairing functions, `GameList` + `LanGameList`. Tested by `pvp/tests/organiser_test.cpp`: four organisers and four sessions in one process. |
+| `PvpOrgGame.cpp` | The game side: the menu screens, the run started with the drafted ship, the fight link per pairing, the result report, the colours (name tag, crew outline), ship values from the blueprints, the test interface's `org` part. |
+| `PvpShipValue.h` | The value formula (pure arithmetic). |
+| `PvpLobby.cpp` | The shop, as before - now run over either the fight link (a direct 1v1) or the organiser link (an organised game), see "Two ways a shop is run" there. |
+| `PvpSession` | The fight link: `mode=lobby` (idle until told), `StartLink` / `Park`, game and player id in the handshake. |
+| `net/PvpTransport` | + `Listener` (many connections on a port), `UdpSocket`. |
+
+### Two links
+
+FTL runs one fight per process, so the organiser cannot run the fights.
+
+* **Organiser link**: every player <-> the host's copy. TCP on the lobby port
+  (`port + 1`, 27016; `lobby_port=`). Its own message numbers and its own
+  version, `ORG_PROTOCOL_VERSION` (1), checked in `Join` together with
+  everything the fight link's handshake checks (PvP version, protocol,
+  Hyperspace, game data). A player with other mods is refused at the lobby
+  door, with the reason.
+* **Fight link**: the two players of a pairing, the 1v1 `pvp::Session` that
+  was there before, unchanged in what it carries. The organiser names the
+  fight's host (itself when it is one of the two, otherwise the lower id).
+  That copy listens on `port` or, when that is taken (several copies on one
+  PC), one of the next seven - never the lobby port - and tells the organiser
+  where (`Listening`); the organiser tells the other one, which calls. The
+  address the guest is given is the one the organiser sees the fight host
+  at; if that is the organiser's own PC, the address the guest joined the
+  game at. The handshake carries the game's number and the player's id
+  (protocol 26): a link only ever joins the two players the organiser paired.
+
+| Organiser message | Direction | Content |
+|---|---|---|
+| `Join` | player -> organiser | magic, organiser protocol, the fight link's `Hello` (versions, game data), name, wanted colour, game + id when coming back after a dropped line |
+| `Welcome` / `Refuse` | organiser -> player | your id + the game's number / why not (full, started, other build, other mods, kicked, the host closed the game) |
+| `State` | organiser -> player, whenever it changed | the whole `OrgState` as that player needs it (see below) |
+| `Me` | player -> organiser | name, colour, ready |
+| `Pick` | player -> organiser | draft number, which of the offered ships |
+| `Listening` | fight host -> organiser | round, the port its fight link listens on |
+| `Result` | fighter -> organiser | round, the winner's id |
+| `Lobby` | both ways | one of the shop's four messages (`LobbyPlayer`, `LobbySettings`, `ShopStock`, `LobbyGo`), unchanged |
+| `Leave`, `Ping`, `Pong` | | goodbye; sign of life (12 s of silence = gone) |
+
+The organiser is the only writer of the state; clients send requests and show
+what comes back. A player whose line drops in the lobby or the draft is out; in
+a round it keeps its place (`connected = false`) and its copy calls again for
+60 s (`Join` with game + id). **The host leaving ends the game for everybody**
+(no host migration).
+
+### The state (`OrgState`), with room for the later stages
+
+Per game: id, name, phase (lobby / draft / playing / results), settings
+(slots, rounds, scrap, scrap floor, draft size; carried for later: meta HP,
+shop seconds, reroll cost), draft number, who has met whom.
+Per player (by id, 0 = the organiser): name, colour, ready, connected; the
+ships offered, the pick, the ship, its value, **its scrap account**; carried
+for later: meta HP, wins / losses / win streak / loss streak (counted already),
+eliminated, **its own shop seed and reroll count for the round**, and **its
+loadout as the organiser last accepted it** (the shop audit's snapshot, set at
+GO) - the reset between fights and "inspect another player's ship" read that.
+Per round: number, kind (PvP / AI / shop / tournament), a countdown
+(`msLeft`, for the timed shop phase), the pairings (a, b or nobody, the fight's
+host, its address and port, done, winner).
+
+### Finding games
+
+`GameList` is the interface the join screen uses (`Start`, `Poll`, `Games`,
+`Stop`); `LanGameList` is the one implementation. A Steam lobby list or a
+list kept by a small server are two more classes; nothing else changes.
+
+`LanGameList`: once a second a 6-byte question goes out by UDP to the lobby
+port; every hosting copy answers the sender with its game (name, host's name,
+players / slots, phase, PvP version, protocol, TCP port). The question is sent
+from **one socket per IPv4 address of this PC** (plus one unbound), each to
+255.255.255.255, to its network's x.y.z.255 and - the unbound one - to
+127.0.0.1. One socket per address because a broadcast to 255.255.255.255
+leaves by one network only (on Windows the one with the best metric, rarely
+the ZeroTier adapter); bound to the ZeroTier address it leaves by ZeroTier.
+Answers are unicast, so players need no fixed port and several can look from
+one PC. A game that stops answering leaves the list after 4 s. A game of
+another build is shown greyed with its version.
+
+**Not tested: two PCs.** On one PC the question to 127.0.0.1 is what finds
+the game; whether the broadcast crosses a real ZeroTier network needs a
+second machine (ZeroTier carries broadcast; a network with "broadcast" off in
+its settings would not). JOIN BY ADDRESS does not depend on it.
+
+### Colours
+
+Eight, none near the red FTL gives an AI's crew (`ORG_PALETTE`; the test
+checks the distances): Blue, Green, Yellow, Orange, Purple, Cyan, Pink,
+White. The organiser gives a joining player the colour it asks for if free,
+otherwise the first free one; a request for a taken colour changes nothing.
+They travel in `State`, so every copy has everybody's.
+
+In a fight of an organised game (`PvpOrgShipColour`):
+
+* **name tags** (`PvpLobby.cpp`): each in its player's colour (a direct 1v1
+  keeps green / red);
+* **crew outline**: FTL draws a crew member as a tinted glow strip under the
+  sprite (`CrewAnimation::OnRender`, FTLGame.exe 0x46c7f0). The tint is one of
+  four colours private to that function: `COLOR_RED` for somebody else's crew
+  (colourblind mode: `COLOR_CB_BLUE`), `COLOR_YELLOW` for the player's own
+  when not selected, `COLOR_GREEN` when selected or under the mouse. A hook
+  round the function swaps red, blue and yellow for the owner's colour for the
+  length of that call and puts them back. So a crew member has the same
+  outline on both screens, aboard either ship; a selected one stays green
+  (that says "selected"). The three addresses are read out of the function's
+  own instructions (`F3 0F 10 1D <addr>` at +0x6cf78, +0x6d03d, +0x6cc06 from
+  the exe's base) and checked; on another FTL build nothing is changed and the
+  log says so. An AI enemy is never tinted (the hook only acts in a fight
+  between two players of an organised game).
+
+### The draft and the ship's value
+
+At START the organiser's copy lists every ship the hangar offers in PvP
+(FTL's ten x three layouts unless Hyperspace hides that page, + every custom
+ship and layout: `AllShips`), works out each one's value, and deals: one
+shuffled deck, three each, so nobody is offered a ship somebody else is (with
+fewer ships than 3 x players: no ship twice in one offer). Every player sees
+everybody's offers and picks.
+
+Value (`PvpShipValue.h`, numbers read in `ShipInput`): weapons, drones,
+augments (hidden ones too) at blueprint cost; each starting system at its buy
+price + the levels above the level it is sold at, at the blueprint's upgrade
+costs; every reactor bar at the price the upgrade screen asks on that ship;
+crew at the race's store price (a "one of this list" crew slot: the list's
+average); (hull - 30) x 3; missiles, drone parts and fuel at the item price.
+
+`starting scrap = host's figure - (ship value - average of the three offered)`,
+not below `scrap_floor` (30). The pick sets the player's scrap account; the
+shop then starts with it (`LobbySettings` already carried a scrap figure per
+receiver) and the organiser's audit checks every player against **its own**
+budget and against the ship it drafted.
+
+`cmd ship_values` (test interface) / the MCP's `ship_values` list every ship;
+the table is `pvp/ship_values.csv` (see "Status" for what it shows).
+
+What the formula cannot see: room layout, a ship's free 0-cost augment or
+built-in gimmick, the real worth of artillery, crew stats beyond the store
+price. The plan's "small per-ship correction table" is not built.
+
+### The round that exists
+
+`playing`: the organiser pairs the players (random; pairs that have met least
+first; an odd player has no opponent and just sits in its shop). Each copy
+starts its run (`StepRunStart`: NEW GAME, the ship, START - with draft off the
+player uses the hangar himself), each pair's fight link comes up while they
+shop, the shop is the organiser's (stock, audit, GO when **every player who
+has an opponent** is ready and checked). Each fighter reports the result when
+a ship is destroyed or the opponent leaves (`Result`; the first report for a
+fight stands, a different second one is logged). All fights done: `results`;
+the host's BACK TO LOBBY starts over.
+
+### Settings (`pvp_config.txt`)
+
+| Key | Default | |
+|---|---|---|
+| `mode=lobby` | (the launcher's default from 0.14) | nothing is connected at start; HOST GAME / JOIN GAME. The two buttons are also there with the older modes until a direct link is up; using them ends that mode's search for this run of the game. |
+| `lobby_port=` | `port` + 1 | the game's TCP port and the list's UDP port |
+| `slots=`, `rounds=`, `scrap=`, `scrap_floor=`, `draft=` | 4, 8, 150, 30, 3 | what HOST GAME starts with; all but the floor can be changed in the lobby (`draft=0`: no draft) |
+| `game_name=` | "<name>'s game" | |
+
+### Test hooks
+
+`state.org` / `cmd org` (role, screen, the buttons drawn with their centres,
+the game list with where the question was sent, the whole game state, the
+fight link, the crew tint's state and call count), `act org op=...` (host,
+list, join, name, colour, ready, settings, kick, start, pick, back, leave -
+each through the function its button calls), `cmd ship_values`, `info.org`.
+The MCP: `launch_group`, `org`, `org_game`, `ship_values` (`pvp/mcp/README.md`).
+
+### Open points
+
+* Two fighters reporting different winners (both ships destroyed in the same
+  frame, a modified copy): first report stands. A fight host's word could be
+  the rule instead.
+* A fight that never ends (both idle) holds the round: the plan's 5-minute
+  limit is stage 4.
+* No host migration; no rejoin after the game was closed.
+* The organiser trusts a player's `Listening` port and its own view of that
+  player's address; a fight host behind another NAT than the organiser sees
+  would not be reachable (same-network play is the supported case).
+* Fuel counts in the value though an arena uses none (the plan lists it; it is
+  the same 16 for nearly every ship).
 
 ## Pausing
 

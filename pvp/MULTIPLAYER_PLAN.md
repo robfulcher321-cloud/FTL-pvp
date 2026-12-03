@@ -1,7 +1,14 @@
 # FTL PvP: 4-player mode (built to scale to 8)
 
-Robert's design, 2026-12-03. Builds on the 1v1 sync, lobby and shop that work
-today (PvP 0.13.0, protocol 25). Nothing here is built yet.
+Robert's design, 2026-12-03. Builds on the 1v1 sync, lobby and shop (PvP
+0.13.0, protocol 25).
+
+**Status (PvP 0.14.0, protocol 26, organiser protocol 1):** stages 1 - 3 are
+built - see "Build stages" below for what each has and has not, and
+`DESIGN.md` "Organised games" for how. Stages 4+ are not started; the
+organiser's state already carries what they need (per player: scrap account,
+meta HP, win / loss streaks, eliminated, shop seed, reroll count, last
+accepted loadout; per round: kind, countdown, pairings with results).
 
 ## The player's view
 
@@ -126,14 +133,31 @@ lists, as a small per-ship correction table. The formula stays the default.
 
 ## Build stages (each one tested before the next)
 
-1. **Organiser + lobby for N players**:
-   - host / join over the network list;
-   - slots, colours, ready, host settings (rounds, scrap);
-   - the 1v1 game keeps working as "2-player game".
-2. **Player colours in fights**: name tag and crew outline in the owner's
-   colour on every screen; AI stays red.
-3. **Ship draft + ship value**: 3 random ships each, balanced starting scrap.
-   Includes a test listing the value of every ship.
+1. **Organiser + lobby for N players** - BUILT (0.14):
+   - HOST GAME / JOIN GAME in the main menu; the list of games on the local
+     network (UDP question / answer, sent on every network of the PC) behind
+     a `GameList` interface, + join by address;
+   - slots (default 4, the host sets 2 - 8), names, a unique colour each out
+     of eight, ready, host settings (players, rounds, starting scrap, draft
+     on / off), kick, start when everybody is ready;
+   - the organiser has its own link and protocol version; a fight is still
+     run by its two players over the 1v1 link, the organiser names its host;
+   - a game of two plays as before (lobby -> draft -> shop -> fight). The
+     older direct modes (`mode=auto / host / join / relay / steam`) are
+     untouched.
+   - Not built: host migration; a Steam / server list; the game going on
+     after one round (stage 4).
+   - Not tested: finding a game across two PCs on ZeroTier (one PC only).
+2. **Player colours in fights** - BUILT (0.14): name tag and crew outline in
+   the owner's colour on both screens; a selected crew member keeps FTL's
+   green; AI keeps FTL's red (only fights between two players are tinted).
+3. **Ship draft + ship value** - BUILT (0.14): 3 random ships each (no ship
+   offered to two players), the value formula from the game's blueprints,
+   `starting scrap = host's figure - (value - average of the three)`, floor
+   30; each player's shop starts with its own scrap and the organiser checks
+   each against its own budget. The table of every ship: `pvp/ship_values.csv`.
+   Not built: the per-ship correction table for outliers (see the csv's notes
+   in `DESIGN.md`).
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,

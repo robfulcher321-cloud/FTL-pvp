@@ -8,17 +8,40 @@
 # is not changed by the answer. ask_mode=0: don't ask, always PvP.
 ask_mode=1
 
-# auto = try to join, otherwise host (best for two copies of FTL on one PC)
+# lobby = (0.14) nothing to fill in: the main menu has HOST GAME and JOIN GAME.
+#         One player hosts a game of 2 - 8 players; the others see it in the
+#         list (same network: LAN, ZeroTier, Radmin VPN) or type the host's
+#         address. Names, colours, the host's settings, the ship draft and
+#         who fights whom are all done in the game.
+# The older direct 1v1 modes still work (HOST GAME / JOIN GAME are in the menu
+# with them too, until the two copies have found each other):
+# auto = try to join, otherwise host (two copies of FTL on one PC)
 # host = wait for the other player to connect to you
 # join = connect to the host at the IP below
-mode=auto
+mode=lobby
 
 # The other player's IP address (only used by auto/join).
 # Same PC: 127.0.0.1   Same Wi-Fi: the host PC's local IP, e.g. 192.168.1.20
 ip=127.0.0.1
 
-# Both players must use the same port.
+# The port fights use (TCP). Everybody the same. A hosted game listens on the
+# port after it (27016, TCP for the players and UDP for the list of games);
+# lobby_port= changes that. The HOST's firewall must let FTLGame.exe accept
+# connections on both; so must the firewall of whoever hosts a fight (in a
+# game of four, one player of each pair - the organiser picks).
 port=27015
+#lobby_port=27016
+
+# Your name in the lobby and over your ship (it can be changed in the lobby).
+#name=Rob
+
+# What HOST GAME starts with (all of it can be changed in the lobby):
+#slots=4          players, 2 - 8
+#rounds=8         (used once the round loop is built)
+#scrap=150        starting scrap before the ship's value is taken into account
+#scrap_floor=30   nobody starts the shop with less
+#draft=3          ships offered to each player; 0 = no draft, any ship from the hangar
+#game_name=       what the game is called in the list (default "<name>'s game")
 
 # ---- Playing over the internet without port forwarding (pick one) ----
 #

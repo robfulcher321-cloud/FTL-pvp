@@ -197,8 +197,8 @@ else {
 
 # ---------------------------------------------------------------- config
 if (-not (Test-Path 'pvp_config.txt')) {
-    "mode=auto`r`nip=127.0.0.1`r`nport=27015`r`n" | Set-Content 'pvp_config.txt' -Encoding ASCII -NoNewline
-    Say 'Created pvp_config.txt (mode=auto, same PC).' White
+    "mode=lobby`r`nport=27015`r`n" | Set-Content 'pvp_config.txt' -Encoding ASCII -NoNewline
+    Say 'Created pvp_config.txt (mode=lobby: HOST GAME / JOIN GAME in the main menu).' White
 }
 
 # The test interface (pvp/mcp: a local program drives the game) is for the
