@@ -1040,8 +1040,11 @@ Mean 1247, median 1170, sd 440; 80 % of the ships lie between 993 and 1512.
   (average, no limit): one player's three ships were worth 789, 962 and 1372,
   giving 402, 229 or 30 scrap. Now it is the pool's median (1170) with the
   +- 3/4 limit. Against the table: a quarter of the ships are worth more than
-  1336 and a tenth less than 993, so with 150 scrap roughly a third of all
-  ships sit at one of the two limits (37 or 263). The exchange rate (one scrap
+  1336 and a tenth less than 993, and with 150 scrap **more than half of all
+  ships sit at one of the two limits**: 96 of the 312 at 37 (worth 113 or more
+  over the median) and 76 at 263. The limit makes the scrap nearly a
+  three-step scale (rich / in between / poor); a wider limit, or scrap per
+  two points of value, would spread it. The exchange rate (one scrap
   per point of value) is still a balance question for play.
 
 ### Open points

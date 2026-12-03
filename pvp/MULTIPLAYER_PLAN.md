@@ -169,7 +169,7 @@ limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
    shop starts with its own scrap and the organiser checks each against its
    own budget. The table: `pvp/ship_values.csv`.
    Not built: a per-ship correction table. Open for play: the exchange rate
-   (about a third of the ships sit at one of the two limits with 150 scrap).
+   (with 150 scrap 172 of the 312 ships sit at one of the two limits, 37 or 263).
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,
