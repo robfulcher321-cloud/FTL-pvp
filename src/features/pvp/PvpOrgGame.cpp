@@ -339,7 +339,8 @@ namespace
         pvp::Session &net = Net();
         if (!g_org.InGame() || st.phase == OrgPhase::Lobby || st.phase == OrgPhase::Draft)
         {
-            if (g_linkStarted) { net.Park(g_org.InGame() ? "back in the lobby" : "left the organised game"); g_linkStarted = false; }
+            // (not under a fight that is still on screen: the link goes when the player has left that run)
+            if (g_linkStarted && !PvpArenaFighting()) { net.Park(g_org.InGame() ? "back in the lobby" : "left the organised game"); g_linkStarted = false; }
             g_linkRound = 0;
             return;
         }
