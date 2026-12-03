@@ -515,7 +515,17 @@ namespace
         const float FLIGHT = 700.f;
         Point from((int)(to.x + dx / len * FLIGHT), (int)(to.y + dy / len * FLIGHT));
         PDSFire *p = sm.CreatePDSFire(bp, from, to, ship, true);
-        if (p) p->damage.iShieldPiercing = 10; // (through shields, as the battery in a run)
+        if (p)
+        {
+            p->damage.iShieldPiercing = 10; // (through shields, as the battery in a run)
+            // FTL starts a battery shot in the space it reckons the point is in, and one that has to cross from one
+            // ship's window to the other's arrives later (seen 2026-12-04: the same volley hit one ship 0.6 s after
+            // the other). The whole flight is in the target's own window, from the same distance, for both.
+            p->currentSpace = ship;
+            p->position = Pointf((float)from.x, (float)from.y);
+            p->last_position = p->position;
+            p->startPoint = p->position;
+        }
         if (++g_clock.shots == 1 || g_clock.shots % 50 == 0) Note("org: sudden death - the battery fires at both ships (" + std::to_string(g_clock.shots) + " shots so far, level " + std::to_string(SuddenDeathLevel()) + ")");
     }
     void TickSuddenDeath(bool fires)
@@ -1252,7 +1262,7 @@ namespace
                 if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
             std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP   " + Clock(st.round.msLeft) +
                             "   -   ready " + std::to_string(ready) + " of " + std::to_string(all) + " (all ready: it starts now)";
-            int w = 560, x = 640 - w / 2, y = 2;
+            int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
             Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
             TextCentre(10, 640, y + 6, t, C_TEXT);
             return;
@@ -1266,7 +1276,7 @@ namespace
                 const pvp::OrgPairing &f = st.round.pairings[st.round.current];
                 t += st.players[f.a].name + " v " + OpponentLabel(st, f, f.a) + "   " + (st.round.betting ? "betting: " + Clock(st.round.msLeft) : SuddenDeathText());
             }
-            int w = 560, x = 640 - w / 2, y = 2;
+            int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
             Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
             TextCentre(10, 640, y + 6, t, C_TEXT);
             return;
@@ -1277,7 +1287,7 @@ namespace
         std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   " + SuddenDeathText();
         if (mine && mine->done) t += "   -   your fight is over: waiting for " + std::to_string(all - done) + " more";
         else t += "   -   fights done " + std::to_string(done) + " of " + std::to_string(all);
-        int w = 560, x = 640 - w / 2, y = 2;
+        int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
         Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
         TextCentre(10, 640, y + 6, t, C_TEXT);
         // Our fight is over: the others can be watched.
@@ -1420,9 +1430,11 @@ namespace
             return st.players[a].metaHp > st.players[b].metaHp;
         });
         const int W = 150, ROW = 24;
-        int x = 6, y = std::max(crewBottom + 54, 300);
         int h = (int)ids.size() * ROW + 18;
+        int x = 6, y = std::max(crewBottom + 54, 300);
         if (y + h > 588) y = std::max(120, 588 - h);
+        // In the shop the left is the shop panel's: the stack goes to the right edge (the store window is in the middle).
+        if (PvpLobbyShopping()) { x = 1280 - W - 8; y = 104; }
         Box(x - 2, y, W + 4, h, GL_Color(0.03f, 0.06f, 0.1f, 0.8f), C_EDGE);
         Text(9, x + 4, y + 3, "META HP", C_DIM);
         int me = g_org.MyId(), opp = st.OpponentOf(me);

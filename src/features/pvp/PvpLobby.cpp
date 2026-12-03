@@ -69,6 +69,11 @@ namespace
         std::vector<std::string> cargo;           // weapons and drones in the hold
         std::map<std::string, int> augments;
         std::vector<std::string> crew;            // species, sorted
+        // How each crew member looks and is called (protocol 28): every round is a new run of the drafted ship, so
+        // without this the crew came back with new names and new random looks (play-test 2026-12-03). Sorted by
+        // species, then name. Not part of the shop's checks.
+        struct Look { std::string species, name; bool male = true; std::vector<uint8_t> colours; };
+        std::vector<Look> looks;
 
         void Write(pvp::Writer &w) const
         {
@@ -84,6 +89,13 @@ namespace
             w.U8((uint8_t)std::min<size_t>(augments.size(), 200));
             size_t k = 0;
             for (const auto &a : augments) { if (k++ >= 200) break; w.Str(a.first).U8((uint8_t)std::max(0, std::min(255, a.second))); }
+            w.U8((uint8_t)std::min<size_t>(looks.size(), 60));
+            for (size_t i = 0; i < looks.size() && i < 60; ++i)
+            {
+                const Look &l = looks[i];
+                w.Str(l.species).Str(l.name).U8(l.male ? 1 : 0).U8((uint8_t)std::min<size_t>(l.colours.size(), 16));
+                for (size_t c = 0; c < l.colours.size() && c < 16; ++c) w.U8(l.colours[c]);
+            }
         }
         void Read(pvp::Reader &r)
         {
@@ -94,6 +106,13 @@ namespace
             std::vector<std::string> *lists[4] = { &weapons, &drones, &cargo, &crew };
             for (auto *l : lists) { l->resize(std::min<int>(r.U8(), 60)); for (auto &s : *l) s = r.Str(); }
             for (int i = 0, n = r.U8(); i < n && r.Ok(); ++i) { std::string a = r.Str(); augments[a] = r.U8(); }
+            looks.resize(std::min<int>(r.U8(), 60));
+            for (Look &l : looks)
+            {
+                l.species = r.Str(); l.name = r.Str(); l.male = r.U8() != 0;
+                l.colours.resize(std::min<int>(r.U8(), 16));
+                for (uint8_t &c : l.colours) c = r.U8();
+            }
         }
         std::string Key() const
         {
@@ -298,9 +317,60 @@ namespace
         std::sort(s.cargo.begin(), s.cargo.end());
         if (ShipInfo *info = G_->GetShipInfo(0)) s.augments = info->augList;
         for (CrewMember *c : me->vCrewList)
-            if (c && c->iShipId == 0 && !c->IsDrone() && !c->bDead) s.crew.push_back(c->species);
+            if (c && c->iShipId == 0 && !c->IsDrone() && !c->bDead)
+            {
+                s.crew.push_back(c->species);
+                Snapshot::Look l;
+                l.species = c->species;
+                l.name = c->blueprint.crewName.data;
+                l.male = c->blueprint.male;
+                for (int ch : c->blueprint.colorChoices) l.colours.push_back((uint8_t)std::max(0, std::min(255, ch)));
+                s.looks.push_back(l);
+            }
         std::sort(s.crew.begin(), s.crew.end());
+        std::sort(s.looks.begin(), s.looks.end(), [](const Snapshot::Look &a, const Snapshot::Look &b) { return a.species != b.species ? a.species < b.species : a.name < b.name; });
         return s;
+    }
+
+    // The crew of `ship` (its own, not drones) take the names and looks a loadout recorded, species by species.
+    int ApplyLooks(ShipManager *ship, const Snapshot &want)
+    {
+        if (!ship) return 0;
+        std::vector<bool> used(want.looks.size(), false);
+        int n = 0;
+        for (CrewMember *c : ship->vCrewList)
+        {
+            if (!c || c->iShipId != ship->iShipId || c->IsDrone() || c->bDead) continue;
+            for (size_t i = 0; i < want.looks.size(); ++i)
+            {
+                const Snapshot::Look &l = want.looks[i];
+                if (used[i] || l.species != c->species) continue;
+                used[i] = true;
+                if (!l.name.empty() && l.name != c->blueprint.crewName.data)
+                {
+                    TextString ts;
+                    ts.data = l.name;
+                    ts.isLiteral = true;
+                    c->SetName(&ts, true);
+                }
+                if (l.male != c->blueprint.male) c->SetSex(l.male);
+                CrewBlueprint &bp = c->blueprint;
+                if (!l.colours.empty() && l.colours.size() == bp.colorLayers.size() && c->crewAnim)
+                {
+                    bool ok = true;
+                    for (size_t k = 0; k < l.colours.size(); ++k) ok = ok && l.colours[k] < bp.colorLayers[k].size();
+                    if (ok)
+                    {
+                        bp.colorChoices.assign(l.colours.begin(), l.colours.end());
+                        c->crewAnim->layerColors.clear();
+                        for (size_t k = 0; k < bp.colorLayers.size(); ++k) c->crewAnim->layerColors.push_back(bp.colorLayers[k][bp.colorChoices[k]]);
+                    }
+                }
+                ++n;
+                break;
+            }
+        }
+        return n;
     }
 
     // ------------------------------------------------------------ the stock (host)
@@ -944,6 +1014,8 @@ namespace
             if (have[race] > 0) { --have[race]; continue; }
             if (me->AddCrewMemberFromString("", race, false, -1, true, std::rand() % 2 == 0)) ++crewAdded;
         }
+        int looked = ApplyLooks(me, want);
+        log += " " + std::to_string(looked) + " crew given their names and looks;";
         // What the last fight left of missiles and drone parts.
         int missiles = op.missiles >= 0 ? op.missiles : want.missiles, parts = op.droneParts >= 0 ? op.droneParts : want.droneParts;
         if (missiles != me->GetMissileCount()) me->ModifyMissileCount(missiles - me->GetMissileCount());
@@ -1418,7 +1490,8 @@ bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout
     }
     if (want.missiles != ship->GetMissileCount()) ship->ModifyMissileCount(want.missiles - ship->GetMissileCount());
     if (want.droneParts != ship->GetDroneCount()) ship->ModifyDroneCount(want.droneParts - ship->GetDroneCount());
-    log = want.Text() + " (" + std::to_string(added) + " crew added)";
+    int looked = ApplyLooks(ship, want);
+    log = want.Text() + " (" + std::to_string(added) + " crew added, " + std::to_string(looked) + " given their names and looks)";
     return true;
 }
 

@@ -21,7 +21,7 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 27; // 27: the shop's reroll (ShopStock carries the rerolls, LobbyReroll)
+static const uint16_t PROTOCOL_VERSION = 28; // 28: a ship's snapshot carries its crew's names and looks; 27: the shop's reroll (ShopStock carries the rerolls, LobbyReroll)
 static const char *const PVP_MOD_VERSION = "0.15.1";
 
 enum class MsgType : uint8_t
