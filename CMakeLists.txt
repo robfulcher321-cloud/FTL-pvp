@@ -243,6 +243,8 @@ elseif(WIN32)
 
     # FTL PvP: Winsock for src/features/pvp/net/PvpTransport.cpp
     target_link_libraries(Hyperspace PRIVATE ws2_32)
+    # FTL PvP: the in-game updater (src/features/pvp/PvpUpdater.cpp): HTTPS and the release signature
+    target_link_libraries(Hyperspace PRIVATE winhttp bcrypt)
 
     target_compile_definitions(Hyperspace PRIVATE BUILD_DLL)
 endif()

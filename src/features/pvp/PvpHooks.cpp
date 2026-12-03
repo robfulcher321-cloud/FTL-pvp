@@ -14,6 +14,7 @@
 #include "features/pvp/PvpTestApi.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpModeDialog.h"
+#include "features/pvp/PvpUpdater.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "overrides/FileHelper.h"
 #include "features/pvp/PvpUi.h"
@@ -46,6 +47,8 @@ HOOK_METHOD_PRIORITY(CApp, OnInit, -9000, () -> bool)
         cfg = pvp::Config();
         g_configProblem.clear();
     }
+    // A PvP run: is there a newer signed build? (PvpUpdater.cpp; may restart FTL with it, before its window opens)
+    if (cfg.mode != pvp::Config::Mode::Off) PvpCheckForUpdate(cfg.testApi);
 
     bool ret = super();
 
