@@ -882,9 +882,8 @@ namespace
         const pvp::OrgPlayer &op = Org().Me();
         if (op.loadout.empty()) return;
         std::vector<uint8_t> bytes(op.loadout.begin(), op.loadout.end());
-        bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer); // (the Key() form starts with a message type)
         pvp::Reader r(bytes);
-        r.U8();
+        if (r.Type() != MsgType::LobbyPlayer) r.Fail(); // (a loadout is Snapshot::Key(): its message type, then the snapshot)
         Snapshot want;
         want.Read(r);
         if (!r.Ok()) { Note("restore: the organiser's loadout for us is unreadable - the ship stays as the blueprint has it"); return; }
@@ -1058,9 +1057,8 @@ namespace
             return;
         }
         std::vector<uint8_t> bytes(p.loadout.begin(), p.loadout.end());
-        bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer);
         pvp::Reader r(bytes);
-        r.U8();
+        if (r.Type() != MsgType::LobbyPlayer) r.Fail(); // (a loadout is Snapshot::Key(): its message type, then the snapshot)
         Snapshot sn;
         sn.Read(r);
         if (!r.Ok()) { g_inspect = -1; return; }
@@ -1362,9 +1360,8 @@ bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout
 {
     if (!ship || loadout.empty()) return false;
     std::vector<uint8_t> bytes(loadout.begin(), loadout.end());
-    bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer);
     pvp::Reader r(bytes);
-    r.U8();
+    if (r.Type() != MsgType::LobbyPlayer) r.Fail(); // (a loadout is Snapshot::Key(): its message type, then the snapshot)
     Snapshot want;
     want.Read(r);
     if (!r.Ok()) return false;

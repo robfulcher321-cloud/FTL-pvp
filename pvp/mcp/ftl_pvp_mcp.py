@@ -635,6 +635,7 @@ class Session:
         loser = max(by_id)
         upgraded = None
         upgraded_name = None
+        bought = None
         seen_rounds = []
         for guard in range(rounds + 2):
             g = game()
@@ -695,6 +696,20 @@ class Session:
                 r = by_id[0].act("lobby", op="inspect")
                 step("OTHER SHIPS shows another player's ship", (r or {}).get("inspecting", -1) >= 1, r)
                 by_id[0].act("lobby", op="inspect", player=-1)
+                # a purchase that must still be on the ship next round: the cheapest weapon of the new stock
+                weps = sorted([it for it in (lob0().get("stock") or {}).get("items") or [] if it["kind"] == "weapon"], key=lambda it: it.get("price", 999))
+                if weps:
+                    try:
+                        rb = by_id[0].act("lobby", op="buy", name=weps[0]["name"], kind="weapon")
+                        bought = weps[0]["name"]
+                        step("copy a buys %s (%s scrap)" % (bought, weps[0].get("price")), (rb or {}).get("scrap_after", 0) < (rb or {}).get("scrap_before", 0), rb)
+                    except GameError as e:
+                        step("copy a buys a weapon", False, str(e))
+                    step("the host accepts copy a's ship with the purchase", self.wait_for(lambda: me0().get("audit") == "ok", 10.0, 0.5), me0().get("audit_why"))
+            if n == 3 and bought:
+                base = me0().get("base") or {}
+                step("round 3: the %s bought in round 2 is still on copy a's ship (weapons or the hold)" % bought,
+                     bought in (base.get("weapons") or []) + (base.get("cargo") or []), base)
             if n == 3 and upgraded_name:
                 base = me0().get("base") or {}
                 step("round 3: the %s level bought in round 1 (%s) is still on copy a's ship (the loadout is put back every round)" % (upgraded_name, upgraded),

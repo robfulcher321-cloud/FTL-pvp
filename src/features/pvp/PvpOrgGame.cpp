@@ -1115,9 +1115,9 @@ namespace
         int myId = g_org.MyId();
         bool fighter = myId == f.a || myId == f.b || (f.ghostStands && myId == f.ghost);
         int total = 0;
-        for (const pvp::OrgPairing &p : st.round.pairings) if (p.b != pvp::ORG_NOBODY) ++total;
+        for (const pvp::OrgPairing &p : st.round.pairings) if (p.b != pvp::ORG_NOBODY || p.ghost != pvp::ORG_NOBODY) ++total; // (a fight against a ghost counts; a bye does not)
         int number = 0;
-        for (size_t i = 0; i <= st.round.current && i < st.round.pairings.size(); ++i) if (st.round.pairings[i].b != pvp::ORG_NOBODY) ++number;
+        for (size_t i = 0; i <= st.round.current && i < st.round.pairings.size(); ++i) if (st.round.pairings[i].b != pvp::ORG_NOBODY || st.round.pairings[i].ghost != pvp::ORG_NOBODY) ++number;
         if (!st.round.betting) return;
         int w = 560, h = 236, x = 640 - w / 2, y = 150;
         Box(x, y, w, h, C_PANEL, C_EDGE);
