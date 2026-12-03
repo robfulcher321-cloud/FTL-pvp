@@ -349,6 +349,68 @@ def test_server():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_group():
+    print("== launch_group / org / org_game / ship_values: four fake copies in an organised game")
+    d = tempfile.mkdtemp(prefix="ftlpvp_")
+    with open(os.path.join(d, "pvp_config.txt"), "w") as f:
+        f.write("mode=auto\nip=10.0.0.9\n")
+    m = Mcp(d)
+    try:
+        m.rpc("initialize", {"protocolVersion": "2025-06-18"})
+        tools = {t["name"] for t in m.rpc("tools/list")["result"]["tools"]}
+        check({"launch_group", "org", "org_game", "ship_values"} <= tools, "tools/list has launch_group, org, org_game, ship_values", sorted(tools))
+        val, err, _ = m.call("launch_group", count=4, settings={"scrap": 200}, wait_s=30)
+        val = m.wait(val)
+        ports = [c["port"] for c in val.get("copies", [])]
+        check(not err and val.get("ready") and val.get("count") == 4 and ports == [27100, 27101, 27102, 27103] and [c["copy"] for c in val["copies"]] == ["a", "b", "c", "d"],
+              "launch_group: four copies, test ports 27100 - 27103, named a - d in launch order", val)
+        cfg = open(os.path.join(d, "pvp_config.txt")).read()
+        check("mode=lobby" in cfg and "lobby_port=27016" in cfg and "test_api=1" in cfg and "scrap=200" in cfg and "port=27015" in cfg, "launch_group wrote one lobby-mode test config for all copies (with the extra settings)", cfg)
+        check(all(c["role"] == "NONE" and not c["connected"] for c in val["copies"]), "in lobby mode nothing is connected after the start")
+        val2, _, _ = m.call("launch_group", count=4, settings={"scrap": 200}, wait_s=30)
+        check(m.wait(val2).get("count") == 4 and len(discover_ports(d)) == 4, "launch_group again: reports the running four, starts nothing new")
+        val, err, _ = m.call("state", copy="d", section="info")
+        check(not err and val["port"] == 27103, "copy d is the fourth copy", val)
+        val, err, _ = m.call("state", copy="e", section="info")
+        check(err and "only 4 copies" in val, "copy e: an error that says how many run", val)
+        val, err, _ = m.call("org", copy="a", op="host")
+        check(not err and val["org"]["role"] == "host" and val["org"]["game"]["phase"] == "lobby" and val["org"]["game"]["settings"]["scrap"] == 200, "org(a, host): a hosts, its view comes back", val)
+        val, err, _ = m.call("org", copy="b", op="join", address="127.0.0.1")
+        check(not err and val["org"]["my_id"] == 1 and len(val["org"]["game"]["players"]) == 2, "org(b, join, address): b is player 1", val)
+        val, err, _ = m.call("org", copy="c", op="start")
+        check(err and "not in a game" in val, "an op the game refuses comes back as an error result", val)
+        val, err, _ = m.call("org", copy="b", op="leave")
+        val, _, _ = m.call("org", copy="a", op="leave")
+        check(not val["org"]["in_game"], "leave: back out of the game")
+        val, err, _ = m.call("org_game", until="lobby", wait_s=30)
+        val = m.wait(val)
+        check(not err and val.get("all_ok") and val["stage_reached"] == "lobby" and len(val["players"]) == 4 and len({p["colour_name"] for p in val["players"].values()}) == 4,
+              "org_game(until lobby): a hosts, b joins from the list, c and d by address; four players, four colours", val)
+        check(any(s.get("found") for s in val["steps"]), "... the step that found the game in the list says what it found", val["steps"])
+        val, err, _ = m.call("org_game", until="picked", wait_s=30)
+        val = m.wait(val)
+        check(not err and val.get("all_ok") and val["stage_reached"] == "picked" and val["game"]["phase"] == "playing" and all(p["pick"] >= 0 for p in val["players"].values()),
+              "org_game(until picked): carries on from the lobby - ready, start, the draft, every pick; the scrap formula is checked", val)
+        check(len({p["scrap"] for p in val["players"].values()}) > 1 and len(val["round"]["pairings"]) == 2, "... different ships give different starting scrap; two pairings for round 1", val["players"])
+        val, err, _ = m.call("org_game", until="nonsense")
+        check("until must be" in str(val.get("error")), "org_game with an unknown stage says which stages there are", val)
+        val, err, _ = m.call("ship_values", copy="a")
+        check(not err and val["count"] == 3 and val["csv"].startswith("ship,class,name,value") and val["highest"][-1] == [2400, "FAKE_SHIP_BIG"] and os.path.exists(os.path.join(d, "pvp_ship_values.csv")),
+              "ship_values: the table as csv, saved in the FTL folder, with the extremes", val)
+        val, err, _ = m.call("ship_values", copy="a", ship="PLAYER_SHIP_HARD")
+        check(not err and val["ships"][0]["value"] == 812, "ship_values(ship): one ship", val)
+        # launch_pair after a group: the four are closed, two start in the old direct mode
+        val, err, _ = m.call("launch_pair", wait_s=30)
+        val = m.wait(val)
+        check(not err and val.get("ready") and len(discover_ports(d)) == 2 and "mode=auto" in open(os.path.join(d, "pvp_config.txt")).read(), "launch_pair after a group: the four are closed, two copies in the direct 1v1 mode", val)
+        val, _, _ = m.call("close_all")
+        time.sleep(0.5)
+        check(open(os.path.join(d, "pvp_config.txt")).read().startswith("mode=auto\nip=10.0.0.9") and discover_ports(d) == [], "close_all: every copy gone, the player's own config back", val)
+    finally:
+        m.close()
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def discover_ports(d):
     return sorted(f for f in os.listdir(d) if f.startswith("pvp_test_api_"))
 
@@ -381,6 +443,7 @@ def test_faults():
 if __name__ == "__main__":
     test_compare()
     test_server()
+    test_group()
     test_faults()
     print("\n%d check(s) failed%s" % (len(fails), ": " + "; ".join(fails) if fails else ""))
     sys.exit(1 if fails else 0)

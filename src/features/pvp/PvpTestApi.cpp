@@ -270,6 +270,14 @@ namespace
         j.K("data_kind").S(mine.dataKind == 2 ? "package contents" : (mine.dataKind == 1 ? "whole-file CRC" : "unknown"));
         j.K("data_files").I(mine.dataFiles);
         j.K("ping_ms").I(s.LastPingMs());
+        {
+            // The organised game this copy is in (the whole of it: cmd org / state.org).
+            pvp::Organiser &o = PvpOrg();
+            j.K("org").Obj();
+            j.K("role").S(o.IsHost() ? "host" : (o.GetRole() == pvp::Organiser::Role::Client ? "client" : "none")).K("in_game").B(o.InGame()).K("my_id").I(o.MyId());
+            j.K("phase").S(o.InGame() ? pvp::OrgPhaseName(o.State().phase) : "").K("players").I(o.InGame() ? o.State().Count() : 0).K("round").I(o.InGame() ? (long long)o.State().round.number : 0);
+            j.EndObj();
+        }
         j.K("now_ms").I((long long)pvp::NowMs());
         j.K("screen").S(Screen());
         j.K("fighting").B(t.fighting);
@@ -1965,7 +1973,7 @@ void PvpTestApiStart(const pvp::Config &cfg)
     std::string problem;
     // Two copies on one PC read the same pvp_config.txt: the second finds the
     // first's port taken and uses the next.
-    if (!g_server.Start(cfg.testApiPort, 4, &problem))
+    if (!g_server.Start(cfg.testApiPort, 8, &problem))
     {
         hs_log_file("PvP TEST INTERFACE could not start: %s\n", problem.c_str());
         Net().Note("TEST INTERFACE could not start: " + problem);

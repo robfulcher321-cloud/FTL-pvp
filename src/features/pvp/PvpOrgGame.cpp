@@ -1068,6 +1068,7 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     else if (op == "pick") DoAct(A_PICK, req.IntOr("index", 0), err);
     else if (op == "back") DoAct(A_BACK_LOBBY, 0, err);
     else if (op == "cut") g_org.DebugCutLine();
+    else if (op == "ship_values") { PvpOrgTestShipValues(req, j, err); return; } // (the same as cmd ship_values, for a test MCP that only has `act`)
     else err = "org: unknown op '" + op + "' (host, list, list_close, join, leave, name, colour, ready, kick, settings, start, pick, back, cut)";
     if (err.empty()) j.K("screen").S(ScreenName(Screen())).K("in_game").B(g_org.InGame()).K("phase").S(pvp::OrgPhaseName(g_org.State().phase));
 }

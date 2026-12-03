@@ -781,6 +781,8 @@ def info():
            "problems": {"replay": 0, "lost_shots": 0, "late_results": 0, "crew": 0, "drones": 0, "local_only_shots": 0, "frame_self_check": 0},
            "status": "PvP: READY vs 127.0.0.1 (1 ms)" if connected else "PvP: looking for opponent at 127.0.0.1:27015...",
            "arena": "Arena: vs X" if fighting else "", "paused": False, "event_window": False, "game_over": False}
+    ov = org_view() if CFG.get("mode") == "lobby" else None
+    out["org"] = {"role": ov["role"], "in_game": ov["in_game"], "my_id": ov["my_id"], "phase": (ov.get("game") or {}).get("phase", ""), "players": len((ov.get("game") or {}).get("players", {})), "round": 0} if ov else {"role": "none", "in_game": False}
     if ROLE == "GUEST":
         out.update({"buffer_ms": 40, "jitter_ms": 3, "behind_ms": int(DELAY * 1000) if snap and fighting else -1, "frames_queued": len(GUEST["snaps"]), "frames_shown": 100,
                     "ms_since_frame": 10, "orders_sent": GUEST["orders"], "orders_unconfirmed": 0, "clicks_sent": GUEST["orders"]})
@@ -875,6 +877,13 @@ def handle(req):
             ships, proj = view()
             return {"info": info(), "ships": ships, "projectiles": proj, "lobby": lobby_state(),
                     "environment": {"asteroids": CFG.get("hazard") == "asteroids", "sun": False, "pulsar": False, "nebula": False, "storm": False} if ships else {}}
+        if cmd == "org":
+            return {"org": org_view()}
+        if cmd == "ship_values":
+            rows = [("PLAYER_SHIP_HARD", "Kestrel Cruiser", "The Kestrel", 812), ("PLAYER_SHIP_HARD_2", "Kestrel Cruiser", "Red-Tail", 790), ("FAKE_SHIP_BIG", "Big", "Big One", 2400)]
+            if req.get("format") == "json" or req.get("ship"):
+                return {"count": len(rows), "ships": [{"ship": r[0], "class": r[1], "name": r[2], "value": r[3]} for r in rows if not req.get("ship") or r[0] == req.get("ship")]}
+            return {"count": len(rows), "csv": "ship,class,name,value,weapons\n" + "".join("%s,%s,%s,%d,100\n" % r for r in rows)}
         if cmd == "log":
             return read_log(req)
         if cmd == "capture":
@@ -937,6 +946,8 @@ def handle(req):
             what = a.get("action")
             if what == "lobby":
                 return lobby_act(a)
+            if what == "org":
+                return org_act(a)
             ships, _ = view()
             if not ships:
                 raise ValueError("not in a run")
@@ -970,6 +981,150 @@ def handle(req):
             threading.Timer(0.2, lambda: os._exit(0)).start()
             return {"quitting": True}
     raise ValueError("unknown cmd '%s'" % cmd)
+
+
+# ---------------------------------------------------------------- an organised game (mode=lobby), faked
+#
+# The real thing is pvp::Organiser (tested by pvp/tests/organiser_test.cpp). Here the "organiser" is a JSON file
+# every fake copy in the folder reads and writes: enough for the MCP's launch_group / org / org_game plumbing.
+ORG_FILE = os.path.join(DIR, "fake_org.json")
+ORG_ME = {"id": -1, "role": "none", "name": "", "list": False, "problem": ""}
+ORG_COLOURS = ["Blue", "Green", "Yellow", "Orange", "Purple", "Cyan", "Pink", "White"]
+
+
+def org_load():
+    try:
+        with open(ORG_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def org_save(g):
+    tmp = ORG_FILE + ".%d" % os.getpid()
+    with open(tmp, "w") as f:
+        json.dump(g, f)
+    os.replace(tmp, ORG_FILE)
+
+
+def org_view():
+    g = org_load()
+    me = ORG_ME
+    if g and me["id"] >= 0 and str(me["id"]) not in g["players"]:
+        me.update({"id": -1, "role": "none", "problem": "the host removed you from the game"})
+    if not g and me["id"] >= 0:
+        me.update({"id": -1, "role": "none", "problem": "the host closed the game"})
+    in_game = me["id"] >= 0 and g is not None
+    out = {"on": True, "role": me["role"], "in_game": in_game, "joining": False, "my_id": me["id"], "problem": me["problem"], "name_field": me["name"], "lobby_port": int(CFG.get("lobby_port", 27016)),
+           "screen": "choice" if not in_game else {"lobby": "lobby", "results": "lobby", "draft": "draft", "playing": "round"}[g["phase"]],
+           "fight_link": {"started": False, "listen_port": 0, "ready": False}, "crew_tint": {"state": "not looked yet", "calls": 0, "ship_colours": []},
+           "list": {"open": me["list"], "problem": "", "asked": ["any -> 127.0.0.1"] if me["list"] else [],
+                    "games": [{"name": g["name"], "host": g["players"]["0"]["name"], "address": "127.0.0.1", "port": int(CFG.get("lobby_port", 27016)), "players": len(g["players"]), "slots": g["settings"]["slots"],
+                               "phase": g["phase"]}] if me["list"] and g else []}}
+    if in_game:
+        others_ready = all(p["ready"] for k, p in g["players"].items() if k != "0")
+        game = dict(g)
+        game["can_start"] = g["phase"] == "lobby" and len(g["players"]) >= 2 and others_ready
+        game["cannot_start_why"] = "" if game["can_start"] else ("waiting for players" if len(g["players"]) < 2 else "waiting for somebody to be ready")
+        out["game"] = game
+    return out
+
+
+def org_act(req):
+    me = ORG_ME
+    op = req.get("op")
+    g = org_load()
+    def player(name, colour):
+        return {"name": name, "colour": colour, "colour_name": ORG_COLOURS[colour], "ready": False, "connected": True, "ship": "", "ship_value": 0, "scrap": 0, "pick": -1, "offers": [], "wins": 0, "losses": 0}
+    if op == "name":
+        me["name"] = req.get("name", "")
+        if g and me["id"] >= 0:
+            g["players"][str(me["id"])]["name"] = me["name"]
+            org_save(g)
+    elif op == "host":
+        g = {"id": os.getpid(), "name": (me["name"] or "Host") + "'s game", "phase": "lobby", "draft_no": 0,
+             "settings": {"slots": int(CFG.get("slots", 4)), "rounds": 8, "scrap": int(CFG.get("scrap", 150)), "scrap_floor": 30, "draft": 3},
+             "players": {"0": player(me["name"] or "Host", 0)}, "round": {"number": 0, "pairings": []}}
+        me.update({"id": 0, "role": "host", "problem": "", "list": False})
+        org_save(g)
+        note("org: hosting game %d '%s'" % (g["id"], g["name"]))
+    elif op in ("list", "list_close"):
+        me["list"] = op == "list"
+    elif op == "join":
+        if not g:
+            me["problem"] = "nobody answers at 127.0.0.1"
+            raise ValueError(me["problem"])
+        if g["phase"] != "lobby":
+            raise ValueError("the game has already started")
+        free = [i for i in range(1, g["settings"]["slots"]) if str(i) not in g["players"]]
+        if not free:
+            me["problem"] = "the game is full"
+            raise ValueError(me["problem"])
+        used = {p["colour"] for p in g["players"].values()}
+        g["players"][str(free[0])] = player(me["name"] or "Player %d" % (free[0] + 1), [c for c in range(8) if c not in used][0])
+        me.update({"id": free[0], "role": "client", "problem": "", "list": False})
+        org_save(g)
+    elif not g or me["id"] < 0:
+        raise ValueError("not in a game")
+    elif op == "colour":
+        c = int(req.get("colour", 0))
+        if c not in {p["colour"] for k, p in g["players"].items() if k != str(me["id"])}:
+            g["players"][str(me["id"])].update({"colour": c, "colour_name": ORG_COLOURS[c]})
+            org_save(g)
+    elif op == "ready":
+        g["players"][str(me["id"])]["ready"] = bool(req.get("on", True))
+        org_save(g)
+    elif op == "leave":
+        if me["id"] == 0:
+            os.remove(ORG_FILE)
+        else:
+            g["players"].pop(str(me["id"]), None)
+            org_save(g)
+        me.update({"id": -1, "role": "none"})
+    elif me["id"] != 0 and op in ("settings", "kick", "start", "back"):
+        raise ValueError("only the host")
+    elif op == "settings":
+        for k in ("slots", "rounds", "scrap", "draft"):
+            if k in req:
+                g["settings"][k] = int(req[k])
+        for k, p in g["players"].items():
+            p["ready"] = False
+        org_save(g)
+    elif op == "kick":
+        if str(req.get("player")) not in g["players"] or str(req.get("player")) == "0":
+            raise ValueError("nobody to kick in that slot")
+        g["players"].pop(str(req.get("player")))
+        org_save(g)
+    elif op == "start":
+        if len(g["players"]) < 2 or not all(p["ready"] for k, p in g["players"].items() if k != "0"):
+            raise ValueError("waiting for players")
+        g["draft_no"] += 1
+        n = 0
+        for k in sorted(g["players"]):
+            g["players"][k]["offers"] = [{"ship": "FAKE_SHIP_%d" % (n + i), "name": "Fake %d" % (n + i), "value": 400 + 37 * (n + i)} for i in range(3)]
+            g["players"][k]["pick"] = -1
+            n += 3
+        g["phase"] = "draft"
+        org_save(g)
+    elif op == "pick":
+        p = g["players"][str(me["id"])]
+        i = int(req.get("index", 0))
+        if g["phase"] != "draft" or not 0 <= i < len(p["offers"]) or p["pick"] >= 0:
+            raise ValueError("not one of the ships offered")
+        vals = [o["value"] for o in p["offers"]]
+        p.update({"pick": i, "ship": p["offers"][i]["ship"], "ship_value": vals[i], "scrap": max(g["settings"]["scrap_floor"], g["settings"]["scrap"] - (vals[i] - (sum(vals) + 1) // 3))})
+        if all(q["pick"] >= 0 for q in g["players"].values()):
+            ids = sorted(int(k) for k in g["players"])
+            g["round"] = {"number": 1, "pairings": [{"a": ids[i], "b": ids[i + 1] if i + 1 < len(ids) else -1, "host": ids[i], "host_addr": "", "host_port": 0, "done": False, "winner": -1} for i in range(0, len(ids), 2)]}
+            g["phase"] = "playing"
+        org_save(g)
+    elif op == "back":
+        g["phase"] = "lobby"
+        org_save(g)
+    else:
+        raise ValueError("org: unknown op '%s'" % op)
+    v = org_view()
+    return {"op": op, "screen": v["screen"], "in_game": v["in_game"], "phase": (v.get("game") or {}).get("phase", "lobby")}
 
 
 def serve_client(conn):
@@ -1007,7 +1162,7 @@ def main():
         while True:
             time.sleep(1)
     srv = None
-    for port in range(int(CFG["test_api_port"]), int(CFG["test_api_port"]) + 4):
+    for port in range(int(CFG["test_api_port"]), int(CFG["test_api_port"]) + 8):
         try:
             srv = socket.socket()
             srv.bind(("127.0.0.1", port))
@@ -1051,7 +1206,10 @@ def main():
             note("connected to 127.0.0.1 (we are HOST)")
             note("handshake complete - ready")
             host_reader(conn)
-    threading.Thread(target=link, daemon=True).start()
+    if CFG.get("mode") == "lobby":
+        note("mode=lobby: nothing is connected until a game is hosted or joined")  # (an organised game: org_act)
+    else:
+        threading.Thread(target=link, daemon=True).start()
     while True:
         conn, _ = srv.accept()
         threading.Thread(target=serve_client, args=(conn,), daemon=True).start()
