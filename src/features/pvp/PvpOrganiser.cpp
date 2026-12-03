@@ -88,7 +88,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
         for (const OrgOffer &o : p.offers) w.Str(o.ship).Str(o.name).I32(o.value);
         w.U8((uint8_t)p.pick).Str(p.ship).I32(p.shipValue).I32(p.scrap);
         w.I32(p.metaHp).U16(p.wins).U16(p.losses).U16(p.winStreak).U16(p.lossStreak).U32(p.shopSeed).U16(p.rerolls);
-        w.U8(p.place).I32(p.missiles).I32(p.droneParts).I32(p.lastDamage).I32(p.lastIncome);
+        w.U8(p.place).I32(p.missiles).I32(p.droneParts).I32(p.lastDamage).I32(p.lastIncome).U8(p.watching);
         WriteBytes(w, p.loadout);
     }
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
@@ -122,7 +122,7 @@ bool OrgReadState(Reader &r, OrgState &s)
         for (int k = 0; k < offers && r.Ok() && k < 8; ++k) { OrgOffer o; o.ship = r.Str(); o.name = r.Str(); o.value = r.I32(); p.offers.push_back(o); }
         p.pick = (int8_t)r.U8(); p.ship = r.Str(); p.shipValue = r.I32(); p.scrap = r.I32();
         p.metaHp = r.I32(); p.wins = r.U16(); p.losses = r.U16(); p.winStreak = r.U16(); p.lossStreak = r.U16(); p.shopSeed = r.U32(); p.rerolls = r.U16();
-        p.place = r.U8(); p.missiles = r.I32(); p.droneParts = r.I32(); p.lastDamage = r.I32(); p.lastIncome = r.I32();
+        p.place = r.U8(); p.missiles = r.I32(); p.droneParts = r.I32(); p.lastDamage = r.I32(); p.lastIncome = r.I32(); p.watching = r.U8();
         std::string lo = r.Str();
         p.loadout.assign(lo.begin(), lo.end());
     }
@@ -677,6 +677,7 @@ void Organiser::HostBeginRound()
         if (!pl.present) continue;
         pl.shopSeed = seed + state.round.number * 104729u + (uint32_t)i * 15485863u;
         pl.rerolls = 0;
+        pl.watching = ORG_NOBODY; // (the fights watched are over)
     }
     // The shop phase: shopSeconds to buy (the first round: to upgrade), then GO.
     state.round.msLeft = (int32_t)state.set.shopSeconds * 1000;
@@ -942,6 +943,23 @@ void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
     case OrgMsg::Leave:
         HostDrop(p, "left: " + r.Str());
         break;
+    case OrgMsg::Watch:
+    {
+        uint8_t t = r.U8();
+        if (!r.Ok()) break;
+        OrgPlayer &me = state.players[p.id];
+        if (t != ORG_NOBODY && (t >= ORG_MAX_PLAYERS || !state.players[t].present || t == p.id)) t = ORG_NOBODY;
+        if (me.watching != t) { me.watching = t; p.needKey = true; Log("player " + std::to_string(p.id) + (t == ORG_NOBODY ? std::string(" stops watching") : " watches player " + std::to_string(t) + "'s fight")); Changed(); }
+        break;
+    }
+    case OrgMsg::Picture:
+    {
+        bool key = r.U8() != 0;
+        if (!r.Ok()) break;
+        std::vector<uint8_t> payload(frame.begin() + 2, frame.end());
+        HostPicture(p.id, payload, key);
+        break;
+    }
     case OrgMsg::Ping:
     {
         uint64_t t = r.U64();
@@ -1048,8 +1066,95 @@ void Organiser::ClientHandle(const std::vector<uint8_t> &frame)
         if (r.Ok()) pingMs = (int)(NowMs() - t);
         break;
     }
+    case OrgMsg::Picture:
+    {
+        int from = r.U8();
+        bool key = r.U8() != 0;
+        if (!r.Ok()) break;
+        if (picturesNeedKey && !key) break;
+        picturesNeedKey = false;
+        LobbyMsg m;
+        m.frame.assign(frame.begin() + 3, frame.end());
+        m.from = from;
+        if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; break; } // (not shown fast enough: start again at a key picture)
+        picturesIn.push_back(m);
+        break;
+    }
     default: break;
     }
+}
+
+// ---- spectating
+
+void Organiser::Watch(int target)
+{
+    if (!InGame()) return;
+    uint8_t t = target < 0 || target >= ORG_MAX_PLAYERS ? ORG_NOBODY : (uint8_t)target;
+    picturesIn.clear();
+    picturesNeedKey = true;
+    if (role == Role::Host)
+    {
+        if (state.players[0].watching != t) { state.players[0].watching = t; Log(t == ORG_NOBODY ? std::string("player 0 stops watching") : "player 0 watches player " + std::to_string(t) + "'s fight"); Changed(); }
+        return;
+    }
+    link.SendFrame(Writer((MsgType)OrgMsg::Watch).U8(t).Data());
+}
+
+bool Organiser::Watched(int id) const
+{
+    for (const OrgPlayer &p : state.players) if (p.present && p.watching == id && p.connected) return true;
+    if (role == Role::Host && state.players[0].watching == id) return true;
+    return false;
+}
+
+void Organiser::SendPicture(const std::vector<uint8_t> &payload, bool key)
+{
+    if (!InGame()) return;
+    if (role == Role::Host) { HostPicture(0, payload, key); return; }
+    if (link.PendingBytes() > 1024 * 1024) return; // (our own line is slow: this picture is dropped; the next key one restarts it)
+    Writer w((MsgType)OrgMsg::Picture);
+    w.U8(key ? 1 : 0);
+    std::vector<uint8_t> out = w.Data();
+    out.insert(out.end(), payload.begin(), payload.end());
+    link.SendFrame(out);
+}
+
+void Organiser::HostPicture(int from, const std::vector<uint8_t> &payload, bool key)
+{
+    if (from < 0 || from >= ORG_MAX_PLAYERS) return;
+    std::vector<uint8_t> out;
+    out.push_back((uint8_t)OrgMsg::Picture);
+    out.push_back((uint8_t)from);
+    out.push_back(key ? 1 : 0);
+    out.insert(out.end(), payload.begin(), payload.end());
+    for (auto &pp : peers)
+    {
+        Peer &p = *pp;
+        if (p.closing || p.id <= 0 || state.players[p.id].watching != from) continue;
+        if (p.link.PendingBytes() > 768 * 1024) { p.needKey = true; continue; } // (a slow line: dropped, restarted at the next key picture)
+        if (p.needKey && !key) continue;
+        p.needKey = false;
+        p.link.SendFrame(out);
+    }
+    if (state.players[0].watching == from && from != 0)
+    {
+        if (picturesNeedKey && !key) return;
+        picturesNeedKey = false;
+        LobbyMsg m;
+        m.frame = payload;
+        m.from = from;
+        if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; return; }
+        picturesIn.push_back(m);
+    }
+}
+
+bool Organiser::PopPicture(int &from, std::vector<uint8_t> &payload)
+{
+    if (picturesIn.empty()) return false;
+    payload = std::move(picturesIn.front().frame);
+    from = picturesIn.front().from;
+    picturesIn.erase(picturesIn.begin());
+    return true;
 }
 
 void Organiser::TickClient(uint64_t now)

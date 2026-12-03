@@ -58,6 +58,8 @@ enum class OrgMsg : uint8_t
     Leave = 10,    // player -> organiser: goodbye (+ reason)
     Ping = 11,
     Pong = 12,
+    Watch = 13,    // player -> organiser: I watch this player's fight (ORG_NOBODY: I stop)
+    Picture = 14,  // a fighter -> organiser -> whoever watches it: one picture of its screen (PvpSpectate.cpp)
 };
 
 // ---- colours: eight that can be told apart, none of them the red FTL gives an AI enemy.
@@ -123,6 +125,7 @@ struct OrgPlayer
     uint8_t place = 0;          // its final place once eliminated or the game is over (1 = the winner); 0 = still in it
     int32_t missiles = -1, droneParts = -1; // left after its last fight (-1: as its loadout says)
     int32_t lastDamage = 0, lastIncome = 0; // what the last round did to it (the round screen says so)
+    uint8_t watching = ORG_NOBODY; // whose fight it watches (stage 5): that player's copy sends pictures while somebody does
     uint32_t shopSeed = 0;      // its own stock for this round's shop
     uint16_t rerolls = 0;       // rerolls bought in this shop phase
     std::vector<uint8_t> loadout; // its ship as the organiser last accepted it (PvpLobby's Snapshot): the reset between fights, and what others inspect
@@ -319,6 +322,13 @@ public:
     // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
     void SendLobby(const std::vector<uint8_t> &frame, int to = -1);
     bool PopLobby(std::vector<uint8_t> &frame, int &from);
+    // Spectating (stage 5): watch a player's fight (ORG_NOBODY: stop); a fighter's pictures (a payload
+    // PvpSpectate.cpp makes) go to the organiser, which passes them on to whoever watches that fighter.
+    void Watch(int target);
+    void SendPicture(const std::vector<uint8_t> &payload, bool key);
+    bool PopPicture(int &from, std::vector<uint8_t> &payload);
+    // Somebody watches this player (its copy should send pictures).
+    bool Watched(int id) const;
     // Where the fight of this pairing is reached by its guest ("" = not known yet).
     std::string FightAddress(const OrgPairing &p) const;
 
@@ -347,7 +357,9 @@ private:
         std::string address;
         uint32_t sentRevision = 0;
         bool closing = false;
+        bool needKey = true;      // its picture stream broke (dropped for a slow line): only a key picture can restart it
     };
+    void HostPicture(int from, const std::vector<uint8_t> &payload, bool key);
 
     void Log(const std::string &s) { if (log) log("org: " + s); }
     void Changed() { ++revision; }
@@ -397,6 +409,8 @@ private:
 
     struct LobbyMsg { std::vector<uint8_t> frame; int from; };
     std::vector<LobbyMsg> lobbyIn;
+    std::vector<LobbyMsg> picturesIn;
+    bool picturesNeedKey = true;
 };
 
 } // namespace pvp

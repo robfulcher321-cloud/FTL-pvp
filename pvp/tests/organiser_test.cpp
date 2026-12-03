@@ -563,6 +563,26 @@ static void TestWholeGame()
     CHECK(e.winner != ORG_NOBODY && e.players[e.winner].place == 1 && !e.players[e.winner].eliminated, "a winner is crowned, first place");
     bool kept = !kinds.empty() && kinds.size() <= 6 && kinds[0] == 'A';
     CHECK(kept, ("rounds played: " + kinds).c_str());
+    // Spectating: b watches c; c's pictures reach b (from the first key picture on), nobody else.
+    {
+        int cid = c.MyId(), bid = b.MyId();
+        b.Watch(cid);
+        Run(all, 1500, [&]() { return host.State().players[bid].watching == cid && c.Watched(cid); });
+        CHECK(host.State().players[bid].watching == cid && c.Watched(cid) && !b.Watched(bid), "b watches c: everybody knows, so c's copy knows to send pictures");
+        std::vector<uint8_t> delta = { 9, 9 }, key = { 1, 2, 3, 4 }, got;
+        int from = -1;
+        c.SendPicture(delta, false); // (before any key picture: no use to b)
+        c.SendPicture(key, true);
+        c.SendPicture(delta, false);
+        std::vector<std::vector<uint8_t>> seen;
+        Run(all, 1500, [&]() { while (b.PopPicture(from, got)) seen.push_back(got); return seen.size() >= 2; });
+        std::vector<uint8_t> none;
+        int f2 = -1;
+        CHECK(seen.size() == 2 && seen[0] == key && seen[1] == delta && from == cid && !host.PopPicture(f2, none), "c's pictures reach b, starting at the key picture; not the organiser, who doesn't watch");
+        b.Watch(-1);
+        Run(all, 1500, [&]() { return host.State().players[bid].watching == ORG_NOBODY; });
+        CHECK(!c.Watched(cid), "b stops watching: c stops being watched");
+    }
     CHECK(host.BackToLobby(), "from the end of the game back to the lobby");
     Run(all, 1500, [&]() { return c.State().phase == OrgPhase::Lobby; });
     CHECK(c.State().phase == OrgPhase::Lobby && c.State().Count() == 3, "everybody is back in the lobby for a rematch");

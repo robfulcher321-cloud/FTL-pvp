@@ -32,6 +32,7 @@
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
+#include "features/pvp/PvpSpectate.h"
 #include "features/pvp/PvpShipValue.h"
 #include "features/pvp/net/PvpTestJson.h"
 
@@ -499,7 +500,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -904,6 +905,7 @@ namespace
                 else { what = vs + ": lost"; c = C_BAD; }
             }
             Text(10, x + 600, ry + 2, what, c);
+            if (st.round.fighting && pr && !pr->done && PvpSpectateCanWatch(id) && (pr->b == pvp::ORG_NOBODY || pr->a == id)) Button(x + w - 86, ry - 3, 70, 20, "WATCH", A_WATCH, id);
         }
     }
 
@@ -962,6 +964,10 @@ namespace
         int w = 560, x = 640 - w / 2, y = 2;
         Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
         TextCentre(10, 640, y + 6, t, C_TEXT);
+        // Our fight is over: the others can be watched.
+        if (mine && mine->done && !PvpSpectateWatching())
+            for (const pvp::OrgPairing &p : st.round.pairings)
+                if (!p.done && PvpSpectateCanWatch(p.a)) { Button(x + w + 6, y, 120, 24, "WATCH A FIGHT", A_WATCH, p.a); break; }
     }
 
     // ------------------------------------------------------------ what the buttons do
@@ -1020,6 +1026,10 @@ namespace
             return true;
         case A_INFO_BACK: EndPreview(true); return true;
         case A_BACK_LOBBY: if (!g_org.BackToLobby()) { err = "only the host, after the game"; return false; } return true;
+        case A_WATCH:
+            if (!PvpSpectateCanWatch(arg)) { err = "that fight isn't on (or it's yours)"; return false; }
+            PvpSpectateWatch(arg);
+            return true;
         }
         return false;
     }
@@ -1061,6 +1071,7 @@ void PvpOrgTick()
     if (g_org.InGame() && g_name.empty() && g_edit != 1) g_name = g_org.Me().name; // (the name the organiser gave us)
     TickPreview();
     TickRound();
+    PvpSpectateTick();
 }
 
 void PvpOrgRender()
@@ -1083,12 +1094,26 @@ void PvpOrgRender()
         break;
     }
     CSurface::GL_SetColor(COLOR_WHITE);
+    PvpSpectateRender(); // (over all of it)
 }
 
 bool PvpOrgMouseDown(int x, int y)
 {
+    if (PvpSpectateMouseDown(x, y)) return true;
     Scr s = Screen();
-    if (s == S_NONE) return false;
+    if (s == S_NONE)
+    {
+        // In a run: the strip's own button (WATCH).
+        for (size_t i = g_btns.size(); i-- > 0;)
+        {
+            const Btn b = g_btns[i];
+            if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
+            std::string err;
+            if (!DoAct(b.act, b.arg, err) && !err.empty()) Say(err);
+            return true;
+        }
+        return false;
+    }
     bool modal = s == S_JOIN || s == S_LOBBY || s == S_DRAFT || s == S_OVER || (s == S_ROUND && g_org.Me().eliminated);
     for (size_t i = g_btns.size(); i-- > 0;)
     {
@@ -1112,6 +1137,7 @@ bool PvpOrgMouseDown(int x, int y)
 
 bool PvpOrgKeyDown(int key, bool shift)
 {
+    if (PvpSpectateKeyDown(key)) return true;
     if (!g_edit && Screen() == S_PREVIEW && (key == 13 || key == 271)) return true; // (Enter must not start a run from the preview)
     if (!g_edit) return false;
     std::string &t = g_edit == 1 ? g_name : g_address;
@@ -1306,6 +1332,8 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("round").Obj();
         j.K("number").I(st.round.number).K("kind").I((int)st.round.kind).K("kind_name").S(KindName(st.round.kind)).K("fighting").B(st.round.fighting).K("ms_left").I(st.round.msLeft).K("ai_level").I(st.round.aiLevel);
         j.K("ai_fight").B(PvpArenaAiFighting());
+        j.K("spectate");
+        PvpSpectateTestState(j);
         j.K("pairings").Arr();
         for (const pvp::OrgPairing &p : st.round.pairings)
         {
@@ -1373,6 +1401,7 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     else if (op == "info_back") DoAct(A_INFO_BACK, 0, err);
     else if (op == "back") DoAct(A_BACK_LOBBY, 0, err);
     else if (op == "cut") g_org.DebugCutLine();
+    else if (op == "watch") { int t = req.IntOr("player", -1); if (t < 0) PvpSpectateWatch(-1); else DoAct(A_WATCH, t, err); }
     else if (op == "ship_values") { PvpOrgTestShipValues(req, j, err); return; } // (the same as cmd ship_values, for a test MCP that only has `act`)
     else err = "org: unknown op '" + op + "' (host, list, list_close, join, leave, name, colour, ready, kick, settings, start, pick, back, cut)";
     if (err.empty()) j.K("screen").S(ScreenName(Screen())).K("in_game").B(g_org.InGame()).K("phase").S(pvp::OrgPhaseName(g_org.State().phase));

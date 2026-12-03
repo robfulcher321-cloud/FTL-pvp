@@ -218,8 +218,15 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    - Not built yet: rerolling the shop; inspecting another player's ship;
      settings for the shop / fight time and meta HP in the lobby (defaults;
      the test interface sets them).
-5. **Spectating**: watch any running fight (read-only frame stream), switch
-   between fights.
+5. **Spectating** - BUILT (0.15): a player whose fight is over (WATCH A FIGHT
+   on the strip at the top, or WATCH on the round table) and an eliminated one
+   (by itself) watches any fight that is on, AI fights included: a live
+   picture of one fighter's screen, 640 x 360 at six a second (RGB565, the
+   difference to the last picture, zlib; a whole one every two seconds),
+   through the organiser to whoever watches; PREV / NEXT / STOP WATCHING (Esc,
+   the arrow keys). Only a watched player's copy sends pictures. Needs FTL
+   1.6.9's graphics layer (frame read-back, texture from pixels: found by
+   their bytes). Not built: watching a player's own view of both sides at once.
 6. **Mini tournament** every 4th round: sequential fights everyone watches,
    scrap betting before each, no meta-HP damage.
 7. **End of game** - BUILT with stage 4: last player standing (or the most
