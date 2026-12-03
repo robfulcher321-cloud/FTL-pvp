@@ -632,7 +632,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -797,6 +797,9 @@ namespace
         row(1, "ROUNDS", std::to_string((int)st.set.rounds));
         row(2, "SCRAP", std::to_string(st.set.scrap));
         row(3, "SHIP DRAFT", st.set.draft ? "3 ships each" : "off (hangar)");
+        row(4, "META HP", std::to_string(st.set.metaHp));
+        row(5, "SHOP TIME", std::to_string(st.set.shopSeconds) + " s");
+        row(6, "SUDDEN DEATH", "after " + std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min");
         if (host && !results)
         {
             Button(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); Button(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
@@ -804,11 +807,14 @@ namespace
             Button(cx + 126, sy + 92, 34, 26, "-50", A_SCRAP, -50); Button(cx + 162, sy + 92, 34, 26, "-10", A_SCRAP, -10);
             Button(cx + 278, sy + 92, 34, 26, "+10", A_SCRAP, 10); Button(cx + 314, sy + 92, 34, 26, "+50", A_SCRAP, 50);
             Button(cx + 300, sy + 128, 60, 26, st.set.draft ? "OFF" : "ON", A_DRAFT, 0);
+            Button(cx + 162, sy + 164, 34, 26, "-10", A_META, -10); Button(cx + 278, sy + 164, 34, 26, "+10", A_META, 10);
+            Button(cx + 162, sy + 200, 34, 26, "-10", A_SHOPTIME, -10); Button(cx + 278, sy + 200, 34, 26, "+10", A_SHOPTIME, 10);
+            Button(cx + 162, sy + 236, 34, 26, "-1", A_SUDDEN, -60); Button(cx + 278, sy + 236, 34, 26, "+1", A_SUDDEN, 60);
         }
         CSurface::GL_SetColor(C_DIM);
-        freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 170), 350,
-                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the typical ship (the median of all of them) starts the shop with that much less scrap, a cheaper one with more - at most 3/4 of the starting scrap either way. The same ship always starts with the same scrap."
-                                                      : "No draft: everybody picks any ship in the hangar and starts the shop with the same scrap.");
+        freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 278), 350,
+                                         st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
+                                                      : "No draft: everybody picks any ship in the hangar and starts with the same scrap.");
 
         // The last round.
         if (results)
@@ -1252,9 +1258,12 @@ namespace
         }
         case A_LEAVE: DoLeave(g_org.IsHost() ? "the host closed the game" : "left"); g_joinOpen = false; StopList(); return true;
         case A_KICK: if (!g_org.Kick(arg, "")) { err = "nobody to kick in that slot"; return false; } return true;
-        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT:
+        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT: case A_META: case A_SHOPTIME: case A_SUDDEN:
         {
             pvp::OrgSettings s = st.set;
+            if (act == A_META) s.metaHp = std::max(10, std::min(1000, s.metaHp + arg));
+            if (act == A_SHOPTIME) s.shopSeconds = (uint16_t)std::max(10, std::min(600, (int)s.shopSeconds + arg));
+            if (act == A_SUDDEN) s.fightSeconds = (uint16_t)std::max(60, std::min(1800, (int)s.fightSeconds + arg));
             if (act == A_SLOTS) s.slots = (uint8_t)std::max(2, std::min(pvp::ORG_MAX_PLAYERS, (int)s.slots + arg));
             if (act == A_ROUNDS) s.rounds = (uint16_t)std::max(1, std::min(99, (int)s.rounds + arg));
             if (act == A_SCRAP) s.scrap = std::max(0, std::min(2000, s.scrap + arg));

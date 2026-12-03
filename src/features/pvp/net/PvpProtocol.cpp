@@ -51,6 +51,7 @@ const char *NameOf(MsgType t)
     case MsgType::LobbySettings: return "LobbySettings";
     case MsgType::ShopStock: return "ShopStock";
     case MsgType::LobbyGo: return "LobbyGo";
+    case MsgType::LobbyReroll: return "LobbyReroll";
     }
     return "Unknown";
 }

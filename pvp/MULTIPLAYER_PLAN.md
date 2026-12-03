@@ -213,9 +213,17 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    - a strip at the top of the screen in a fight (round, clock, fights done),
      the round table in the menu (meta HP, W / L, scrap, how each fight stands);
    - test interface: `org_loop` plays a whole game with every running copy.
-   - Not built yet: rerolling the shop; inspecting another player's ship;
-     settings for the shop / fight time and meta HP in the lobby (defaults;
-     the test interface sets them).
+   - the shop (Robert, 2026-12-03): 12 items in a different mix every time -
+     at least 2 weapons, 1 drone, 1 augment, 1 crew; the rest a weapon 40 %,
+     each other kind 20 % (on average ~5 weapons, 2 - 3 of each other kind;
+     sometimes 3 crew and 2 weapons); kinds share pages (about three); every
+     system the ship has room for; REROLL: a new stock for 20 scrap, 40, 80
+     ... within the shop, back to 20 next round (everything offered this
+     round stays buyable as far as the host's check goes; fees count as
+     spent); OTHER SHIPS: any other player's ship as the organiser accepted it
+     at its last GO (systems, reactor, weapons, drones, augments, crew);
+   - the lobby's host settings: players, rounds, scrap, draft, meta HP, shop
+     time, sudden death.
 4c. **How a fight is won, and how much a loss costs** - BUILT (0.15):
    - a fight is lost when FTL's own run would be over on the loser's copy: the
      ship destroyed, or the whole crew dead with nobody left to clone (FTL's

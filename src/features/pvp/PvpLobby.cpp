@@ -142,11 +142,12 @@ namespace
         bool have = false;
         std::vector<StockItem> items;
         int missiles = 0, missilePrice = 0, droneParts = 0, dronePartPrice = 0;
+        uint8_t rerolls = 0; // how often this round's shop was rerolled (organised games)
         void Write(pvp::Writer &w) const
         {
             w.U32(round).U16((uint16_t)items.size());
             for (const StockItem &i : items) w.U8(i.cat).Str(i.bp).I32(i.price);
-            w.I32(missiles).I32(missilePrice).I32(droneParts).I32(dronePartPrice);
+            w.I32(missiles).I32(missilePrice).I32(droneParts).I32(dronePartPrice).U8(rerolls);
         }
         void Read(pvp::Reader &r)
         {
@@ -155,6 +156,7 @@ namespace
             items.resize(std::min<int>(r.U16(), 400));
             for (StockItem &i : items) { i.cat = r.U8(); i.bp = r.Str(); i.price = r.I32(); }
             missiles = r.I32(); missilePrice = r.I32(); droneParts = r.I32(); dronePartPrice = r.I32();
+            rerolls = r.U8();
             have = r.Ok();
         }
         std::string Text() const
@@ -186,12 +188,15 @@ namespace
     bool g_haveSettings = false;        // guest: the host's have arrived on this connection
     Player g_players[MAX_PLAYERS];
     Stock g_stock[MAX_PLAYERS];         // host: per player; guest: only its own slot is filled
+    std::string g_lastSentTo[MAX_PLAYERS]; // host (organised games): what each player was last sent
     std::string g_myName;
     bool g_ready = false;
     bool g_shopPending = false, g_shopOpen = false, g_released = true, g_skipShop = false, g_skipThisRun = false;
     uint64_t g_runStartedAt = 0;
     std::string g_runShip;
     uint32_t g_shopRound = 0;
+    int g_rerollsSeen = 0;              // the rerolls of this shop already paid for and shown
+    int g_inspect = -1;                 // the player whose ship the shop's OTHER SHIPS window shows (organised games)
     Snapshot g_base;
     bool g_hasBase = false;
     int g_appliedScrap = 0;
@@ -338,10 +343,26 @@ namespace
         BlueprintManager *bm = G_->GetBlueprints();
         Rng rng(seed);
         for (int i = 0; i < 8; ++i) rng.Next();
-        PickFrom(bm->weaponBlueprints, g_cfg.shopWeapons, 0, rng, st.items);
-        PickFrom(bm->droneBlueprints, g_cfg.shopDrones, 1, rng, st.items);
-        PickFrom(bm->augmentBlueprints, g_cfg.shopAugments, 2, rng, st.items);
-        PickFrom(bm->crewBlueprints, g_cfg.shopCrew, 3, rng, st.items);
+        int counts[4] = { g_cfg.shopWeapons, g_cfg.shopDrones, g_cfg.shopAugments, g_cfg.shopCrew };
+        if (OrgMode())
+        {
+            // An organised game's shop (Robert, 2026-12-03): some of everything, in a different mix every time -
+            // at least 2 weapons, 1 drone, 1 augment and 1 crew member, the rest of the shop_items (12) each a
+            // weapon 40 % of the time, a drone, an augment or crew 20 % each. On average about 5 weapons and 2 - 3
+            // of each other kind; sometimes 3 crew and only 2 weapons.
+            static const int minimum[4] = { 2, 1, 1, 1 }, weight[4] = { 40, 20, 20, 20 };
+            for (int c = 0; c < 4; ++c) counts[c] = minimum[c];
+            for (int k = 5; k < g_cfg.shopItems; ++k)
+            {
+                int roll = (int)(rng.Next() % 100u), c = 0;
+                for (int at = weight[0]; roll >= at && c < 3; at += weight[++c]) {}
+                ++counts[c];
+            }
+        }
+        PickFrom(bm->weaponBlueprints, counts[0], 0, rng, st.items);
+        PickFrom(bm->droneBlueprints, counts[1], 1, rng, st.items);
+        PickFrom(bm->augmentBlueprints, counts[2], 2, rng, st.items);
+        PickFrom(bm->crewBlueprints, counts[3], 3, rng, st.items);
         st.missiles = g_cfg.shopMissiles;
         st.droneParts = g_cfg.shopDroneParts;
         ItemBlueprint *mi = bm->GetItemBlueprint("missiles"), *dr = bm->GetItemBlueprint("drones");
@@ -350,6 +371,15 @@ namespace
         st.have = true;
         return st;
     }
+
+    // The reroll (organised games): a new random stock for one player's shop, for a fee that doubles with each
+    // reroll in the same shop (the settings' rerollCost: 20, 40, 80 ...; back to 20 next round). Everything a
+    // player was offered this round stays buyable as far as the host's check goes (what was bought before a
+    // reroll was bought from the stock then), and the fees count as spent.
+    std::vector<StockItem> g_offered[MAX_PLAYERS];
+    uint8_t g_rerolls[MAX_PLAYERS] = {};
+    int RerollFee(int done) { int base = OrgMode() ? std::max(0, Org().State().set.rerollCost) : 20; return base << std::min(done, 10); }
+    int RerollFees(int n) { int t = 0; for (int k = 0; k < n; ++k) t += RerollFee(k); return t; }
 
     void HostNewRound(uint32_t round)
     {
@@ -366,6 +396,8 @@ namespace
                 g_stock[id].missiles = 0;
                 g_stock[id].droneParts = 0;
             }
+            g_offered[id] = g_stock[id].items;
+            g_rerolls[id] = 0;
         }
         if (UpgradeOnly(round)) Note("host: round " + std::to_string(round) + " is the game's first: upgrades only, no shop");
         Note("host: round " + std::to_string(round) + " - starting scrap " + std::to_string(g_set.scrap) + ", stock seed " + std::to_string(g_set.seed) +
@@ -374,6 +406,22 @@ namespace
         if (g_set.stockMode == 1)
             for (int id = 1; id < MAX_PLAYERS; ++id)
                 if (!OrgMode() ? id == 1 : Org().State().players[id].present) Note("host: stock of player " + std::to_string(id) + ": " + g_stock[id].Text());
+    }
+
+    void HostReroll(int id, uint32_t round)
+    {
+        if (!OrgMode() || id < 0 || id >= MAX_PLAYERS || round != g_set.round || UpgradeOnly(round) || g_goRound == g_set.round) return;
+        const Player &p = g_players[id];
+        int fee = RerollFee(g_rerolls[id]);
+        // (what the player's ship had at its last word: enough scrap left for the fee)
+        if (p.hasNow && p.now.scrap < fee) { Note("host: player " + std::to_string(id) + " can't pay the " + std::to_string(fee) + " scrap reroll (has " + std::to_string(p.now.scrap) + ")"); return; }
+        uint8_t n = ++g_rerolls[id];
+        uint32_t seed = (g_set.stockMode == 1 ? g_set.seed + (uint32_t)id * 104729u : g_set.seed) + (uint32_t)n * 2246822519u + (uint32_t)id * 7u;
+        g_stock[id] = MakeStock(round, seed);
+        g_stock[id].rerolls = n;
+        g_offered[id].insert(g_offered[id].end(), g_stock[id].items.begin(), g_stock[id].items.end());
+        Note("host: player " + std::to_string(id) + " '" + ShownName(id) + "' rerolled its shop (" + std::to_string(n) + (n == 1 ? " time, " : " times, ") + std::to_string(fee) + " scrap): " + g_stock[id].Text());
+        g_lastSentTo[id].clear();
     }
 
     // ------------------------------------------------------------ the host's check
@@ -467,7 +515,8 @@ namespace
         for (const std::string &c : b.cargo) ++had[bm->droneBlueprints.count(c) && !bm->weaponBlueprints.count(c) ? 1 : 0][c];
         have[2] = n.augments; had[2] = b.augments;
         Add(have[3], n.crew); Add(had[3], b.crew);
-        for (const StockItem &i : st.items) if (i.cat < 4) { ++stockLeft[i.cat][i.bp]; price[i.cat][i.bp] = i.price; }
+        for (const StockItem &i : (OrgMode() ? g_offered[id] : st.items)) if (i.cat < 4) { ++stockLeft[i.cat][i.bp]; price[i.cat][i.bp] = i.price; }
+        cost += RerollFees(g_rerolls[id]); // (the shop's rerolls, paid from the same scrap)
         static const char *what[4] = { "weapon", "drone", "augment", "crew member" };
         for (int c = 0; c < 4; ++c)
         {
@@ -580,7 +629,6 @@ namespace
     }
 
     // Host: its settings, the stock and what it knows of every player, to the guest.
-    std::string g_lastSentTo[MAX_PLAYERS];
     void HostSendAll(bool force)
     {
         if (!IsHost() || !LinkUp()) return;
@@ -646,6 +694,7 @@ namespace
         CloseShopWindows(Gui());
         g_released = true;
         g_shopOpen = false;
+        g_inspect = -1;
         g_shopPending = false;
         g_ready = false;
         g_players[MyId()].ready = false;
@@ -792,10 +841,12 @@ namespace
         }
         for (const StockItem &i : st.items) if (i.cat < 4) items[i.cat].push_back(std::make_pair(i.bp, i.price));
         addCategory(CategoryType::SYSTEMS, "SYSTEMS", systems, true);
-        addCategory(CategoryType::WEAPONS, "WEAPONS", items[0], true);
-        addCategory(CategoryType::DRONES, "DRONES", items[1], true);
-        addCategory(CategoryType::AUGMENTS, "AUGMENTS", items[2], true);
-        addCategory(CategoryType::CREW, "CREW", items[3], true);
+        // (an organised game's small, mixed shop: kinds share pages, about three of them in all)
+        bool own = !OrgMode();
+        addCategory(CategoryType::WEAPONS, "WEAPONS", items[0], own);
+        addCategory(CategoryType::DRONES, "DRONES", items[1], own);
+        addCategory(CategoryType::AUGMENTS, "AUGMENTS", items[2], own);
+        addCategory(CategoryType::CREW, "CREW", items[3], own);
         g_resourceNames.clear();
         auto addResource = [&def](const char *type, int count, int price) {
             if (count <= 0) return;
@@ -898,6 +949,8 @@ namespace
         g_shopPending = false;
         g_shopOpen = true;
         g_shopRound = g_set.round;
+        g_rerollsSeen = 0;
+        g_inspect = -1;
         g_ready = false;
         if (OrgMode() && g_shopRound % 1000u > 1u) RestoreShip(gui, me);
         // The host's scrap figure, for both.
@@ -944,12 +997,95 @@ namespace
     // ------------------------------------------------------------ the panel
 
     struct Btn { int x = 0, y = 0, w = 0, h = 0; bool shown = false; bool Hit(int px, int py) const { return shown && px >= x && px < x + w && py >= y && py < y + h; } };
-    Btn g_btnName, g_btnMinus, g_btnPlus, g_btnMinus10, g_btnPlus10, g_btnReady, g_btnShop;
+    Btn g_btnName, g_btnMinus, g_btnPlus, g_btnMinus10, g_btnPlus10, g_btnReady, g_btnShop, g_btnReroll, g_btnInspect, g_btnInsPrev, g_btnInsNext, g_btnInsClose;
 
     void Box(int x, int y, int w, int h, GL_Color fill, GL_Color edge)
     {
         CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, fill);
         CSurface::GL_DrawRectOutline(x, y, w, h, edge, 2.f);
+    }
+    void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit);
+
+    // INSPECT (organised games): another player's ship as the organiser last accepted it (at its last GO) - its
+    // systems, reactor, weapons, drones, augments, crew. Cycles through the other players.
+    void NextInspect(int dir)
+    {
+        if (!OrgMode()) { g_inspect = -1; return; }
+        const pvp::OrgState &st = Org().State();
+        int start = g_inspect < 0 ? (dir > 0 ? -1 : MAX_PLAYERS) : g_inspect;
+        for (int k = 1; k <= MAX_PLAYERS; ++k)
+        {
+            int id = ((start + dir * k) % MAX_PLAYERS + MAX_PLAYERS) % MAX_PLAYERS;
+            if (id != MyId() && st.players[id].present && !st.players[id].ship.empty()) { g_inspect = id; return; }
+        }
+        g_inspect = -1;
+    }
+    std::string Title(const std::string &kind, const std::string &name)
+    {
+        BlueprintManager *bm = G_->GetBlueprints();
+        if (kind == "w") { auto it = bm->weaponBlueprints.find(name); if (it != bm->weaponBlueprints.end()) return it->second.desc.title.GetText(); }
+        if (kind == "d") { auto it = bm->droneBlueprints.find(name); if (it != bm->droneBlueprints.end()) return it->second.desc.title.GetText(); }
+        if (kind == "a") { auto it = bm->augmentBlueprints.find(name); if (it != bm->augmentBlueprints.end()) return it->second.desc.title.GetText(); }
+        if (kind == "c") { auto it = bm->crewBlueprints.find(name); if (it != bm->crewBlueprints.end()) return it->second.desc.title.GetText(); }
+        return name;
+    }
+    void DrawInspect()
+    {
+        if (g_inspect < 0 || !OrgMode()) return;
+        const pvp::OrgState &st = Org().State();
+        if (g_inspect >= MAX_PLAYERS || !st.players[g_inspect].present) { g_inspect = -1; return; }
+        const pvp::OrgPlayer &p = st.players[g_inspect];
+        GL_Color text(0.85f, 0.95f, 1.f, 1.f), dim(0.6f, 0.7f, 0.8f, 1.f);
+        int x = 336, y = 96, w = 580, h = 520;
+        Box(x, y, w, h, GL_Color(0.03f, 0.05f, 0.09f, 0.97f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+        ShipBlueprint *sb = G_->GetBlueprints()->GetShipBlueprint(p.ship, -1);
+        std::string shipName = sb && sb->blueprintName == p.ship ? sb->name.GetText() : p.ship;
+        CSurface::GL_SetColor(text);
+        freetype::easy_print(14, (float)(x + 14), (float)(y + 10), p.name + "  -  " + shipName);
+        CSurface::GL_SetColor(dim);
+        freetype::easy_print(10, (float)(x + 14), (float)(y + 34), "Meta HP " + std::to_string(p.metaHp) + "   Wins " + std::to_string(p.wins) + "   Losses " + std::to_string(p.losses) + "   Scrap " + std::to_string(p.scrap) +
+                                                                     (p.eliminated ? "   ELIMINATED" : ""));
+        DrawButton(g_btnInsPrev, x + w - 250, y + 8, 70, 24, "< PREV", false);
+        DrawButton(g_btnInsNext, x + w - 176, y + 8, 70, 24, "NEXT >", false);
+        DrawButton(g_btnInsClose, x + w - 102, y + 8, 90, 24, "CLOSE", false);
+        if (p.loadout.empty())
+        {
+            CSurface::GL_SetColor(dim);
+            freetype::easy_printAutoNewlines(11, (float)(x + 14), (float)(y + 70), w - 28, "No finished shop yet: this is shown from the first fight on, as the ship was when its fights began.");
+            CSurface::GL_SetColor(COLOR_WHITE);
+            return;
+        }
+        std::vector<uint8_t> bytes(p.loadout.begin(), p.loadout.end());
+        bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer);
+        pvp::Reader r(bytes);
+        r.U8();
+        Snapshot sn;
+        sn.Read(r);
+        if (!r.Ok()) { g_inspect = -1; return; }
+        int col1 = x + 14, col2 = x + 300, ly = y + 62;
+        auto head = [&](int cx, int &cy, const std::string &t) { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)cx, (float)cy, t); cy += 16; };
+        auto line = [&](int cx, int &cy, const std::string &t) { CSurface::GL_SetColor(text); freetype::easy_print(11, (float)cx, (float)cy, t); cy += 15; };
+        int y1 = ly, y2 = ly;
+        head(col1, y1, "SYSTEMS  (reactor " + std::to_string(sn.reactor) + ")");
+        for (const auto &sl : sn.systems) line(col1, y1, ShipSystem::SystemIdToName(sl.first) + "  " + std::to_string(sl.second));
+        y1 += 8;
+        head(col1, y1, "CREW");
+        std::map<std::string, int> crew;
+        for (const std::string &c : sn.crew) ++crew[c];
+        for (const auto &c : crew) line(col1, y1, (c.second > 1 ? std::to_string(c.second) + " x " : std::string()) + Title("c", c.first));
+        head(col2, y2, "WEAPONS");
+        for (const std::string &wpn : sn.weapons) if (!wpn.empty()) line(col2, y2, Title("w", wpn));
+        y2 += 8;
+        head(col2, y2, "DRONES");
+        for (const std::string &d : sn.drones) if (!d.empty()) line(col2, y2, Title("d", d));
+        y2 += 8;
+        head(col2, y2, "AUGMENTS");
+        for (const auto &a : sn.augments) line(col2, y2, (a.second > 1 ? std::to_string(a.second) + " x " : std::string()) + Title("a", a.first));
+        y2 += 8;
+        head(col2, y2, "MISSILES " + std::to_string(sn.missiles) + "   DRONE PARTS " + std::to_string(sn.droneParts));
+        CSurface::GL_SetColor(dim);
+        freetype::easy_print(9, (float)(x + 14), (float)(y + h - 18), "As the organiser accepted it when its last fights began.");
+        CSurface::GL_SetColor(COLOR_WHITE);
     }
     void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit)
     {
@@ -973,7 +1109,7 @@ namespace
 
     void DrawPanel()
     {
-        for (Btn *b : { &g_btnName, &g_btnMinus, &g_btnPlus, &g_btnMinus10, &g_btnPlus10, &g_btnReady, &g_btnShop }) b->shown = false;
+        for (Btn *b : { &g_btnName, &g_btnMinus, &g_btnPlus, &g_btnMinus10, &g_btnPlus10, &g_btnReady, &g_btnShop, &g_btnReroll, &g_btnInspect, &g_btnInsPrev, &g_btnInsNext, &g_btnInsClose }) b->shown = false;
         if (!Active()) return;
         CApp *app = App();
         if (!app) return;
@@ -1034,7 +1170,7 @@ namespace
         // y 96) and covered the top of every info box (Robert). Everything is
         // drawn in FTL's own 1280 x 720 frame, which FTL scales to the window
         // as a whole, so the two can't meet at another resolution either.
-        int x = 8, y = 296, w = 316, h = 226;
+        int x = 8, y = 296, w = 316, h = OrgMode() ? 262 : 226;
         Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
         CSurface::GL_SetColor(text);
         const bool upgradeOnly = UpgradeOnly(g_shopRound);
@@ -1075,6 +1211,13 @@ namespace
                 : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
         DrawButton(g_btnShop, x + 10, y + 188, 112, 28, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
         DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
+        if (OrgMode())
+        {
+            // The reroll (20 scrap, doubling within the shop) and a look at the other players' ships.
+            if (!upgradeOnly) DrawButton(g_btnReroll, x + 10, y + 224, 150, 28, "REROLL  (" + std::to_string(RerollFee(g_rerollsSeen)) + ")", false);
+            DrawButton(g_btnInspect, upgradeOnly ? x + 10 : x + 166, y + 224, 140, 28, "OTHER SHIPS", g_inspect >= 0);
+        }
+        DrawInspect();
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
@@ -1436,6 +1579,12 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame, int from)
         g_stock[id] = st;
         return true;
     }
+    if (type == MsgType::LobbyReroll)
+    {
+        uint32_t round = r.U32();
+        if (r.Ok() && IsHost() && OrgMode()) HostReroll(from, round);
+        return true;
+    }
     if (type == MsgType::LobbyGo)
     {
         uint32_t round = r.U32();
@@ -1494,6 +1643,21 @@ void PvpLobbyTick()
         }
         else if (g_shopOpen)
         {
+            // A reroll the host made for us: pay its fee here and show the new stock.
+            const Stock &mine = g_stock[MyId()];
+            if (OrgMode() && mine.have && mine.round == g_shopRound && mine.rerolls > g_rerollsSeen)
+            {
+                int fee = 0;
+                for (int k = g_rerollsSeen; k < mine.rerolls; ++k) fee += RerollFee(k);
+                ship->ModifyScrapCount(-fee, false);
+                g_rerollsSeen = mine.rerolls;
+                bool wasOpen = gui->storeScreens.bOpen;
+                if (wasOpen) gui->storeScreens.Close();
+                OpenStore(gui, ship, mine);
+                if (!wasOpen && gui->storeScreens.bOpen) gui->storeScreens.Close();
+                Say("Rerolled: a new shop (" + std::to_string(fee) + " scrap). Next reroll: " + std::to_string(RerollFee(g_rerollsSeen)) + " scrap.");
+                Note("shop: rerolled (" + std::to_string(g_rerollsSeen) + "), paid " + std::to_string(fee) + ": " + mine.Text());
+            }
             if (g_set.scrap != g_appliedScrap)
             {
                 // The host changed the figure in the moment we entered: follow it.
@@ -1561,6 +1725,23 @@ bool PvpLobbyMouseDown(int x, int y)
     if (g_btnMinus10.Hit(x, y)) { ChangeScrap(-50); return true; }
     if (g_btnPlus10.Hit(x, y)) { ChangeScrap(50); return true; }
     if (g_btnReady.Hit(x, y)) { SetReady(!g_ready); return true; }
+    if (g_btnInsClose.Hit(x, y)) { g_inspect = -1; return true; }
+    if (g_btnInsPrev.Hit(x, y)) { NextInspect(-1); return true; }
+    if (g_btnInsNext.Hit(x, y)) { NextInspect(1); return true; }
+    if (g_btnInspect.Hit(x, y)) { if (g_inspect >= 0) g_inspect = -1; else NextInspect(1); return true; }
+    if (g_inspect >= 0 && x >= 336 && x < 336 + 580 && y >= 96 && y < 96 + 520) return true; // (the window covers the store)
+    if (g_btnReroll.Hit(x, y))
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        int fee = RerollFee(g_rerollsSeen);
+        if (g_released || !g_shopOpen) return true;
+        if (!me || me->currentScrap < fee) { Say("A reroll costs " + std::to_string(fee) + " scrap."); return true; }
+        if (g_ready) { g_ready = false; g_players[MyId()].ready = false; }
+        if (IsHost()) HostReroll(MyId(), g_shopRound);
+        else { pvp::Writer w(MsgType::LobbyReroll); w.U32(g_shopRound); SendUp(w.Data()); }
+        Note("shop: reroll asked for (" + std::to_string(fee) + " scrap)");
+        return true;
+    }
     if (g_btnShop.Hit(x, y))
     {
         CommandGui *gui = Gui();
@@ -1706,7 +1887,7 @@ void PvpLobbyTestState(pvp::JOut &j)
     // The stock this copy has for its own player (the host also has everyone's).
     const Stock &st = g_stock[MyId()];
     j.K("stock").Obj();
-    j.K("have").B(st.have).K("round").I(st.round);
+    j.K("have").B(st.have).K("round").I(st.round).K("rerolls").I(st.rerolls).K("rerolls_paid").I(g_rerollsSeen).K("next_reroll_fee").I(RerollFee(g_rerollsSeen)).K("inspecting").I(g_inspect);
     j.K("items").Arr();
     static const char *cats[] = { "weapon", "drone", "augment", "crew" };
     for (const StockItem &i : st.items) { j.Obj(); j.K("kind").S(cats[i.cat & 3]).K("name").S(i.bp).K("price").I(i.price); j.EndObj(); }
@@ -1754,6 +1935,20 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         int before = g_set.scrap;
         ChangeScrap(req.IntOr("value", g_set.scrap) - g_set.scrap);
         j.K("scrap").I(g_set.scrap).K("was").I(before).K("note").S(g_note);
+    }
+    else if (op == "reroll")
+    {
+        // As the REROLL button.
+        if (!g_btnReroll.shown) err = "no REROLL button now (an organised game's shop after its first fight)";
+        else PvpLobbyMouseDown(g_btnReroll.x + 2, g_btnReroll.y + 2);
+        j.K("fee").I(RerollFee(g_rerollsSeen)).K("note").S(g_note);
+    }
+    else if (op == "inspect")
+    {
+        // As OTHER SHIPS / NEXT: the window on the next other player's ship (player= picks one).
+        int want = req.IntOr("player", -2);
+        if (want >= 0) g_inspect = want; else if (want == -1) g_inspect = -1; else NextInspect(1);
+        j.K("inspecting").I(g_inspect);
     }
     else if (op == "ready")
     {

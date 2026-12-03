@@ -21,7 +21,7 @@ namespace pvp
 {
 
 static const uint32_t PROTOCOL_MAGIC = 0x50565046; // "FPVP"
-static const uint16_t PROTOCOL_VERSION = 26;
+static const uint16_t PROTOCOL_VERSION = 27; // 27: the shop's reroll (ShopStock carries the rerolls, LobbyReroll)
 static const char *const PVP_MOD_VERSION = "0.15.0";
 
 enum class MsgType : uint8_t
@@ -65,6 +65,7 @@ enum class MsgType : uint8_t
     LobbySettings = 23, // command: host -> all: the receiver's player id, lobby on / off, round, starting scrap, stock mode, stock seed
     ShopStock = 24,     // command: host -> a player: the round's stock for that player (weapons, drones, augments, crew with prices; missiles, drone parts)
     LobbyGo = 25,       // command: host -> all: everyone is ready and checked: the round's fights start; the list of pairings
+    LobbyReroll = 26,   // command: a player -> host (organised games): a new random stock for my shop this round (it pays the fee)
 };
 
 static const uint8_t FIRST_GAME_MSG = 9;

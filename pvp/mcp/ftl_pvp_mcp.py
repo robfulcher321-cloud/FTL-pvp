@@ -658,6 +658,31 @@ class Session:
                 time.sleep(1.0)
                 upgraded = (me0().get("now") or {}).get("systems", {}).get("shields", 0)
                 step("round 1: copy a upgrades its shields (%s -> %s)" % (was, upgraded), upgraded > was, me0().get("now"))
+            if n == 2:
+                # the reroll (20 scrap, doubling) and the mixed stock; a look at another player's ship
+                lob0 = lambda: by_id[0].state().get("lobby") or {}
+                stock = lob0().get("stock") or {}
+                kinds = {}
+                for it in stock.get("items") or []:
+                    kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
+                step("round 2's shop: 12 items, at least 2 weapons and 1 of each other kind (%s)" % kinds,
+                     sum(kinds.values()) == 12 and kinds.get("weapon", 0) >= 2 and all(kinds.get(k, 0) >= 1 for k in ("drone", "augment", "crew")), stock)
+                scrap0 = (me0().get("now") or {}).get("scrap")
+                names0 = [it["name"] for it in stock.get("items") or []]
+                try:
+                    by_id[0].act("lobby", op="reroll")
+                except GameError as e:
+                    step("copy a rerolls its shop", False, str(e))
+                ok = self.wait_for(lambda: (lob0().get("stock") or {}).get("rerolls_paid") == 1, 10.0, 0.5)
+                time.sleep(1.5)
+                st2 = lob0().get("stock") or {}
+                scrap1 = (me0().get("now") or {}).get("scrap")
+                step("the reroll: a new stock, 20 scrap paid (%s -> %s), the next one costs 40" % (scrap0, scrap1),
+                     ok and scrap0 is not None and scrap1 == scrap0 - 20 and st2.get("next_reroll_fee") == 40 and [it["name"] for it in st2.get("items") or []] != names0, st2)
+                step("the host still accepts copy a's ship after the reroll", self.wait_for(lambda: me0().get("audit") == "ok", 10.0, 0.5), me0().get("audit_why"))
+                r = by_id[0].act("lobby", op="inspect")
+                step("OTHER SHIPS shows another player's ship", (r or {}).get("inspecting", -1) >= 1, r)
+                by_id[0].act("lobby", op="inspect", player=-1)
             if n == 3 and upgraded:
                 base = me0().get("base") or {}
                 step("round 3: the shield level bought in round 1 (%s) is still on copy a's ship (the loadout is put back every round)" % upgraded,

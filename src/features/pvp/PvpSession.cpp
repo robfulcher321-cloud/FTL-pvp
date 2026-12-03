@@ -110,6 +110,7 @@ Config Config::Load(const std::string &path, std::string *problem)
         else if (key == "shop_augments") c.shopAugments = std::max(0, std::min(30, std::atoi(val.c_str())));
         else if (key == "shop_crew") c.shopCrew = std::max(0, std::min(30, std::atoi(val.c_str())));
         else if (key == "shop_missiles") c.shopMissiles = std::max(0, std::min(99, std::atoi(val.c_str())));
+        else if (key == "shop_items") c.shopItems = std::max(5, std::min(40, std::atoi(val.c_str())));
         else if (key == "shop_drone_parts") c.shopDroneParts = std::max(0, std::min(99, std::atoi(val.c_str())));
         else if (key == "all_ships") c.allShips = !(val == "0" || Lower(val) == "false" || Lower(val) == "off");
         else if (key == "shop_seed") c.shopSeed = std::atoi(val.c_str());

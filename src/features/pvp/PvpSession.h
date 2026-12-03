@@ -65,6 +65,7 @@ struct Config
     int startScrap = 150;           // host: scrap= the starting scrap for both players (it can be changed in the lobby)
     bool shopPerPlayer = false;     // host: shop_stock=shared (default: the same random stock for both) | per_player (each player a stock of their own)
     int shopWeapons = 12, shopDrones = 6, shopAugments = 6, shopCrew = 6; // host: how many of each the shop stocks (shop_weapons= ...)
+    int shopItems = 12;                                                     // host, organised games: how many items (weapons, drones, augments, crew) a shop offers (shop_items=)
     int shopMissiles = 15, shopDroneParts = 15;                             // host: how many missiles / drone parts can be bought (shop_missiles=, shop_drone_parts=)
     bool allShips = true;           // all_ships=0: the hangar shows only the ships this player has unlocked (default: every ship can be picked for a PvP fight; the save is not touched)
     int shopSeed = 0;               // host: shop_seed= a fixed stock (0 = a new random one every round)
