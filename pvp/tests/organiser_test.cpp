@@ -82,10 +82,13 @@ static void TestDraftMaths()
     CHECK(d[0].size() == 2 && d[1].size() == 2, "2 ships: two each (never the same ship twice in an offer)");
 
     CHECK(OrgDraftScrap(150, 500, { 400, 500, 600 }, 30) == 150, "the middle ship of three: the host's figure");
-    CHECK(OrgDraftScrap(150, 600, { 400, 500, 600 }, 30) == 50, "the strongest (+100 over the average): 100 less");
+    CHECK(OrgDraftScrap(150, 600, { 400, 500, 600 }, 30) == 50, "the strongest (+100 over the middle one): 100 less");
     CHECK(OrgDraftScrap(150, 400, { 400, 500, 600 }, 30) == 250, "the weakest (-100): 100 more");
-    CHECK(OrgDraftScrap(150, 900, { 400, 500, 900 }, 30) == 30, "a ship worth 300 over the average: the floor, not below");
-    CHECK(OrgDraftScrap(150, 401, { 400, 401, 401 }, 30) == 150, "the average is rounded (400.67 -> 401)");
+    CHECK(OrgDraftScrap(150, 900, { 400, 500, 900 }, 30) == 37, "a ship worth 400 over the middle one: the difference is limited to 3/4 of the host's figure (113)");
+    CHECK(OrgDraftScrap(150, 400, { 400, 500, 7485 }, 30) == 250 && OrgDraftScrap(150, 500, { 400, 500, 7485 }, 30) == 150, "one extreme ship among the three does not move the other two (median, not average)");
+    CHECK(OrgDraftScrap(150, 100, { 100, 900, 950 }, 30) == 263, "... and a far cheaper one gains at most 3/4 too");
+    CHECK(OrgDraftScrap(40, 900, { 400, 500, 900 }, 30) == 30, "the floor still holds");
+    CHECK(OrgDraftScrap(150, 401, { 400, 401, 401 }, 30) == 150, "the middle value of three is the reference");
     CHECK(OrgDraftScrap(150, 0, {}, 30) == 150, "no draft: the host's figure");
 
     uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS] = {};
@@ -294,7 +297,7 @@ static void TestGame()
         if (p.scrap != expect(p) || p.ship != p.offers[p.pick].ship || p.shipValue != p.offers[p.pick].value) scrapOk = false;
         if (p.scrap != 200) different = true;
     }
-    CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the average of their three), on every copy");
+    CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the middle one of their three), on every copy");
 
     // The pairings and the fight links the organiser asks for.
     const OrgRound &rd = d.State().round;

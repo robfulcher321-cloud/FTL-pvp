@@ -487,11 +487,13 @@ class Session:
                 if not vals or p.get("pick", -1) < 0:
                     bad[pid] = "no pick"
                     continue
-                avg = int((sum(vals) + len(vals) // 2) // len(vals)) if sum(vals) >= 0 else 0
-                want_scrap = max(floor, base - (vals[p["pick"]] - avg))
+                srt = sorted(vals)
+                median = srt[len(srt) // 2] if len(srt) % 2 else (srt[len(srt) // 2 - 1] + srt[len(srt) // 2] + 1) // 2
+                limit = (base * 3 + 2) // 4
+                want_scrap = max(floor, base - max(-limit, min(limit, vals[p["pick"]] - median)))
                 if p.get("scrap") != want_scrap or p.get("ship") != p["offers"][p["pick"]]["ship"]:
                     bad[pid] = {"scrap": p.get("scrap"), "expected": want_scrap, "values": vals, "pick": p.get("pick")}
-            step("starting scrap = %d - (ship value - average of the three offered), floor %d, for every player" % (base, floor), not bad, bad)
+            step("starting scrap = %d - (ship value - median of the three offered, limited to +-3/4 of %d), floor %d, for every player" % (base, base, floor), not bad, bad)
             same = [json.dumps((self.org(c).get("game") or {}).get("players"), sort_keys=True) for c in cs]
             step("every copy has the same player table (ships, values, scrap, colours)", len(set(same)) == 1)
         if until == "picked":

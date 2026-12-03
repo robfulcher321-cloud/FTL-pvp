@@ -165,7 +165,8 @@ bool OrgReadState(Reader &r, OrgState &s);
 // pool of `poolSize`. No ship twice in one list; none in two lists when the
 // pool is big enough (poolSize >= players * per).
 std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, uint32_t seed);
-// starting scrap = the host's figure - (the picked ship's value - the average value of the ships offered), not below the floor.
+// starting scrap = the host's figure - (the picked ship's value - the MEDIAN value of the ships offered), the difference
+// limited to +- 3/4 of the host's figure, and not below the floor.
 int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offeredValues, int32_t floor);
 // Pairs for a round: random, the pairs that have met least first; with an odd
 // number one player has no opponent. The fight's host: the organiser (id 0)

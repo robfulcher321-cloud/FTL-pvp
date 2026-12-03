@@ -175,12 +175,16 @@ std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, u
 int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offered, int32_t floor)
 {
     if (offered.empty()) return std::max(floor, setting);
-    long long sum = 0;
-    for (int32_t v : offered) sum += v;
-    long long n = (long long)offered.size();
-    long long avg = (sum >= 0 ? sum + n / 2 : sum - n / 2) / n; // rounded
-    long long scrap = (long long)setting - ((long long)pickedValue - avg);
-    return (int32_t)std::max<long long>(floor, scrap);
+    // Against the MEDIAN of the ships offered (one extreme ship among the three does not move the other two),
+    // and never by more than three quarters of the host's figure either way (a value far out - forty crew, a
+    // flagship - cannot empty or flood the shop).
+    std::vector<int32_t> sorted = offered;
+    std::sort(sorted.begin(), sorted.end());
+    size_t n = sorted.size();
+    long long median = n % 2 ? sorted[n / 2] : ((long long)sorted[n / 2 - 1] + sorted[n / 2] + 1) / 2;
+    long long limit = ((long long)setting * 3 + 2) / 4;
+    long long diff = std::max(-limit, std::min(limit, (long long)pickedValue - median));
+    return (int32_t)std::max<long long>(floor, (long long)setting - diff);
 }
 
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &idsIn, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed)

@@ -599,7 +599,7 @@ namespace
         }
         CSurface::GL_SetColor(C_DIM);
         freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 170), 350,
-                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the average of your three starts the shop with that much less scrap (never under " + std::to_string(st.set.scrapFloor) + ")."
+                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the middle one of your three starts the shop with that much less scrap, a cheaper one with more (at most 3/4 of the starting scrap either way)."
                                                       : "No draft: everybody picks any ship in the hangar and starts the shop with the same scrap.");
 
         // The last round.
@@ -656,7 +656,7 @@ namespace
         CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
         Box(x, y, w, h, C_PANEL, C_EDGE);
         Text(13, x + 16, y + 12, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"), C_TEXT);
-        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A ship worth more than the average of your three starts with less, a cheaper one with more.", C_DIM);
+        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". Against the middle one of your three: a ship worth more starts with less scrap, a cheaper one with more (at most 3/4 either way).", C_DIM);
         std::vector<int32_t> values;
         for (const pvp::OrgOffer &o : me.offers) values.push_back(o.value);
         int hover = -1;
