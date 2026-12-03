@@ -41,6 +41,7 @@
 #include "ShipUnlocks.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/net/PvpTestJson.h"
 #include <algorithm>
 #include <cmath>
@@ -204,10 +205,33 @@ namespace
     std::vector<std::string> g_resourceNames; // the store's resource boxes, in their order ("missiles", "drones")
 
     pvp::Session &Net() { return PvpGetSession(); }
-    bool IsHost() { return Net().IsHost(); }
-    int MyId() { return IsHost() ? 0 : 1; }
-    int OtherId() { return IsHost() ? 1 : 0; }
-    bool Active() { return Net().IsReady() && g_set.lobbyOn; }
+    // TWO WAYS A SHOP IS RUN (0.14):
+    //  * a direct 1v1 link (mode=auto / host / join / relay / steam in pvp_config.txt): the fight link's host
+    //    is the shop's host, the players are 0 (host) and 1 (guest), the messages go over the fight link;
+    //  * an organised game (Host game / Join game, PvpOrganiser.h): the organiser is the shop's host for every
+    //    player, ids are the organiser's, the messages go over the organiser link, each player has a scrap
+    //    account of its own (the draft's balanced scrap), and the opponent is whoever the round's pairing says.
+    pvp::Organiser &Org() { return PvpOrg(); }
+    bool OrgMode() { return Org().InGame(); }
+    bool LinkUp() { return OrgMode() ? true : Net().IsReady(); }
+    bool IsHost() { return OrgMode() ? Org().IsHost() : Net().IsHost(); }
+    int MyId() { return OrgMode() ? std::max(0, Org().MyId()) : (Net().IsHost() ? 0 : 1); }
+    // -1: nobody (an organised round in which this player has no opponent).
+    int OtherId() { return OrgMode() ? Org().State().OpponentOf(Org().MyId()) : (Net().IsHost() ? 1 : 0); }
+    bool Active()
+    {
+        if (OrgMode()) return Org().State().phase == pvp::OrgPhase::Playing || Org().State().phase == pvp::OrgPhase::Results;
+        return Net().IsReady() && g_set.lobbyOn;
+    }
+    const Player &Opp() { static const Player nobody; int o = OtherId(); return o >= 0 && o < MAX_PLAYERS ? g_players[o] : nobody; }
+    // A player's scrap for this round's shop.
+    int BudgetOf(int id) { return OrgMode() && id >= 0 && id < MAX_PLAYERS && Org().State().players[id].present ? Org().State().players[id].scrap : g_set.scrap; }
+    // What tells a new game / round / connection apart from the one before.
+    // The shop round of an organised game: a number of its own per draft and round, known to every copy from the organiser's state.
+    uint32_t OrgRoundNo() { return Org().State().draftNo * 1000u + Org().State().round.number; }
+    uint32_t LinkNo() { return OrgMode() ? (Org().State().gameId * 31u + OrgRoundNo()) | 1u : Net().ConnectionNo(); }
+    void SendUp(const std::vector<uint8_t> &frame) { if (OrgMode()) { if (!Org().IsHost()) Org().SendLobby(frame); } else Net().SendGame(frame); }
+    void HostSend(int to, const std::vector<uint8_t> &frame) { if (OrgMode()) Org().SendLobby(frame, to); else Net().SendGame(frame); }
 
     CApp *App() { return G_ ? G_->GetCApp() : nullptr; }
     CommandGui *Gui()
@@ -232,6 +256,8 @@ namespace
     }
     std::string ShownName(int id)
     {
+        if (id < 0 || id >= MAX_PLAYERS) return "-";
+        if (OrgMode() && Org().State().players[id].present) return Org().State().players[id].name; // (the organiser's list has the names)
         const Player &p = g_players[id];
         if (!p.name.empty()) return p.name;
         return id == 0 ? "Host" : "Player " + std::to_string(id + 1);
@@ -331,7 +357,9 @@ namespace
         Note("host: round " + std::to_string(round) + " - starting scrap " + std::to_string(g_set.scrap) + ", stock seed " + std::to_string(g_set.seed) +
              (g_set.stockMode == 1 ? " (a stock of its own per player)" : " (the same stock for every player)"));
         Note("host: stock: " + g_stock[0].Text());
-        if (g_set.stockMode == 1) Note("host: stock of player 1: " + g_stock[1].Text());
+        if (g_set.stockMode == 1)
+            for (int id = 1; id < MAX_PLAYERS; ++id)
+                if (!OrgMode() ? id == 1 : Org().State().players[id].present) Note("host: stock of player " + std::to_string(id) + ": " + g_stock[id].Text());
     }
 
     // ------------------------------------------------------------ the host's check
@@ -365,6 +393,9 @@ namespace
         ShipBlueprint *sb = bm->GetShipBlueprint(p.ship, -1);
         bool knownShip = sb && sb->blueprintName == p.ship;
         if (!knownShip) refuse("the host has no ship blueprint '" + p.ship + "'");
+        if (OrgMode() && !Org().State().players[id].ship.empty() && Org().State().players[id].ship != p.ship)
+            refuse("plays the " + p.ship + ", not the ship it took in the draft (" + Org().State().players[id].ship + ")");
+        const int budget = BudgetOf(id);
 
         // Systems: a new one must be one this ship has a room for; levels cost what the system's blueprint says.
         std::map<int, int> baseLevel;
@@ -487,12 +518,12 @@ namespace
             cost += (long)(n.droneParts - b.droneParts) * st.dronePartPrice;
         }
         // The scrap.
-        p.spent = g_set.scrap - n.scrap;
+        p.spent = budget - n.scrap;
         p.accounted = (int)cost;
         if (n.scrap < 0) refuse("the scrap is below zero");
-        if (b.scrap != g_set.scrap) refuse("started the shop with " + std::to_string(b.scrap) + " scrap, the host's figure is " + std::to_string(g_set.scrap));
+        if (b.scrap != budget) refuse("started the shop with " + std::to_string(b.scrap) + " scrap, the host's figure is " + std::to_string(budget));
         if (p.spent < p.accounted)
-            refuse("has " + std::to_string(n.scrap) + " scrap left, but what was added to the ship costs " + std::to_string(p.accounted) + " of the " + std::to_string(g_set.scrap));
+            refuse("has " + std::to_string(n.scrap) + " scrap left, but what was added to the ship costs " + std::to_string(p.accounted) + " of the " + std::to_string(budget));
         p.audit = why.empty() ? 1 : 2;
         p.auditWhy = why;
     }
@@ -512,13 +543,13 @@ namespace
     std::vector<uint8_t> SettingsMsg(int forPlayer)
     {
         pvp::Writer w(MsgType::LobbySettings);
-        w.U8((uint8_t)forPlayer).U8(g_set.lobbyOn ? 1 : 0).U32(g_set.round).I32(g_set.scrap).U8(g_set.stockMode).U32(g_set.seed).U32(g_goRound);
+        w.U8((uint8_t)forPlayer).U8(g_set.lobbyOn ? 1 : 0).U32(g_set.round).I32(BudgetOf(forPlayer)).U8(g_set.stockMode).U32(g_set.seed).U32(g_goRound);
         return w.Data();
     }
 
     void SendMine(bool force)
     {
-        if (!Net().IsReady()) return;
+        if (!LinkUp()) return;
         Player &me = g_players[MyId()];
         pvp::Writer w(MsgType::LobbyPlayer);
         WritePlayer(w, MyId(), me);
@@ -530,13 +561,38 @@ namespace
                  (me.ready ? " READY" : "") + " round " + std::to_string(me.round));
         g_lastSentRecord = key;
         g_lastSentAt = now;
-        Net().SendGame(w.Data());
+        SendUp(w.Data());
     }
 
     // Host: its settings, the stock and what it knows of every player, to the guest.
+    std::string g_lastSentTo[MAX_PLAYERS];
     void HostSendAll(bool force)
     {
-        if (!IsHost() || !Net().IsReady()) return;
+        if (!IsHost() || !LinkUp()) return;
+        if (OrgMode())
+        {
+            // An organised game: to every player its own settings (its id, ITS scrap), its stock, and
+            // everybody's record with the organiser's verdict (the organiser's own record included).
+            for (int to = 1; to < MAX_PLAYERS; ++to)
+            {
+                if (!Org().State().players[to].present) { g_lastSentTo[to].clear(); continue; }
+                std::vector<uint8_t> st = SettingsMsg(to);
+                std::string key(st.begin(), st.end());
+                std::vector<std::vector<uint8_t>> records;
+                for (int id = 0; id < MAX_PLAYERS; ++id)
+                    if (g_players[id].present) { pvp::Writer w(MsgType::LobbyPlayer); WritePlayer(w, id, g_players[id]); key.append(w.Data().begin(), w.Data().end()); records.push_back(w.Data()); }
+                key += "|" + std::to_string(g_stock[to].round);
+                if (!force && key == g_lastSentTo[to]) continue;
+                g_lastSentTo[to] = key;
+                HostSend(to, st);
+                pvp::Writer sw(MsgType::ShopStock);
+                sw.U8((uint8_t)to);
+                g_stock[to].Write(sw);
+                HostSend(to, sw.Data());
+                for (const auto &rec : records) HostSend(to, rec);
+            }
+            return;
+        }
         std::vector<uint8_t> s = SettingsMsg(OtherId());
         std::string key(s.begin(), s.end());
         for (int id = 0; id < MAX_PLAYERS; ++id)
@@ -583,7 +639,50 @@ namespace
 
     void HostCheckGo()
     {
-        if (!IsHost() || !Active() || g_released) return;
+        if (!IsHost() || !Active()) return;
+        if (OrgMode())
+        {
+            // An organised game: GO when every player who has an opponent this round is ready and checked.
+            const pvp::OrgState &os = Org().State();
+            if (os.phase != pvp::OrgPhase::Playing || g_goRound == g_set.round) return;
+            int fighters = 0;
+            for (const pvp::OrgPairing &pr : os.round.pairings)
+            {
+                if (pr.b == pvp::ORG_NOBODY) continue;
+                for (int id : { (int)pr.a, (int)pr.b })
+                {
+                    const Player &p = g_players[id];
+                    if (!p.present || p.stage != ST_SHOP || !p.ready || p.round != g_set.round || p.audit != 1) return;
+                    ++fighters;
+                }
+            }
+            if (!fighters) return;
+            uint32_t round = g_set.round;
+            g_goRound = round;
+            pvp::Writer w(MsgType::LobbyGo);
+            w.U32(round).U8((uint8_t)os.round.pairings.size());
+            std::string text;
+            for (const pvp::OrgPairing &pr : os.round.pairings)
+            {
+                w.U8(pr.a).U8(pr.b);
+                if (pr.b == pvp::ORG_NOBODY) continue;
+                text += (text.empty() ? "" : ", ") + std::to_string(pr.a) + " v " + std::to_string(pr.b);
+                for (int id : { (int)pr.a, (int)pr.b })
+                {
+                    const Player &p = g_players[id];
+                    Note("host: player " + std::to_string(id) + " '" + ShownName(id) + "' spent " + std::to_string(p.spent) + " of " + std::to_string(BudgetOf(id)) + " (accounted " + std::to_string(p.accounted) + "); final ship: " + p.now.Text());
+                    // The ship the organiser accepted: what the reset between fights and inspecting a player will use.
+                    std::string key = p.now.Key();
+                    Org().SetLoadout(id, std::vector<uint8_t>(key.begin(), key.end()));
+                }
+            }
+            HostSend(-1, w.Data());
+            Note("host: everybody ready and checked - GO for round " + std::to_string(round) + " (" + text + ")");
+            if (OtherId() >= 0) Go(round, "host");
+            HostSendAll(true);
+            return;
+        }
+        if (g_released) return;
         const Player &a = g_players[0], &b = g_players[1];
         if (!a.present || !b.present) return;
         for (const Player *p : { &a, &b })
@@ -777,6 +876,7 @@ namespace
         {
             // Main menu / hangar: names, ships, the host's scrap. (In FTL's hangar the left and the
             // bottom are its own controls; the panel sits over the hangar floor on the right.)
+            if (OrgMode()) return; // an organised game has its own screens in the menu (PvpOrgGame.cpp)
             bool hangar = app->menu.shipBuilder.bOpen;
             if (hangar && app->menu.shipBuilder.shipSelect.bOpen) return; // FTL's ship list fills the screen
             int x = hangar ? 838 : 12, y = hangar ? 296 : 60, w = 432, h = 152;
@@ -791,7 +891,7 @@ namespace
             freetype::easy_print(10, (float)(x + 288), (float)(y + 36), g_editingName ? "Enter = done" : "click to change");
             CSurface::GL_SetColor(text);
             freetype::easy_print(10, (float)(x + 10), (float)(y + 60), "You:  " + PlayerLine(MyId(), false));
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 76), "Opponent:  " + PlayerLine(OtherId(), false));
+            freetype::easy_print(10, (float)(x + 10), (float)(y + 76), "Opponent:  " + (OtherId() < 0 ? std::string("-") : PlayerLine(OtherId(), false)));
             CSurface::GL_SetColor(dim);
             freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "STARTING SCRAP");
             CSurface::GL_SetColor(text);
@@ -830,7 +930,7 @@ namespace
         CSurface::GL_SetColor(text);
         freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP SHOP  -  round " + std::to_string(g_shopRound));
         freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
-        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, "Opponent:  " + PlayerLine(OtherId(), true));
+        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
         if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "The host refused this ship: " + me.auditWhy); }
         else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
         else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
@@ -876,7 +976,11 @@ namespace
         {
             int tw = freetype::easy_measureWidth(13, t.name);
             CSurface::GL_DrawRect((float)(t.x - tw / 2 - 8), (float)(t.y - 3), (float)(tw + 16), 22.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-            CSurface::GL_SetColor(t.ship ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f));
+            // An organised game: each player's own colour, the same on every screen. A direct 1v1: green / red as before.
+            GL_Color c = t.ship ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f);
+            float r = 0.f, g = 0.f, b = 0.f;
+            if (PvpOrgShipColour(t.ship, r, g, b)) c = GL_Color(r, g, b, 1.f);
+            CSurface::GL_SetColor(c);
             freetype::easy_printCenter(13, (float)t.x, (float)t.y, t.name);
         }
         CSurface::GL_SetColor(COLOR_WHITE);
@@ -884,7 +988,7 @@ namespace
 
     void ChangeScrap(int delta)
     {
-        if (!IsHost()) return;
+        if (!IsHost() || OrgMode()) return; // (an organised game: the lobby's setting, before the game starts)
         for (const Player &p : g_players)
             if (p.present && p.stage >= ST_SHOP && p.round == g_set.round) { Say("The scrap is fixed once somebody is in the shop."); return; }
         int v = std::max(0, std::min(2000, g_set.scrap + delta));
@@ -924,7 +1028,7 @@ namespace
     bool g_testFreshSave = false; // test interface only: the hangar is shown a save with nothing unlocked
     bool HangarOpenInSession()
     {
-        if (!Net().IsReady()) return false;
+        if (!LinkUp()) return false;
         CApp *app = App();
         return app && app->menu.bOpen && app->menu.shipBuilder.bOpen;
     }
@@ -963,8 +1067,10 @@ void PvpLobbyStart(const pvp::Config &cfg)
 
 std::string PvpLobbyNameOf(int localShip)
 {
-    if (!Net().IsReady() && !PvpArenaFighting()) return std::string();
+    if (!LinkUp() && !PvpArenaFighting()) return std::string();
     int id = localShip == 0 ? MyId() : OtherId();
+    if (id < 0) return std::string();
+    if (OrgMode()) return Org().State().players[id].present ? Org().State().players[id].name : std::string();
     if (!g_players[id].present && id != MyId()) return std::string();
     return ShownName(id);
 }
@@ -974,8 +1080,9 @@ bool PvpLobbyShopping() { return !g_released; }
 std::string PvpLobbyStatus()
 {
     if (g_released) return std::string();
-    const Player &o = g_players[OtherId()];
+    const Player &o = Opp();
     if (g_shopPending) return "Shop: opening...";
+    if (OtherId() < 0) return "Shop: you have no opponent this round";
     if (g_ready) return o.ready ? "Shop: both ready - starting..." : "Shop: READY - waiting for " + ShownName(OtherId());
     return "Shop: buy what you want, then press READY";
 }
@@ -1017,9 +1124,49 @@ void PvpLobbyArenaLeft()
     p.ready = false; p.hasBase = false; p.hasNow = false; p.audit = 0;
 }
 
-bool PvpLobbyHandle(const std::vector<uint8_t> &frame)
+// A new connection or, in an organised game, a new round: who is who may have changed, and the other side knows nothing yet.
+static void CheckNewLink()
+{
+    if (LinkNo() == g_conn) return;
+    g_conn = LinkNo();
+    Player &me = g_players[MyId()];
+    if (OrgMode())
+    {
+        // Ids are the organiser's (the last game's may have been others), so every record starts again, our own
+        // included. Stock and settings carry the round's number (OrgRoundNo): what the organiser sent for THIS
+        // round a moment before its state arrived is kept; another game's is not.
+        static uint32_t lastGame = 0;
+        bool newGame = lastGame != Org().State().gameId;
+        lastGame = Org().State().gameId;
+        for (int id = 0; id < MAX_PLAYERS; ++id)
+        {
+            g_players[id] = Player();
+            g_lastSentTo[id].clear();
+            if (newGame && !IsHost()) g_stock[id] = Stock();
+        }
+        if (newGame) g_haveSettings = false;
+        g_set.lobbyOn = true;
+        if (IsHost()) HostNewRound(OrgRoundNo());
+    }
+    else if (!Net().Resumed())
+    {
+        for (int id = 0; id < MAX_PLAYERS; ++id) if (id != MyId()) g_players[id] = Player();
+        if (IsHost())
+        {
+            g_set.lobbyOn = g_cfg.lobby;
+            HostNewRound(g_set.round);
+        }
+    }
+    me.present = true;
+    me.name = g_myName;
+    g_lastSentRecord.clear();
+    g_lastSentSettings.clear();
+}
+
+bool PvpLobbyHandle(const std::vector<uint8_t> &frame, int from)
 {
     if (frame.empty()) return false;
+    if (OrgMode() && Active()) CheckNewLink();
     pvp::Reader r(frame);
     MsgType type = r.Type();
     if (type == MsgType::LobbyPlayer)
@@ -1036,7 +1183,7 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame)
         if (!r.Ok() || id < 0 || id >= MAX_PLAYERS) { Note("malformed LobbyPlayer"); return true; }
         if (IsHost())
         {
-            if (id != OtherId()) return true; // a player speaks for itself only
+            if (id != (OrgMode() ? from : OtherId())) return true; // a player speaks for itself only
             Player &was = g_players[id];
             bool changed = !was.present || was.name != p.name || was.ship != p.ship || was.stage != p.stage || was.ready != p.ready || was.round != p.round ||
                            was.hasNow != p.hasNow || (p.hasNow && was.now.Key() != p.now.Key());
@@ -1096,6 +1243,7 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame)
     {
         uint32_t round = r.U32();
         if (!r.Ok() || IsHost()) return true;
+        if (OrgMode() && OtherId() < 0) return true; // (no opponent this round: nothing starts for us)
         Go(round, "guest");
         return true;
     }
@@ -1104,8 +1252,8 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame)
 
 void PvpLobbyTick()
 {
-    pvp::Session &net = Net();
-    if (!net.IsReady())
+    if (OrgMode() && !Active()) { g_conn = 0; return; } // (an organised game's lobby and draft: PvpOrgGame.cpp)
+    if (!LinkUp())
     {
         g_haveSettings = false;
         g_conn = 0;
@@ -1114,26 +1262,9 @@ void PvpLobbyTick()
     CApp *app = App();
     if (!app) return;
     Player &me = g_players[MyId()];
-    if (net.ConnectionNo() != g_conn)
-    {
-        // A new connection: who is who may have changed, and the other side knows nothing yet.
-        g_conn = net.ConnectionNo();
-        bool resumed = net.Resumed();
-        if (!resumed)
-        {
-            for (int id = 0; id < MAX_PLAYERS; ++id) if (id != MyId()) g_players[id] = Player();
-            if (IsHost())
-            {
-                g_set.lobbyOn = g_cfg.lobby;
-                HostNewRound(g_set.round);
-            }
-        }
-        me.present = true;
-        me.name = g_myName;
-        g_lastSentRecord.clear();
-        g_lastSentSettings.clear();
-    }
+    CheckNewLink();
     if (!g_set.lobbyOn && !IsHost() && !g_haveSettings) g_set.lobbyOn = g_cfg.lobby;
+    if (OrgMode() && IsHost()) g_set.scrap = BudgetOf(MyId()); // (each player has its own figure; this copy's panel and shop use its own)
 
     // Where this player is.
     CommandGui *gui = Gui();
@@ -1155,7 +1286,7 @@ void PvpLobbyTick()
         if (g_shopPending)
         {
             // Once the start beacon's text is gone (PvpArenaTick closes it) and the stock for this round is here.
-            bool haveStock = g_stock[MyId()].have && g_stock[MyId()].round == g_set.round && (IsHost() || g_haveSettings);
+            bool haveStock = g_stock[MyId()].have && g_stock[MyId()].round == g_set.round && (IsHost() || g_haveSettings) && (!OrgMode() || g_set.round == OrgRoundNo());
             if (pvp::NowMs() - g_runStartedAt > 700 && !gui->choiceBox.bOpen && haveStock) ShopBegin(gui, ship);
         }
         else if (g_shopOpen)
@@ -1189,11 +1320,23 @@ void PvpLobbyTick()
         static std::string lastKey;
         std::string key = std::to_string(g_set.round) + "|" + std::to_string(g_set.scrap) + "|" + std::to_string(me.round) + (me.hasBase ? me.base.Key() : std::string()) + "|" + (me.hasNow ? me.now.Key() : std::string());
         if (key != lastKey || me.audit == 0) { lastKey = key; Audit(MyId()); }
+        if (OrgMode())
+        {
+            // The scrap accounts are the organiser's: a changed one means every verdict is looked at again.
+            static std::string lastBudgets;
+            std::string b;
+            for (int id = 0; id < MAX_PLAYERS; ++id) b += std::to_string(BudgetOf(id)) + ",";
+            if (b != lastBudgets) { lastBudgets = b; for (int id = 0; id < MAX_PLAYERS; ++id) if (g_players[id].present) Audit(id); }
+        }
     }
     SendMine(false);
     if (IsHost())
     {
-        HostSendAll(false);
+        // (an organised game: everything again every two seconds - a message that crossed a round's start is not missed for long)
+        static uint64_t lastAll = 0;
+        bool again = OrgMode() && pvp::NowMs() - lastAll > 2000;
+        if (again) lastAll = pvp::NowMs();
+        HostSendAll(again);
         HostCheckGo();
     }
 }
@@ -1337,7 +1480,7 @@ void PvpLobbyTestState(pvp::JOut &j)
     j.K("name_tags").Arr();
     for (const NameTag &t : NameTags())
     {
-        int hostShip = IsHost() ? t.ship : 1 - t.ship;
+        int hostShip = Net().IsHost() ? t.ship : 1 - t.ship; // (the FIGHT's host numbers the ships)
         j.Obj();
         j.K("ship").I(hostShip).K("name").S(t.name).K("x").I(t.x).K("y").I(t.y).K("side").S(t.ship ? "opponent (right)" : "own (left)");
         j.EndObj();

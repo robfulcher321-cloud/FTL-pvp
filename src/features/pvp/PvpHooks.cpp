@@ -14,6 +14,7 @@
 #include "features/pvp/PvpTestApi.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpModeDialog.h"
+#include "features/pvp/PvpOrgGame.h"
 
 namespace
 {
@@ -49,6 +50,7 @@ HOOK_METHOD_PRIORITY(CApp, OnInit, -9000, () -> bool)
     if (!g_configProblem.empty()) hs_log_file("PvP config problem: %s\n", g_configProblem.c_str());
     g_session.Start(cfg, HS_Version.toIdentifierString());
     PvpLobbyStart(cfg);
+    PvpOrgStart(cfg);   // Host game / Join game in the main menu (an organised game of 2 - 8 players)
     PvpTestApiStart(cfg); // does nothing unless pvp_config.txt has test_api=1 and test_api_port=
 
     return ret;
@@ -61,6 +63,7 @@ HOOK_METHOD(CApp, GenInputEvents, () -> void)
     LOG_HOOK("HOOK_METHOD -> CApp::GenInputEvents -> Begin (PvpHooks.cpp)\n")
     super();
     g_session.Tick();
+    PvpOrgTick();
     // Test interface: requests are performed here, where the player's own
     // clicks arrive (after input, before FTL's update), on the game thread.
     PvpTestApiTick();
@@ -77,6 +80,7 @@ HOOK_METHOD(CApp, OnLoop, () -> void)
     super();
     g_pvpInGameLoop = false;
     g_session.Tick();
+    PvpOrgTick();
     PvpLobbyTick();
     PvpArenaTick();
     PvpCombatTick();
@@ -89,6 +93,7 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
     LOG_HOOK("HOOK_METHOD -> MouseControl::OnRender -> Begin (PvpHooks.cpp)\n")
 
     PvpLobbyRender(); // the lobby / shop panel and the names over the ships
+    PvpOrgRender();   // Host game / Join game, the lobby of an organised game, the ship draft
 
     std::string status = g_configProblem.empty() ? g_session.StatusText() : "PvP: " + g_configProblem;
     {
@@ -146,6 +151,7 @@ HOOK_METHOD_PRIORITY(CApp, OnLButtonDown, -1000, (int x, int y) -> void)
     LOG_HOOK("HOOK_METHOD -> CApp::OnLButtonDown -> Begin (PvpHooks.cpp)\n")
     float mx = mouseModifier_x != 0.f ? mouseModifier_x : 1.f, my = mouseModifier_y != 0.f ? mouseModifier_y : 1.f;
     int gx = (int)((float)(x - x_bar) * mx) - modifier_x, gy = (int)((float)(y - y_bar) * my) - modifier_y;
+    if (PvpOrgMouseDown(gx, gy)) return;
     if (PvpLobbyMouseDown(gx, gy)) return;
     super(x, y);
 }
@@ -153,6 +159,7 @@ HOOK_METHOD_PRIORITY(CApp, OnLButtonDown, -1000, (int x, int y) -> void)
 HOOK_METHOD_PRIORITY(CApp, OnKeyDown, -1000, (SDLKey key) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnKeyDown -> Begin (PvpHooks.cpp)\n")
+    if (PvpOrgKeyDown((int)key, shift_held)) return;
     if (PvpLobbyKeyDown((int)key, shift_held)) return;
     super(key);
 }
@@ -161,6 +168,7 @@ HOOK_METHOD(CApp, OnExit, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnExit -> Begin (PvpHooks.cpp)\n")
     PvpTestApiStop();
+    PvpOrgStop();
     g_session.Stop("game closed");
     super();
 }

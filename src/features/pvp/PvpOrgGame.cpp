@@ -1,0 +1,1119 @@
+// FTL PvP - an organised game inside FTL (0.14, organiser protocol 1).
+//
+// What the player sees, all in FTL's main menu:
+//
+//   HOST GAME / JOIN GAME   two buttons at the top left, in a PvP run
+//   join                    the games found on the local network (ZeroTier /
+//                           Radmin count as one), click one; or an address
+//   lobby                   the slots with every player's name, colour and
+//                           ready state; your name; your colour (eight to
+//                           pick from, one each); the host's settings
+//                           (players, rounds, starting scrap, draft); kick;
+//                           READY / START GAME
+//   draft                   three ships each: picture, name, value, the scrap
+//                           you would start with; pick one
+//   round                   the run starts by itself with the ship picked;
+//                           from there it is the shop and the fight that
+//                           existed before (PvpLobby.cpp, PvpArena.cpp), with
+//                           the organiser as the shop's host for everybody
+//
+// What this file does under that: it owns this copy's pvp::Organiser, starts
+// and stops the fight link (pvp::Session) the organiser asks for, reports the
+// fight's result, hands the shop's messages to PvpLobby.cpp, gives every
+// player its colour in a fight (name tag: PvpLobby.cpp; crew outline: the
+// hook at the end), and works out what a ship is worth from the game's
+// blueprints (PvpShipValue.h).
+//
+// Everything drawn is in FTL's own 1280 x 720 frame.
+
+#include "Global.h"
+#include "Colors.h"
+#include "CustomShipSelect.h"
+#include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpOrgGame.h"
+#include "features/pvp/PvpShipValue.h"
+#include "features/pvp/net/PvpTestJson.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <map>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+using pvp::OrgPhase;
+using pvp::OrgPlayer;
+using pvp::OrgState;
+
+namespace
+{
+    pvp::Organiser g_org;
+    pvp::Config g_cfg;
+    pvp::LanGameList *g_list = nullptr;
+    bool g_on = false;              // a PvP run (not Solo, not mode=off)
+    bool g_joinOpen = false;
+    std::string g_name, g_address;  // the two text fields
+    int g_edit = 0;                 // 0 none, 1 the name, 2 the address
+    std::string g_note;
+    uint64_t g_noteAt = 0;
+    pvp::OrgSettings g_hostSet;     // what Host game starts with (the config's, then whatever the host last set)
+    // The round this copy has acted on.
+    uint32_t g_runRound = 0, g_linkRound = 0, g_resultRound = 0, g_listenSent = 0;
+    int g_runStep = 0;
+    uint64_t g_runStepAt = 0;
+    bool g_linkStarted = false;
+    uint32_t g_seenRevision = 0;
+
+    pvp::Session &Net() { return PvpGetSession(); }
+    CApp *App() { return G_ ? G_->GetCApp() : nullptr; }
+    void Note(const std::string &s) { Net().Note(s); }
+    void Say(const std::string &s) { g_note = s; g_noteAt = pvp::NowMs(); }
+    uint32_t RoundKey() { return g_org.State().gameId * 31u + g_org.State().draftNo * 1000u + g_org.State().round.number; }
+
+    GL_Color ColourOf(int c, float alpha = 1.f)
+    {
+        const pvp::OrgColour &o = pvp::ORG_PALETTE[c & 7];
+        return GL_Color(o.r / 255.f, o.g / 255.f, o.b / 255.f, alpha);
+    }
+
+    // ------------------------------------------------------------ what a ship is worth
+
+    int ReactorBarCost(const std::string &ship, int level)
+    {
+        // CustomReactor.cpp, ReactorButton::OnClick: the price of the bar after `level`.
+        const CustomShipDefinition &def = CustomShipSelect::GetInstance()->GetDefinition(ship);
+        const std::vector<int> &prices = def.reactorPrices;
+        int col = level / 5 + 1;
+        if (col >= 0 && col < (int)prices.size() && prices[col] >= 0) return prices[col];
+        return (prices.empty() ? 15 : prices[0]) + (col - 1) * def.reactorPriceIncrement;
+    }
+
+    bool ShipInput(const std::string &ship, pvp::ShipValueInput &in, ShipBlueprint **out = nullptr)
+    {
+        BlueprintManager *bm = G_->GetBlueprints();
+        ShipBlueprint *sb = bm->GetShipBlueprint(ship, -1);
+        if (!sb || sb->blueprintName != ship) return false;
+        if (out) *out = sb;
+        for (const std::string &w : sb->weapons) { auto it = bm->weaponBlueprints.find(w); in.weaponCosts.push_back(it == bm->weaponBlueprints.end() ? 0 : it->second.desc.cost); }
+        for (const std::string &d : sb->drones) { auto it = bm->droneBlueprints.find(d); in.droneCosts.push_back(it == bm->droneBlueprints.end() ? 0 : it->second.desc.cost); }
+        for (const std::string &a : sb->augments) { auto it = bm->augmentBlueprints.find(a); in.augmentCosts.push_back(it == bm->augmentBlueprints.end() ? 0 : it->second.desc.cost); }
+        const CustomShipDefinition &def = CustomShipSelect::GetInstance()->GetDefinition(ship);
+        for (const auto &h : def.hiddenAugs)
+        {
+            auto it = bm->augmentBlueprints.find(h.first);
+            for (int k = 0; k < h.second && k < 8; ++k) in.augmentCosts.push_back(it == bm->augmentBlueprints.end() ? 0 : it->second.desc.cost);
+        }
+        for (int type : sb->systems)
+        {
+            auto ti = sb->systemInfo.find(type);
+            if (ti == sb->systemInfo.end()) continue;
+            pvp::ShipValueSystem s;
+            s.name = ShipSystem::SystemIdToName(type);
+            s.level = std::max(1, ti->second.powerLevel);
+            if (SystemBlueprint *sys = bm->GetSystemBlueprint(s.name))
+            {
+                s.buyCost = sys->desc.cost;
+                s.soldAtLevel = std::max(1, sys->startPower);
+                s.upgradeCosts = sys->upgradeCosts;
+            }
+            in.systems.push_back(s);
+        }
+        for (int l = 0; l < sb->maxPower && l < 60; ++l) in.reactorBarCosts.push_back(ReactorBarCost(ship, l));
+        auto crewCost = [bm](const std::string &race) -> int {
+            auto it = bm->crewBlueprints.find(race);
+            return it == bm->crewBlueprints.end() ? 0 : it->second.desc.cost;
+        };
+        for (const CrewBlueprint &c : sb->customCrew) in.crewCosts.push_back(crewCost(c.name));
+        for (const CrewPlacementDefinition &c : def.crewList)
+        {
+            if (!c.isList) { in.crewCosts.push_back(crewCost(c.species)); continue; }
+            // One of a list, picked when the run starts: the list's average.
+            std::vector<std::string> races = bm->GetBlueprintList(c.species);
+            long sum = 0;
+            for (const std::string &r : races) sum += crewCost(r);
+            in.crewCosts.push_back(races.empty() ? 0 : (int)(sum / (long)races.size()));
+        }
+        in.hull = sb->health;
+        in.missiles = sb->missiles;
+        in.droneParts = sb->drone_count;
+        in.fuel = def.startingFuel >= 0 ? def.startingFuel : 16;
+        ItemBlueprint *mi = bm->GetItemBlueprint("missiles"), *dr = bm->GetItemBlueprint("drones"), *fu = bm->GetItemBlueprint("fuel");
+        if (mi && mi->desc.cost > 0) in.missilePrice = mi->desc.cost;
+        if (dr && dr->desc.cost > 0) in.dronePartPrice = dr->desc.cost;
+        if (fu && fu->desc.cost > 0) in.fuelPrice = fu->desc.cost;
+        return true;
+    }
+
+    struct ShipRow { std::string ship, name, cls; pvp::ShipValue v; pvp::ShipValueInput in; };
+
+    // Every ship and layout the hangar offers in PvP (all of them: PvpLobby.cpp "every ship in the hangar").
+    const std::vector<ShipRow> &AllShips()
+    {
+        static std::vector<ShipRow> rows;
+        static bool done = false;
+        if (done) return rows;
+        done = true;
+        std::vector<std::string> names;
+        static const char *suffix[3] = { "", "_2", "_3" };
+        CustomShipSelect *sel = CustomShipSelect::GetInstance();
+        ScoreKeeper *sk = G_->GetScoreKeeper();
+        if (sk && !(sel && sel->hideFirstPage))
+            for (int i = 0; i < 10; ++i)
+            {
+                std::string base = sk->GetShipBlueprint(i);
+                if (base.empty()) continue;
+                for (int v = 0; v < 3; ++v) names.push_back(base + suffix[v]);
+            }
+        for (int i = 0; sel && i < (int)sel->customShipOrder.size(); ++i)
+            if (ShipButtonDefinition *def = sel->GetOrderedShipButtonDefinition(i))
+                for (int v = 0; v < 3; ++v)
+                    if (def->VariantExists(v)) names.push_back(def->name + suffix[v]);
+        for (const std::string &n : names)
+        {
+            bool have = false;
+            for (const ShipRow &r : rows) if (r.ship == n) have = true;
+            if (have) continue;
+            ShipRow row;
+            ShipBlueprint *sb = nullptr;
+            if (!ShipInput(n, row.in, &sb)) continue;
+            row.ship = n;
+            row.name = sb->name.GetText();
+            row.cls = sb->shipClass.GetText();
+            row.v = pvp::ComputeShipValue(row.in);
+            rows.push_back(row);
+        }
+        return rows;
+    }
+
+    std::vector<pvp::OrgOffer> DraftPool()
+    {
+        std::vector<pvp::OrgOffer> pool;
+        for (const ShipRow &r : AllShips())
+        {
+            pvp::OrgOffer o;
+            o.ship = r.ship;
+            o.name = r.cls.empty() ? r.name : r.cls;
+            o.value = r.v.Total();
+            pool.push_back(o);
+        }
+        return pool;
+    }
+
+    // ------------------------------------------------------------ host, join, leave
+
+    pvp::Organiser::Identity Identity()
+    {
+        pvp::Organiser::Identity id;
+        id.hello = Net().Mine();
+        id.hello.resumeRole = 0; id.hello.resumeFight = 0; id.hello.orgGame = 0; id.hello.orgPlayer = 0;
+        id.name = g_name;
+        id.wantColour = 0;
+        return id;
+    }
+
+    void StopList()
+    {
+        if (g_list) { g_list->Stop(); delete g_list; g_list = nullptr; }
+    }
+
+    void ResetRound()
+    {
+        g_runRound = g_linkRound = g_resultRound = g_listenSent = 0;
+        g_runStep = 0;
+        if (g_linkStarted) { Net().Park("left the organised game"); g_linkStarted = false; }
+    }
+
+    bool DoHost(std::string &err)
+    {
+        if (!g_on) { err = "not a PvP run"; return false; }
+        if (!Net().Hashed()) { err = "still checking the game data - try again in a moment"; return false; }
+        Net().Park("hosting a game");
+        ResetRound();
+        if (!g_org.Host(g_cfg.LobbyPort(), Identity(), g_hostSet, g_cfg.gameName)) { err = g_org.Problem(); return false; }
+        g_joinOpen = false;
+        StopList();
+        return true;
+    }
+
+    bool DoJoin(const std::string &addrIn, std::string &err)
+    {
+        if (!g_on) { err = "not a PvP run"; return false; }
+        if (!Net().Hashed()) { err = "still checking the game data - try again in a moment"; return false; }
+        std::string addr = addrIn;
+        int port = g_cfg.LobbyPort();
+        size_t colon = addr.rfind(':');
+        if (colon != std::string::npos) { int p = std::atoi(addr.c_str() + colon + 1); if (p > 0 && p < 65536) port = p; addr = addr.substr(0, colon); }
+        if (addr.empty()) { err = "type the host's address first (for example 10.147.17.5)"; return false; }
+        Net().Park("joining a game");
+        ResetRound();
+        if (!g_org.Join(addr, (uint16_t)port, Identity())) { err = g_org.Problem(); return false; }
+        return true;
+    }
+
+    void DoLeave(const std::string &why)
+    {
+        g_org.Leave(why);
+        ResetRound();
+    }
+
+    void OpenJoin()
+    {
+        g_joinOpen = true;
+        g_org.ClearProblem();
+        if (!g_list) g_list = new pvp::LanGameList(g_cfg.LobbyPort());
+        if (!g_list->Start()) Say("Can't look for games: " + g_list->Problem());
+        else
+        {
+            std::string asked;
+            for (const std::string &a : pvp::UdpSocket::LocalAddresses()) asked += " " + a;
+            Note("org: looking for games on UDP port " + std::to_string(g_cfg.LobbyPort()) + "; this PC's networks:" + (asked.empty() ? " (none found - only this PC)" : asked));
+        }
+    }
+
+    // ------------------------------------------------------------ the fight link and the run
+
+    bool ResolveShip(const std::string &name, int &id, int &variant)
+    {
+        if (CustomShipSelect *sel = CustomShipSelect::GetInstance())
+        {
+            std::pair<int, int> r = sel->GetShipIdAndVariantFromName(name);
+            if (r.first >= 0) { id = r.first + 100; variant = r.second; return true; }
+        }
+        if (ScoreKeeper *sk = G_->GetScoreKeeper())
+        {
+            std::pair<int, int> r = sk->GetShipId(name);
+            if (r.first >= 0) { id = r.first; variant = r.second; return true; }
+        }
+        return false;
+    }
+
+    // The drafted ship's run starts by itself: the menu's NEW GAME, the ship, the hangar's START.
+    void StepRunStart()
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        if (st.phase != OrgPhase::Playing || me.ship.empty() || g_runRound == RoundKey()) return;
+        CApp *app = App();
+        WorldManager *world = G_->GetWorld();
+        if (!app || !world) return;
+        uint64_t now = pvp::NowMs();
+        if (now - g_runStepAt < 150) return;
+        ShipBuilder &hangar = app->menu.shipBuilder;
+        if (!app->menu.bOpen)
+        {
+            // In a run already (the last round's fight): out of it first, by the Esc menu's "hangar".
+            if (g_runStep == 0 && world->bStartedGame && app->gui)
+            {
+                if (app->gui->gameover) app->gui->gameOverScreen.command = 6; else app->gui->menuBox.command = 6;
+                g_runStep = 1; g_runStepAt = now;
+            }
+            return;
+        }
+        if (!hangar.bOpen) { app->menu.OpenShipBuilder(); g_runStep = 1; g_runStepAt = now; return; }
+        if (!hangar.currentShip) return;
+        if (hangar.currentShip->myBlueprint.blueprintName != me.ship)
+        {
+            int id = -1, variant = 0;
+            if (!ResolveShip(me.ship, id, variant)) { Say("This copy has no ship '" + me.ship + "'."); Note("org: the hangar has no ship '" + me.ship + "'"); g_runRound = RoundKey(); return; }
+            hangar.SwitchShip(id, variant);
+            g_runStepAt = now;
+            if (!hangar.currentShip || hangar.currentShip->myBlueprint.blueprintName != me.ship)
+            {
+                if (++g_runStep > 20) { Note("org: the hangar would not switch to " + me.ship); g_runRound = RoundKey(); }
+            }
+            return;
+        }
+        Note("org: round " + std::to_string(st.round.number) + ": starting the run with the drafted ship " + me.ship + " (scrap " + std::to_string(me.scrap) + ")");
+        hangar.Finish();
+        g_runRound = RoundKey();
+        g_runStep = 0;
+        g_runStepAt = now;
+    }
+
+    void TickRound()
+    {
+        const OrgState &st = g_org.State();
+        pvp::Session &net = Net();
+        if (!g_org.InGame() || st.phase == OrgPhase::Lobby || st.phase == OrgPhase::Draft)
+        {
+            if (g_linkStarted) { net.Park(g_org.InGame() ? "back in the lobby" : "left the organised game"); g_linkStarted = false; }
+            g_linkRound = 0;
+            return;
+        }
+        int me = g_org.MyId();
+        const pvp::OrgPairing *pair = st.PairingOf(me);
+        int opp = st.OpponentOf(me);
+        if (st.phase == OrgPhase::Playing && pair && opp >= 0)
+        {
+            // The fight link the organiser asks for: the pair's host listens and says where; the other calls.
+            if (g_linkRound != RoundKey())
+            {
+                if (pair->host == me)
+                {
+                    g_linkRound = RoundKey();
+                    g_linkStarted = true;
+                    g_listenSent = 0;
+                    net.StartLink(true, "", g_cfg.port, 8, st.gameId, me, opp);
+                }
+                else if (pair->hostPort)
+                {
+                    g_linkRound = RoundKey();
+                    g_linkStarted = true;
+                    net.StartLink(false, g_org.FightAddress(*pair), pair->hostPort, 1, st.gameId, me, opp);
+                }
+            }
+            if (pair->host == me && net.ListenPort() && pair->hostPort != net.ListenPort())
+            {
+                uint64_t now = pvp::NowMs();
+                static uint64_t lastSent = 0;
+                if (g_listenSent != net.ListenPort() || now - lastSent > 2000) { g_listenSent = net.ListenPort(); lastSent = now; g_org.ReportListening(st.round.number, net.ListenPort()); }
+            }
+            // The result, once: the ship that is destroyed has lost; an opponent who left has lost.
+            if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting())
+            {
+                ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
+                int winner = -1;
+                const char *how = "";
+                if (mine && mine->bDestroyed) { winner = opp; how = "our ship is destroyed"; }
+                else if (theirs && theirs->bDestroyed) { winner = me; how = "the opponent's ship is destroyed"; }
+                else if (net.PeerLeft()) { winner = me; how = "the opponent left the fight"; }
+                if (winner >= 0)
+                {
+                    g_resultRound = RoundKey();
+                    Note("org: round " + std::to_string(st.round.number) + ": " + how + " - reporting player " + std::to_string(winner) + " '" + st.players[winner].name + "' as the winner");
+                    g_org.ReportResult(st.round.number, (uint8_t)winner);
+                }
+            }
+        }
+        StepRunStart();
+    }
+
+    // ------------------------------------------------------------ the screens
+
+    enum Scr { S_NONE, S_CHOICE, S_JOIN, S_LOBBY, S_DRAFT, S_ROUND };
+    Scr Screen()
+    {
+        CApp *app = App();
+        if (!g_on || !app || !app->menu.bOpen || app->menu.shipBuilder.bOpen) return S_NONE;
+        if (g_org.InGame())
+        {
+            switch (g_org.State().phase)
+            {
+            case OrgPhase::Lobby: return S_LOBBY;
+            case OrgPhase::Results: return S_LOBBY;
+            case OrgPhase::Draft: return S_DRAFT;
+            case OrgPhase::Playing: return S_ROUND;
+            }
+        }
+        if (g_org.Joining() || g_joinOpen) return S_JOIN;
+        if (Net().IsReady()) return S_NONE; // a direct 1v1 link is up: its own lobby panel (PvpLobby.cpp)
+        return S_CHOICE;
+    }
+    const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round" }; return n[s]; }
+
+    enum Act { A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY };
+    struct Btn { int x, y, w, h, act, arg; std::string label; };
+    std::vector<Btn> g_btns;
+
+    Point Mouse()
+    {
+        MouseControl *m = G_->GetMouseControl();
+        return m ? m->position : Point(-1, -1);
+    }
+
+    void Box(int x, int y, int w, int h, GL_Color fill, GL_Color edge)
+    {
+        CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, fill);
+        CSurface::GL_DrawRectOutline(x, y, w, h, edge, 2.f);
+    }
+    void Text(int size, int x, int y, const std::string &t, GL_Color c)
+    {
+        CSurface::GL_SetColor(c);
+        freetype::easy_print(size, (float)x, (float)y, t);
+    }
+    void TextCentre(int size, int x, int y, const std::string &t, GL_Color c)
+    {
+        CSurface::GL_SetColor(c);
+        freetype::easy_printCenter(size, (float)x, (float)y, t);
+    }
+    // A button: drawn now, remembered for the next click. `lit`: 1 = on (green), 2 = cannot be pressed (dim).
+    void Button(int x, int y, int w, int h, const std::string &label, int act, int arg = 0, int lit = 0)
+    {
+        Point m = Mouse();
+        bool hover = lit != 2 && m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
+        GL_Color fill = lit == 1 ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : (lit == 2 ? GL_Color(0.1f, 0.11f, 0.13f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f));
+        if (hover) fill = GL_Color(fill.r + 0.12f, fill.g + 0.14f, fill.b + 0.16f, 0.98f);
+        Box(x, y, w, h, fill, lit == 2 ? GL_Color(0.35f, 0.4f, 0.45f, 1.f) : GL_Color(0.75f, 0.9f, 1.f, 1.f));
+        TextCentre(12, x + w / 2, y + (h - 14) / 2, label, lit == 2 ? GL_Color(0.5f, 0.55f, 0.6f, 1.f) : GL_Color(1.f, 1.f, 1.f, 1.f));
+        if (lit != 2) { Btn b = { x, y, w, h, act, arg, label }; g_btns.push_back(b); }
+    }
+    void Swatch(int x, int y, int w, int h, int colour)
+    {
+        CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, ColourOf(colour));
+        CSurface::GL_DrawRectOutline(x, y, w, h, GL_Color(0.f, 0.f, 0.f, 1.f), 1.f);
+    }
+
+    const GL_Color C_TEXT(0.85f, 0.95f, 1.f, 1.f), C_DIM(0.6f, 0.7f, 0.8f, 1.f), C_GOOD(0.45f, 1.f, 0.45f, 1.f), C_BAD(1.f, 0.5f, 0.4f, 1.f), C_PANEL(0.03f, 0.06f, 0.1f, 0.94f), C_EDGE(0.45f, 0.7f, 0.95f, 1.f);
+
+    std::string NoteNow()
+    {
+        if (!g_org.Problem().empty()) return g_org.Problem();
+        return !g_note.empty() && pvp::NowMs() - g_noteAt < 12000 ? g_note : std::string();
+    }
+
+    void DrawChoice()
+    {
+        std::string note = NoteNow();
+        int x = 12, y = 60, w = 330, h = note.empty() ? 84 : 124;
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 10, y + 8, std::string("FTL PVP ") + pvp::PVP_MOD_VERSION, C_TEXT);
+        Button(x + 10, y + 40, 150, 32, "HOST GAME", A_HOST);
+        Button(x + 170, y + 40, 150, 32, "JOIN GAME", A_JOIN_OPEN);
+        if (!note.empty()) { CSurface::GL_SetColor(C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 82), w - 20, note); }
+    }
+
+    void NameField(int x, int y)
+    {
+        Text(10, x, y + 6, "YOUR NAME", C_DIM);
+        Button(x + 84, y, 190, 24, g_edit == 1 ? g_name + "_" : (g_name.empty() ? std::string("(click to type)") : g_name), A_EDIT_NAME, 0, g_edit == 1 ? 1 : 0);
+    }
+
+    void DrawJoin()
+    {
+        int x = 240, y = 90, w = 800, h = 540;
+        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 16, y + 12, "JOIN GAME", C_TEXT);
+        NameField(x + w - 300, y + 10);
+        if (g_org.Joining())
+        {
+            TextCentre(13, x + w / 2, y + 220, "Joining " + g_org.HostAddress() + " ...", C_TEXT);
+            Button(x + w / 2 - 70, y + h - 50, 140, 32, "CANCEL", A_LEAVE);
+            return;
+        }
+        Text(10, x + 16, y + 50, "GAMES ON YOUR NETWORK (LAN, ZeroTier, Radmin) - click one to join", C_DIM);
+        const std::vector<pvp::GameAd> none;
+        const std::vector<pvp::GameAd> &games = g_list ? g_list->Games() : none;
+        for (size_t i = 0; i < games.size() && i < 8; ++i)
+        {
+            const pvp::GameAd &g = games[i];
+            bool same = g.pvpVersion == pvp::PVP_MOD_VERSION && g.protocol == pvp::PROTOCOL_VERSION;
+            bool open = g.phase == OrgPhase::Lobby && g.players < g.slots && same;
+            std::string line = g.name + "   -   host " + g.hostName + "   -   " + std::to_string(g.players) + " / " + std::to_string(g.slots) + " players   -   " + g.address +
+                               (same ? (g.phase != OrgPhase::Lobby ? "   (started)" : (g.players >= g.slots ? "   (full)" : "")) : "   (PvP " + g.pvpVersion + ": another build)");
+            Button(x + 16, y + 74 + (int)i * 40, w - 32, 32, line, A_JOIN_GAME, (int)i, open ? 0 : 2);
+        }
+        if (games.empty()) Text(10, x + 30, y + 86, "No games found yet. The host presses HOST GAME; everybody has to be on the same network.", C_DIM);
+        Text(10, x + 16, y + h - 118, "OR JOIN BY ADDRESS (the host's IP, e.g. its ZeroTier address)", C_DIM);
+        Button(x + 16, y + h - 96, 300, 28, g_edit == 2 ? g_address + "_" : (g_address.empty() ? std::string("(click to type an address)") : g_address), A_EDIT_ADDR, 0, g_edit == 2 ? 1 : 0);
+        Button(x + 326, y + h - 96, 100, 28, "JOIN", A_JOIN_ADDR);
+        Button(x + w - 156, y + h - 50, 140, 32, "BACK", A_JOIN_BACK);
+        std::string note = NoteNow();
+        if (!note.empty()) { CSurface::GL_SetColor(C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + h - 54), w - 200, note); }
+    }
+
+    std::string ResultLine(const OrgState &st, const pvp::OrgPairing &p)
+    {
+        if (p.b == pvp::ORG_NOBODY) return st.players[p.a].name + " had no opponent";
+        std::string a = st.players[p.a].name, b = st.players[p.b].name;
+        if (!p.done) return a + " v " + b + ": fighting";
+        if (p.winner == pvp::ORG_NOBODY) return a + " v " + b + ": no winner";
+        return st.players[p.winner].name + " beat " + (p.winner == p.a ? b : a);
+    }
+
+    void DrawLobby()
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        bool host = g_org.IsHost(), results = st.phase == OrgPhase::Results;
+        int x = 170, y = 56, w = 940, h = 610;
+        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 16, y + 12, "PVP LOBBY  -  " + st.gameName, C_TEXT);
+        Text(10, x + 16, y + 40, std::to_string(st.Count()) + " of " + std::to_string((int)st.set.slots) + " players" + (host ? "   -   you are the host" : "   -   host: " + st.players[0].name), C_DIM);
+
+        // The slots.
+        for (int i = 0; i < st.set.slots && i < pvp::ORG_MAX_PLAYERS; ++i)
+        {
+            const OrgPlayer &p = st.players[i];
+            int ry = y + 66 + i * 46;
+            Box(x + 16, ry, 520, 40, GL_Color(0.06f, 0.09f, 0.14f, 0.95f), i == g_org.MyId() ? C_EDGE : GL_Color(0.25f, 0.35f, 0.45f, 1.f));
+            if (!p.present) { Text(12, x + 60, ry + 12, "open", C_DIM); continue; }
+            Swatch(x + 24, ry + 8, 24, 24, p.colour);
+            Text(12, x + 60, ry + 12, p.name, ColourOf(p.colour));
+            std::string status = i == 0 ? "HOST" : (p.ready ? "READY" : "not ready");
+            if (!p.connected) status = "connection lost";
+            if (results) status = std::to_string(p.wins) + " won, " + std::to_string(p.losses) + " lost";
+            Text(12, x + 300, ry + 12, status, (i == 0 || p.ready) && p.connected ? C_GOOD : C_DIM);
+            if (host && i != 0 && !results) Button(x + 456, ry + 6, 70, 28, "KICK", A_KICK, i);
+        }
+
+        // You.
+        int cx = x + 560, cy = y + 66;
+        NameField(cx, cy);
+        Text(10, cx, cy + 40, "YOUR COLOUR", C_DIM);
+        uint8_t used = 0;
+        for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i) if (st.players[i].present && i != g_org.MyId()) used |= (uint8_t)(1u << st.players[i].colour);
+        for (int c = 0; c < pvp::ORG_MAX_PLAYERS; ++c)
+        {
+            int sx = cx + 84 + c * 34, sy = cy + 34;
+            bool taken = (used & (1u << c)) != 0;
+            CSurface::GL_DrawRect((float)sx, (float)sy, 28.f, 28.f, ColourOf(c, taken ? 0.25f : 1.f));
+            CSurface::GL_DrawRectOutline(sx, sy, 28, 28, me.colour == c ? GL_Color(1.f, 1.f, 1.f, 1.f) : GL_Color(0.f, 0.f, 0.f, 1.f), me.colour == c ? 3.f : 1.f);
+            if (taken) { CSurface::GL_DrawLine((float)sx + 4, (float)sy + 4, (float)sx + 24, (float)sy + 24, 2.f, GL_Color(0.f, 0.f, 0.f, 1.f)); }
+            else if (!results) { Btn b = { sx, sy, 28, 28, A_COLOUR, c, pvp::ORG_PALETTE[c].name }; g_btns.push_back(b); }
+        }
+        Text(10, cx + 84, cy + 66, std::string(pvp::ORG_PALETTE[me.colour].name) + ": your name tag and your crew's outline, on every screen", ColourOf(me.colour));
+
+        // The host's settings.
+        int sy = cy + 104;
+        Text(10, cx, sy, host ? "GAME SETTINGS" : "GAME SETTINGS (the host's)", C_DIM);
+        auto row = [&](int n, const char *label, const std::string &value) {
+            Text(12, cx, sy + 26 + n * 36, label, C_TEXT);
+            TextCentre(13, cx + 236, sy + 24 + n * 36, value, C_TEXT);
+        };
+        row(0, "PLAYERS", std::to_string((int)st.set.slots));
+        row(1, "ROUNDS", std::to_string((int)st.set.rounds));
+        row(2, "STARTING SCRAP", std::to_string(st.set.scrap));
+        row(3, "SHIP DRAFT", st.set.draft ? "3 ships each" : "off (hangar)");
+        if (host && !results)
+        {
+            Button(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); Button(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
+            Button(cx + 160, sy + 56, 34, 26, "-", A_ROUNDS, -1); Button(cx + 278, sy + 56, 34, 26, "+", A_ROUNDS, 1);
+            Button(cx + 126, sy + 92, 34, 26, "-50", A_SCRAP, -50); Button(cx + 162, sy + 92, 34, 26, "-10", A_SCRAP, -10);
+            Button(cx + 278, sy + 92, 34, 26, "+10", A_SCRAP, 10); Button(cx + 314, sy + 92, 34, 26, "+50", A_SCRAP, 50);
+            Button(cx + 300, sy + 128, 60, 26, st.set.draft ? "OFF" : "ON", A_DRAFT, 0);
+        }
+        CSurface::GL_SetColor(C_DIM);
+        freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 170), 350,
+                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the average of your three starts the shop with that much less scrap (never under " + std::to_string(st.set.scrapFloor) + ")."
+                                                      : "No draft: everybody picks any ship in the hangar and starts the shop with the same scrap.");
+
+        // The last round.
+        if (results)
+        {
+            int ry = y + h - 190;
+            Text(12, x + 16, ry, "ROUND " + std::to_string(st.round.number) + " IS OVER", C_GOOD);
+            int n = 0;
+            for (const pvp::OrgPairing &p : st.round.pairings) Text(12, x + 30, ry + 24 + 20 * n++, ResultLine(st, p), C_TEXT);
+        }
+
+        // Ready / start / leave.
+        int by = y + h - 52;
+        std::string note = NoteNow(), why;
+        if (results)
+        {
+            if (host) Button(x + w - 400, by, 220, 36, "BACK TO LOBBY", A_BACK_LOBBY, 0, 1);
+            else if (note.empty()) note = "Waiting for the host to open the lobby again.";
+        }
+        else if (host)
+        {
+            bool can = g_org.CanStart(&why);
+            Button(x + w - 400, by, 220, 36, "START GAME", A_START, 0, can ? 1 : 2);
+            if (!can && note.empty()) note = why == "waiting for players" ? "Waiting for players to join (others see this game under JOIN GAME; your address is in the status line)." : why;
+        }
+        else Button(x + w - 400, by, 220, 36, me.ready ? "READY  (click to undo)" : "READY", A_READY, 0, me.ready ? 1 : 0);
+        Button(x + w - 164, by, 148, 36, host ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+        if (!note.empty()) { CSurface::GL_SetColor(g_org.Problem().empty() && (g_note.empty() || pvp::NowMs() - g_noteAt >= 12000) ? C_DIM : C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(by + 4), w - 440, note); }
+        if (host)
+        {
+            std::string at;
+            for (const std::string &a : pvp::UdpSocket::LocalAddresses()) at += (at.empty() ? "" : ", ") + a;
+            Text(10, x + 16, y + h - 74, "Your address for JOIN BY ADDRESS: " + (at.empty() ? std::string("(no network found)") : at) + "   port " + std::to_string(g_org.Port()), C_DIM);
+        }
+    }
+
+    GL_Texture *ShipPicture(const std::string &ship)
+    {
+        static std::map<std::string, GL_Texture*> cache;
+        auto it = cache.find(ship);
+        if (it != cache.end()) return it->second;
+        GL_Texture *tex = nullptr;
+        ShipBlueprint *sb = G_->GetBlueprints()->GetShipBlueprint(ship, -1);
+        if (sb && sb->blueprintName == ship && !sb->imgFile.empty()) tex = G_->GetResources()->GetImageId("ship/" + sb->imgFile + "_base.png");
+        cache[ship] = tex;
+        return tex;
+    }
+
+    void DrawDraft()
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        int x = 50, y = 40, w = 1180, h = 640;
+        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 16, y + 12, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"), C_TEXT);
+        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A ship worth more than the average of your three starts with less, a cheaper one with more.", C_DIM);
+        std::vector<int32_t> values;
+        for (const pvp::OrgOffer &o : me.offers) values.push_back(o.value);
+        for (size_t i = 0; i < me.offers.size() && i < 3; ++i)
+        {
+            const pvp::OrgOffer &o = me.offers[i];
+            int cx = x + 20 + (int)i * 384, cy = y + 66, cw = 372, ch = 330;
+            bool mine = me.pick == (int)i, gone = me.pick >= 0 && !mine;
+            Box(cx, cy, cw, ch, GL_Color(0.06f, 0.09f, 0.14f, 0.95f), mine ? ColourOf(me.colour) : GL_Color(0.25f, 0.35f, 0.45f, 1.f));
+            if (GL_Texture *tex = ShipPicture(o.ship))
+            {
+                float sc = std::min(1.f, std::min((cw - 20) / (float)std::max(1, tex->width_), 190.f / (float)std::max(1, tex->height_)));
+                float tw = tex->width_ * sc, th = tex->height_ * sc;
+                CSurface::GL_BlitImage(tex, cx + (cw - tw) / 2.f, cy + 10 + (190.f - th) / 2.f, tw, th, 0.f, GL_Color(1.f, 1.f, 1.f, gone ? 0.3f : 1.f), false);
+            }
+            TextCentre(13, cx + cw / 2, cy + 208, o.name, gone ? C_DIM : C_TEXT);
+            TextCentre(10, cx + cw / 2, cy + 232, o.ship, C_DIM);
+            int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
+            TextCentre(12, cx + cw / 2, cy + 252, "Ship value " + std::to_string(o.value) + "   ->   you start with " + std::to_string(scrap) + " scrap", gone ? C_DIM : (scrap >= st.set.scrap ? C_GOOD : C_TEXT));
+            if (me.pick < 0) Button(cx + cw / 2 - 90, cy + 282, 180, 36, "TAKE THIS SHIP", A_PICK, (int)i, 1);
+            else if (mine) TextCentre(13, cx + cw / 2, cy + 290, "YOUR SHIP", ColourOf(me.colour));
+        }
+        // Everybody.
+        int ly = y + 412, n = 0;
+        Text(10, x + 20, ly, "EVERYBODY'S DRAFT", C_DIM);
+        for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
+        {
+            const OrgPlayer &p = st.players[i];
+            if (!p.present) continue;
+            int ry = ly + 22 + n++ * 24;
+            Swatch(x + 20, ry, 16, 16, p.colour);
+            Text(12, x + 44, ry, p.name, ColourOf(p.colour));
+            std::string offered;
+            for (size_t k = 0; k < p.offers.size(); ++k) offered += (k ? ",  " : "") + p.offers[k].name + " (" + std::to_string(p.offers[k].value) + ")";
+            Text(10, x + 220, ry + 2, offered, C_DIM);
+            Text(12, x + 880, ry, p.pick >= 0 ? "took " + p.offers[p.pick].name + ", " + std::to_string(p.scrap) + " scrap" : "choosing...", p.pick >= 0 ? C_GOOD : C_DIM);
+        }
+        Button(x + w - 164, y + h - 48, 148, 34, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+        std::string note = NoteNow();
+        if (!note.empty()) Text(10, x + 16, y + h - 40, note, C_BAD);
+    }
+
+    void DrawRound()
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        int opp = st.OpponentOf(g_org.MyId());
+        int x = 12, y = 60, w = 430, h = 120;
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 10, y + 8, "PVP  -  " + st.gameName + "  -  round " + std::to_string(st.round.number), C_TEXT);
+        Text(10, x + 10, y + 36, opp >= 0 ? "Your opponent: " + st.players[opp].name : "You have no opponent this round.", opp >= 0 ? ColourOf(st.players[opp].colour) : C_DIM);
+        CSurface::GL_SetColor(C_DIM);
+        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 54), w - 20,
+                                         !me.ship.empty() ? (g_runRound == RoundKey() ? "Your run was started. NEW GAME takes you back into it with the same ship." : "Starting your ship...")
+                                                          : "NEW GAME opens the hangar: pick your ship and press START to go to the shop (" + std::to_string(me.scrap) + " scrap).");
+        Button(x + w - 130, y + h - 36, 120, 28, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
+    }
+
+    // ------------------------------------------------------------ what the buttons do
+
+    void StopEdit()
+    {
+        if (g_edit == 1 && g_org.InGame()) g_org.SetName(g_name);
+        g_edit = 0;
+    }
+
+    bool DoAct(int act, int arg, std::string &err)
+    {
+        const OrgState &st = g_org.State();
+        switch (act)
+        {
+        case A_HOST: return DoHost(err);
+        case A_JOIN_OPEN: OpenJoin(); return true;
+        case A_JOIN_BACK: g_joinOpen = false; StopList(); g_org.ClearProblem(); return true;
+        case A_JOIN_GAME:
+        {
+            if (!g_list || arg < 0 || arg >= (int)g_list->Games().size()) { err = "no such game in the list"; return false; }
+            const pvp::GameAd g = g_list->Games()[arg];
+            return DoJoin(g.address + ":" + std::to_string(g.port), err);
+        }
+        case A_JOIN_ADDR: return DoJoin(g_address, err);
+        case A_EDIT_NAME: if (g_edit == 1) StopEdit(); else { StopEdit(); g_edit = 1; } return true;
+        case A_EDIT_ADDR: if (g_edit == 2) StopEdit(); else { StopEdit(); g_edit = 2; } return true;
+        case A_COLOUR: g_org.SetColour((uint8_t)arg); return true;
+        case A_READY: g_org.SetReady(!g_org.Me().ready); return true;
+        case A_START:
+        {
+            if (!g_org.CanStart(&err)) return false;
+            std::vector<pvp::OrgOffer> pool;
+            if (st.set.draft) pool = DraftPool();
+            Note("org: starting the game; " + std::to_string(pool.size()) + " ships in the draft pool");
+            return g_org.Start(pool, 0, &err);
+        }
+        case A_LEAVE: DoLeave(g_org.IsHost() ? "the host closed the game" : "left"); g_joinOpen = false; StopList(); return true;
+        case A_KICK: if (!g_org.Kick(arg, "")) { err = "nobody to kick in that slot"; return false; } return true;
+        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT:
+        {
+            pvp::OrgSettings s = st.set;
+            if (act == A_SLOTS) s.slots = (uint8_t)std::max(2, std::min(pvp::ORG_MAX_PLAYERS, (int)s.slots + arg));
+            if (act == A_ROUNDS) s.rounds = (uint16_t)std::max(1, std::min(99, (int)s.rounds + arg));
+            if (act == A_SCRAP) s.scrap = std::max(0, std::min(2000, s.scrap + arg));
+            if (act == A_DRAFT) s.draft = s.draft ? 0 : 3;
+            if (!g_org.SetSettings(s, &err)) return false;
+            g_hostSet = g_org.State().set;
+            return true;
+        }
+        case A_PICK: return g_org.PickShip(arg, &err);
+        case A_BACK_LOBBY: if (!g_org.BackToLobby()) { err = "only the host, after a round"; return false; } return true;
+        }
+        return false;
+    }
+}
+
+// ============================================================ entry points
+
+pvp::Organiser &PvpOrg() { return g_org; }
+
+void PvpOrgStart(const pvp::Config &cfg)
+{
+    g_cfg = cfg;
+    g_on = cfg.mode != pvp::Config::Mode::Off;
+    g_name = cfg.playerName;
+    g_hostSet = pvp::OrgSettings();
+    g_hostSet.slots = (uint8_t)cfg.lobbySlots;
+    g_hostSet.rounds = (uint16_t)cfg.lobbyRounds;
+    g_hostSet.scrap = cfg.startScrap;
+    g_hostSet.scrapFloor = cfg.scrapFloor;
+    g_hostSet.draft = (uint8_t)cfg.draftShips;
+    g_org.log = [](const std::string &s) { PvpGetSession().Note(s); };
+}
+
+void PvpOrgStop()
+{
+    g_org.Leave("game closed");
+    StopList();
+}
+
+void PvpOrgTick()
+{
+    if (!g_on) return;
+    g_org.Tick();
+    std::vector<uint8_t> frame;
+    int from = -1;
+    while (g_org.PopLobby(frame, from)) PvpLobbyHandle(frame, from);
+    if (g_list && (g_joinOpen && !g_org.InGame())) g_list->Poll();
+    if (g_org.InGame() && g_joinOpen) { g_joinOpen = false; StopList(); }
+    if (g_org.InGame() && g_name.empty() && g_edit != 1) g_name = g_org.Me().name; // (the name the organiser gave us)
+    TickRound();
+}
+
+void PvpOrgRender()
+{
+    g_btns.clear();
+    if (!G_ || !App()) return;
+    Scr s = Screen();
+    if (s != S_JOIN && s != S_LOBBY && g_edit) StopEdit();
+    switch (s)
+    {
+    case S_CHOICE: DrawChoice(); break;
+    case S_JOIN: DrawJoin(); break;
+    case S_LOBBY: DrawLobby(); break;
+    case S_DRAFT: DrawDraft(); break;
+    case S_ROUND: DrawRound(); break;
+    default: break;
+    }
+    CSurface::GL_SetColor(COLOR_WHITE);
+}
+
+bool PvpOrgMouseDown(int x, int y)
+{
+    Scr s = Screen();
+    if (s == S_NONE) return false;
+    bool modal = s == S_JOIN || s == S_LOBBY || s == S_DRAFT;
+    for (size_t i = g_btns.size(); i-- > 0;)
+    {
+        const Btn b = g_btns[i];
+        if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
+        if (b.act != A_EDIT_NAME && b.act != A_EDIT_ADDR) StopEdit();
+        std::string err;
+        if (!DoAct(b.act, b.arg, err) && !err.empty()) Say(err);
+        return true;
+    }
+    StopEdit();
+    return modal; // (a screen of ours covers the menu: FTL's buttons under it get nothing)
+}
+
+bool PvpOrgKeyDown(int key, bool shift)
+{
+    if (!g_edit) return false;
+    std::string &t = g_edit == 1 ? g_name : g_address;
+    size_t max = g_edit == 1 ? 16 : 40;
+    if (key == 13 || key == 271 || key == 27)
+    {
+        int was = g_edit;
+        StopEdit();
+        if (was == 2 && key != 27) { std::string err; if (!DoJoin(g_address, err) && !err.empty()) Say(err); }
+        return true;
+    }
+    if (key == 8) { if (!t.empty()) t.pop_back(); return true; }
+    if (key >= 256 && key <= 265) key = '0' + (key - 256); // the number pad
+    if (key == 266) key = '.';
+    if (key >= 32 && key < 127 && t.size() < max)
+    {
+        char c = (char)key;
+        if (shift && c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (shift && c == ';') c = ':';
+        if (g_edit == 2 && !((c >= '0' && c <= '9') || c == '.' || c == ':')) return true;
+        t += c;
+    }
+    return true; // while a field is being typed no key reaches the game
+}
+
+bool PvpOrgShipColour(int localShip, float &r, float &g, float &b)
+{
+    if (!g_org.InGame()) return false;
+    const OrgState &st = g_org.State();
+    if (st.phase != OrgPhase::Playing && st.phase != OrgPhase::Results) return false;
+    int id = localShip == 0 ? g_org.MyId() : st.OpponentOf(g_org.MyId());
+    if (id < 0 || !st.players[id].present) return false;
+    const pvp::OrgColour &c = pvp::ORG_PALETTE[st.players[id].colour & 7];
+    r = c.r / 255.f; g = c.g / 255.f; b = c.b / 255.f;
+    return true;
+}
+
+// ============================================================ the crew's outline in the owner's colour
+//
+// FTL draws a crew member in two parts (CrewAnimation::OnRender, FTLGame.exe
+// 0x46c7f0): first the "colour strip" - the glow round the sprite - tinted
+// with one of four colours the function keeps for itself, then the sprite and
+// its layers. Which colour (0x46cbd0 on): not the player's crew: COLOR_RED
+// (0x46cf64; in colourblind mode COLOR_CB_BLUE, 0x46cbf2); the player's crew:
+// COLOR_YELLOW when not selected (0x46d021), COLOR_GREEN when selected or
+// under the mouse (0x46cfd4 / 0x46d050). They are GL_Colors in 0 - 255.
+//
+// In a fight of an organised game the red and the yellow are swapped for the
+// owner's colour for the length of that one call: a crew member has the same
+// outline on its owner's screen and on the opponent's, aboard either ship.
+// The green of a selected crew member stays (it says "selected", not whose).
+// An AI enemy's crew is never touched: PvpOrgShipColour answers only in a
+// fight between two players.
+//
+// The three colours are found through the function's own instructions (each
+// is a `movss xmm3, [address]`, F3 0F 10 1D + the address); if the bytes
+// there are anything else (another FTL build) nothing is changed.
+namespace
+{
+    float *g_tintRed = nullptr, *g_tintYellow = nullptr, *g_tintBlue = nullptr;
+    int g_tintState = 0; // 0 not looked yet, 1 found, -1 not this build
+    int g_tintCalls = 0;
+
+    void FindTintColours()
+    {
+        g_tintState = -1;
+#ifdef _WIN32
+        uint8_t *base = (uint8_t*)GetModuleHandleA(nullptr);
+        if (!base) return;
+        static const uint32_t at[3] = { 0x6cf78, 0x6d03d, 0x6cc06 }; // COLOR_RED, COLOR_YELLOW, COLOR_CB_BLUE
+        float *found[3] = { nullptr, nullptr, nullptr };
+        for (int i = 0; i < 3; ++i)
+        {
+            const uint8_t *ins = base + at[i];
+            if (ins[0] != 0xF3 || ins[1] != 0x0F || ins[2] != 0x10 || ins[3] != 0x1D) return;
+            std::memcpy(&found[i], ins + 4, sizeof(float*));
+            if (!found[i]) return;
+            for (int k = 0; k < 4; ++k) if (!(found[i][k] >= 0.f && found[i][k] <= 255.f)) return;
+        }
+        if (!(found[0][0] > found[0][1] && found[0][0] > found[0][2])) return; // (red is not red)
+        g_tintRed = found[0]; g_tintYellow = found[1]; g_tintBlue = found[2];
+        g_tintState = 1;
+#endif
+        char buf[200];
+        if (g_tintState == 1)
+            std::snprintf(buf, sizeof(buf), "org: crew outline colours found (FTL's red %.0f,%.0f,%.0f yellow %.0f,%.0f,%.0f)", g_tintRed[0], g_tintRed[1], g_tintRed[2], g_tintYellow[0], g_tintYellow[1], g_tintYellow[2]);
+        else std::snprintf(buf, sizeof(buf), "org: crew outline colours NOT found in this FTL build - crew keep FTL's red / yellow outline");
+        PvpGetSession().Note(buf);
+    }
+}
+
+HOOK_METHOD_PRIORITY(CrewAnimation, OnRender, -900, (float scale, int selectedState, bool outlineOnly) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewAnimation::OnRender -> Begin (PvpOrgGame.cpp)\n")
+    float r = 0.f, g = 0.f, b = 0.f;
+    if (bDrone || !g_org.InGame() || !PvpArenaFighting() || !PvpOrgShipColour(iShipId == 0 ? 0 : 1, r, g, b)) return super(scale, selectedState, outlineOnly);
+    if (g_tintState == 0) FindTintColours();
+    if (g_tintState != 1) return super(scale, selectedState, outlineOnly);
+    float keep[9];
+    float *cols[3] = { g_tintRed, g_tintYellow, g_tintBlue };
+    for (int i = 0; i < 3; ++i)
+    {
+        std::memcpy(keep + i * 3, cols[i], 3 * sizeof(float));
+        cols[i][0] = r * 255.f; cols[i][1] = g * 255.f; cols[i][2] = b * 255.f;
+    }
+    ++g_tintCalls;
+    super(scale, selectedState, outlineOnly);
+    for (int i = 0; i < 3; ++i) std::memcpy(cols[i], keep + i * 3, 3 * sizeof(float));
+}
+
+// ============================================================ test interface
+
+void PvpOrgTestState(pvp::JOut &j)
+{
+    const OrgState &st = g_org.State();
+    j.Obj();
+    j.K("on").B(g_on).K("role").S(g_org.IsHost() ? "host" : (g_org.GetRole() == pvp::Organiser::Role::Client ? "client" : "none"));
+    j.K("in_game").B(g_org.InGame()).K("joining").B(g_org.Joining()).K("my_id").I(g_org.MyId()).K("screen").S(ScreenName(Screen()));
+    j.K("problem").S(g_org.Problem()).K("note").S(g_note).K("name_field").S(g_name).K("address_field").S(g_address).K("editing").I(g_edit);
+    j.K("lobby_port").I(g_cfg.LobbyPort()).K("org_protocol").I(pvp::ORG_PROTOCOL_VERSION).K("ping_ms").I(g_org.PingMs());
+    j.K("fight_link").Obj();
+    j.K("started").B(g_linkStarted).K("listen_port").I(Net().ListenPort()).K("ready").B(Net().IsReady()).K("host").B(Net().IsReady() && Net().IsHost()).K("peer").S(Net().PeerAddress());
+    j.EndObj();
+    j.K("crew_tint").Obj();
+    j.K("state").S(g_tintState == 1 ? "found" : (g_tintState < 0 ? "not found" : "not looked yet")).K("calls").I(g_tintCalls);
+    {
+        float r = 0.f, g = 0.f, b = 0.f;
+        j.K("ship_colours").Arr();
+        for (int ship = 0; ship < 2; ++ship)
+        {
+            j.Obj();
+            bool have = PvpOrgShipColour(ship, r, g, b);
+            j.K("ship").S(ship ? "opponent" : "own").K("have").B(have);
+            if (have) j.K("r").I((int)(r * 255.f + 0.5f)).K("g").I((int)(g * 255.f + 0.5f)).K("b").I((int)(b * 255.f + 0.5f));
+            j.EndObj();
+        }
+        j.EndArr();
+    }
+    j.EndObj();
+    j.K("local_addresses").Arr();
+    for (const std::string &a : pvp::UdpSocket::LocalAddresses()) j.S(a);
+    j.EndArr();
+    j.K("list").Obj();
+    j.K("open").B(g_list != nullptr).K("problem").S(g_list ? g_list->Problem() : std::string());
+    j.K("asked").Arr();
+    if (g_list) for (const std::string &a : g_list->Asked()) j.S(a);
+    j.EndArr();
+    j.K("games").Arr();
+    if (g_list)
+        for (const pvp::GameAd &g : g_list->Games())
+        {
+            j.Obj();
+            j.K("name").S(g.name).K("host").S(g.hostName).K("address").S(g.address).K("port").I(g.port).K("players").I(g.players).K("slots").I(g.slots).K("phase").S(pvp::OrgPhaseName(g.phase));
+            j.K("pvp_version").S(g.pvpVersion).K("protocol").I(g.protocol).K("game_id").I(g.gameId).K("source").S(g.source);
+            j.EndObj();
+        }
+    j.EndArr();
+    j.EndObj();
+    j.K("buttons").Arr();
+    for (const Btn &b : g_btns) { j.Obj(); j.K("label").S(b.label).K("x").I(b.x + b.w / 2).K("y").I(b.y + b.h / 2); j.EndObj(); }
+    j.EndArr();
+    if (g_org.InGame())
+    {
+        j.K("game").Obj();
+        j.K("id").I(st.gameId).K("name").S(st.gameName).K("phase").S(pvp::OrgPhaseName(st.phase)).K("draft_no").I(st.draftNo);
+        j.K("settings").Obj();
+        j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft);
+        j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
+        j.EndObj();
+        std::string why;
+        j.K("can_start").B(g_org.CanStart(&why)).K("cannot_start_why").S(why);
+        j.K("players").Obj();
+        for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
+        {
+            const OrgPlayer &p = st.players[i];
+            if (!p.present) continue;
+            j.K(std::to_string(i)).Obj();
+            j.K("name").S(p.name).K("colour").I(p.colour).K("colour_name").S(pvp::ORG_PALETTE[p.colour & 7].name).K("ready").B(p.ready).K("connected").B(p.connected);
+            j.K("ship").S(p.ship).K("ship_value").I(p.shipValue).K("scrap").I(p.scrap).K("pick").I(p.pick);
+            j.K("offers").Arr();
+            for (const pvp::OrgOffer &o : p.offers) { j.Obj(); j.K("ship").S(o.ship).K("name").S(o.name).K("value").I(o.value); j.EndObj(); }
+            j.EndArr();
+            j.K("wins").I(p.wins).K("losses").I(p.losses).K("win_streak").I(p.winStreak).K("loss_streak").I(p.lossStreak).K("meta_hp").I(p.metaHp).K("eliminated").B(p.eliminated);
+            j.K("loadout_bytes").I((long long)p.loadout.size());
+            j.EndObj();
+        }
+        j.EndObj();
+        j.K("round").Obj();
+        j.K("number").I(st.round.number).K("kind").I((int)st.round.kind);
+        j.K("pairings").Arr();
+        for (const pvp::OrgPairing &p : st.round.pairings)
+        {
+            j.Obj();
+            j.K("a").I(p.a).K("b").I(p.b == pvp::ORG_NOBODY ? -1 : p.b).K("host").I(p.host == pvp::ORG_NOBODY ? -1 : p.host).K("host_addr").S(g_org.FightAddress(p)).K("host_port").I(p.hostPort);
+            j.K("done").B(p.done).K("winner").I(p.winner == pvp::ORG_NOBODY ? -1 : p.winner);
+            j.EndObj();
+        }
+        j.EndArr();
+        j.EndObj();
+        j.EndObj();
+    }
+    j.EndObj();
+}
+
+void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
+{
+    std::string op = req.StrOr("op", "");
+    j.K("op").S(op);
+    // Every op goes through what the screen's own button does (DoAct).
+    if (op == "host") DoAct(A_HOST, 0, err);
+    else if (op == "list") DoAct(A_JOIN_OPEN, 0, err);
+    else if (op == "list_close") DoAct(A_JOIN_BACK, 0, err);
+    else if (op == "join")
+    {
+        // address= (the JOIN BY ADDRESS box) or game= (the n-th row of the list)
+        if (req.Has("game")) DoAct(A_JOIN_GAME, req.IntOr("game", 0), err);
+        else { g_address = req.StrOr("address", "127.0.0.1"); DoAct(A_JOIN_ADDR, 0, err); }
+    }
+    else if (op == "leave") DoAct(A_LEAVE, 0, err);
+    else if (op == "name") { g_name = req.StrOr("name", ""); g_edit = 1; StopEdit(); }
+    else if (op == "colour") DoAct(A_COLOUR, req.IntOr("colour", 0), err);
+    else if (op == "ready") { if (g_org.Me().ready != req.BoolOr("on", true)) DoAct(A_READY, 0, err); }
+    else if (op == "kick") DoAct(A_KICK, req.IntOr("player", -1), err);
+    else if (op == "settings")
+    {
+        const pvp::OrgSettings &s = g_org.State().set;
+        if (req.Has("slots")) DoAct(A_SLOTS, req.IntOr("slots", s.slots) - s.slots, err);
+        if (err.empty() && req.Has("rounds")) DoAct(A_ROUNDS, req.IntOr("rounds", s.rounds) - s.rounds, err);
+        if (err.empty() && req.Has("scrap")) DoAct(A_SCRAP, req.IntOr("scrap", s.scrap) - s.scrap, err);
+        if (err.empty() && req.Has("draft") && (req.IntOr("draft", 3) != 0) != (s.draft != 0)) DoAct(A_DRAFT, 0, err);
+    }
+    else if (op == "start") DoAct(A_START, 0, err);
+    else if (op == "pick") DoAct(A_PICK, req.IntOr("index", 0), err);
+    else if (op == "back") DoAct(A_BACK_LOBBY, 0, err);
+    else if (op == "cut") g_org.DebugCutLine();
+    else err = "org: unknown op '" + op + "' (host, list, list_close, join, leave, name, colour, ready, kick, settings, start, pick, back, cut)";
+    if (err.empty()) j.K("screen").S(ScreenName(Screen())).K("in_game").B(g_org.InGame()).K("phase").S(pvp::OrgPhaseName(g_org.State().phase));
+}
+
+// cmd ship_values: what every ship the hangar offers is worth, with the parts
+// of the sum. format=csv gives one text (the table kept as pvp/ship_values.csv).
+void PvpOrgTestShipValues(const pvp::JVal &req, pvp::JOut &j, std::string &err)
+{
+    (void)err;
+    const std::vector<ShipRow> &rows = AllShips();
+    std::string only = req.StrOr("ship", "");
+    j.K("count").I((long long)rows.size()).K("hull_base").I(pvp::SHIP_VALUE_HULL_BASE).K("hull_point").I(pvp::SHIP_VALUE_HULL_POINT);
+    if (req.StrOr("format", "csv") == "csv" && only.empty())
+    {
+        std::string csv = "ship,class,name,value,weapons,drones,augments,systems,reactor,crew,hull,consumables,n_weapons,n_drones,n_augments,n_crew,reactor_bars,hull_points,missiles,drone_parts\n";
+        auto clean = [](std::string s) { for (char &c : s) if (c == ',' || c == '\n' || c == '\r' || c == '"') c = ' '; return s; };
+        for (const ShipRow &r : rows)
+        {
+            char buf[400];
+            std::snprintf(buf, sizeof(buf), "%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", r.ship.c_str(), clean(r.cls).c_str(), clean(r.name).c_str(), r.v.Total(), r.v.weapons, r.v.drones, r.v.augments, r.v.systems,
+                          r.v.reactor, r.v.crew, r.v.hull, r.v.consumables, (int)r.in.weaponCosts.size(), (int)r.in.droneCosts.size(), (int)r.in.augmentCosts.size(), (int)r.in.crewCosts.size(), (int)r.in.reactorBarCosts.size(),
+                          r.in.hull, r.in.missiles, r.in.droneParts);
+            csv += buf;
+        }
+        j.K("csv").S(csv);
+        return;
+    }
+    j.K("ships").Arr();
+    for (const ShipRow &r : rows)
+    {
+        if (!only.empty() && r.ship != only) continue;
+        j.Obj();
+        j.K("ship").S(r.ship).K("class").S(r.cls).K("name").S(r.name).K("value").I(r.v.Total());
+        j.K("weapons").I(r.v.weapons).K("drones").I(r.v.drones).K("augments").I(r.v.augments).K("systems").I(r.v.systems).K("reactor").I(r.v.reactor).K("crew").I(r.v.crew).K("hull").I(r.v.hull).K("consumables").I(r.v.consumables);
+        if (!only.empty())
+        {
+            j.K("systems_detail").Arr();
+            for (const pvp::ShipValueSystem &s : r.in.systems) { j.Obj(); j.K("name").S(s.name).K("level").I(s.level).K("buy").I(s.buyCost).K("sold_at").I(s.soldAtLevel); j.EndObj(); }
+            j.EndArr();
+            j.K("weapon_costs").Arr(); for (int c : r.in.weaponCosts) j.I(c); j.EndArr();
+            j.K("drone_costs").Arr(); for (int c : r.in.droneCosts) j.I(c); j.EndArr();
+            j.K("augment_costs").Arr(); for (int c : r.in.augmentCosts) j.I(c); j.EndArr();
+            j.K("crew_costs").Arr(); for (int c : r.in.crewCosts) j.I(c); j.EndArr();
+            j.K("reactor_bars").I((long long)r.in.reactorBarCosts.size()).K("hull_points").I(r.in.hull).K("missiles").I(r.in.missiles).K("drone_parts").I(r.in.droneParts).K("fuel").I(r.in.fuel);
+        }
+        j.EndObj();
+    }
+    j.EndArr();
+}

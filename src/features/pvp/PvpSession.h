@@ -85,9 +85,9 @@ public:
         WaitingForPeer, // hosting, nobody connected yet
         Handshaking,
         Ready,          // connected and verified
-        Idle,           // mode=lobby, or between an organised game's fights: no link is wanted right now
         Rejected,       // handshake failed; reason in StatusText()
         Lost,           // connection dropped; will search again (auto/join)
+        Idle,           // mode=lobby, or between an organised game's fights: no link is wanted right now
     };
 
     Session() = default;

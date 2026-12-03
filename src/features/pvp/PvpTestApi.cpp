@@ -95,6 +95,7 @@
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpTestApi.h"
 #include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/net/PvpTestServer.h"
 #include "features/pvp/net/PvpTestJson.h"
 
@@ -246,7 +247,7 @@ namespace
         PvpTestGetInfo(t);
         const pvp::HelloInfo &mine = s.Mine();
         bool connected = s.IsReady();
-        static const char *phases[] = { "off", "checking game data", "searching", "waiting for opponent", "handshaking", "ready", "rejected", "lost" };
+        static const char *phases[] = { "off", "checking game data", "searching", "waiting for opponent", "handshaking", "ready", "rejected", "lost", "idle" };
         int ph = (int)s.GetPhase();
         char hash[40];
         std::snprintf(hash, sizeof(hash), "%016llX", (unsigned long long)mine.dataHash);
@@ -256,7 +257,7 @@ namespace
         j.K("numbering").S(Mirrored() ? "mirrored (this copy's own ship is ship 1)" : "own (this copy's own ship is ship 0)");
         j.K("my_ship").I(Num(0));
         j.K("connected").B(connected);
-        j.K("phase").S(ph >= 0 && ph < 8 ? phases[ph] : "?");
+        j.K("phase").S(ph >= 0 && ph < 9 ? phases[ph] : "?");
         j.K("tag").S(s.InstanceTag());
         j.K("pid").I(Pid());
         j.K("port").I(g_server.Port());
@@ -754,6 +755,8 @@ namespace
         // The lobby before a fight: players, the host's settings, the stock, the store's boxes (PvpLobby.cpp).
         j.K("lobby");
         PvpLobbyTestState(j);
+        j.K("org");
+        PvpOrgTestState(j);
 
         j.K("environment").Obj();
         if (WorldManager *world = Gui() ? World() : nullptr)
@@ -1831,6 +1834,7 @@ namespace
         else if (what == "ability") ActAbility(req, j, err);
         else if (what == "luabox") ActLuaBox(req, j, err);
         else if (what == "lobby") PvpLobbyTestAct(req, j, err);
+        else if (what == "org") PvpOrgTestAct(req, j, err);
         else if (what == "film") ActFilm(req, j, err);
         else if (what == "mirror")
         {
@@ -1841,7 +1845,7 @@ namespace
         }
         else if (what == "mouse") DoMouse(req, j, err);
         else if (what == "key") DoKey(req, j, err);
-        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, film, mirror, mouse, key)";
+        else err = "unknown action '" + what + "' (power, weapon, fire, aim_clear, autofire, drone, door, cloak, battery, crew_move, hack, mind, teleport, temporal, ability, luabox, lobby, org, film, mirror, mouse, key)";
         if (err.empty()) j.K("action").S(what).K("at_ms").I((long long)pvp::NowMs()).K("role").S(Net().IsHost() ? "HOST" : "GUEST");
     }
 
@@ -1874,6 +1878,8 @@ namespace
         Begin(j, req, true);
         if (cmd == "hello" || cmd == "info") WriteInfo(j);
         else if (cmd == "state") WriteState(j);
+        else if (cmd == "org") PvpOrgTestState(j.K("org"));                 // (only the organised game's part of the state: small)
+        else if (cmd == "ship_values") PvpOrgTestShipValues(req, j, err);   // what every ship is worth (PvpShipValue.h)
         else if (cmd == "act" && req.StrOr("action", "") == "lobby" && (req.StrOr("op", "") == "start" || req.StrOr("op", "") == "hangar" || req.StrOr("op", "") == "main_menu"))
         {
             // act lobby op=start [ship]: hangar -> ship -> START with the shop (what a player gets);
@@ -1908,7 +1914,7 @@ namespace
             if (CApp *app = App()) app->OnRequestExit();
             j.K("quitting").B(true);
         }
-        else err = "unknown cmd '" + cmd + "' (hello, info, state, act, console, lua, log, capture, new_game, hangar, main_menu, quit)";
+        else err = "unknown cmd '" + cmd + "' (hello, info, state, org, ship_values, act, console, lua, log, capture, new_game, hangar, main_menu, quit)";
 
         if (!err.empty()) { SendError(client, req, err); return; }
         j.EndObj();

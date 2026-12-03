@@ -12,7 +12,7 @@ namespace pvp { class JOut; struct JVal; struct Config; }
 
 void PvpLobbyStart(const pvp::Config &cfg);            // CApp::OnInit
 void PvpLobbyTick();                                    // every frame, from CApp::OnLoop
-bool PvpLobbyHandle(const std::vector<uint8_t> &frame); // a game message: true = it was the lobby's
+bool PvpLobbyHandle(const std::vector<uint8_t> &frame, int from = -1); // a game message: true = it was the lobby's (from: in an organised game, the player the organiser got it from)
 void PvpLobbyRender();                                  // the panel and the name tags (drawn just under the mouse cursor)
 bool PvpLobbyMouseDown(int gameX, int gameY);           // true = the click was on the panel (FTL doesn't get it)
 bool PvpLobbyKeyDown(int key, bool shift);              // true = typed into the name field

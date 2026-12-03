@@ -15,6 +15,7 @@
 #include <cmath>
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
+#include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpMirror.h"
 
 namespace
@@ -220,7 +221,9 @@ HOOK_METHOD(WorldManager, StartGame, (ShipManager *ship) -> void)
     super(ship);
 
     pvp::Session &session = PvpGetSession();
-    if (!session.IsReady() || !ship) return;
+    // (an organised game: the run of a round begins while the fight link may still be coming up)
+    bool organised = PvpOrg().InGame() && PvpOrg().State().phase == pvp::OrgPhase::Playing;
+    if ((!session.IsReady() && !organised) || !ship) return;
 
     // Straight from a finished fight into a new run (defeat screen ->
     // hangar -> start): that fight is over for the opponent too.
