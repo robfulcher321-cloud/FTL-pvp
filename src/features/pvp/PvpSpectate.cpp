@@ -50,12 +50,22 @@ namespace
     bool g_looked = false;
     std::string g_problem;
 
-    void *Find(uint32_t rva, const uint8_t *sig, size_t n)
+    // sig's bytes from absAt to absAt + 4 (if absAt >= 0) are an absolute address
+    // in the exe: Windows may load FTLGame.exe somewhere other than 0x400000, so
+    // they are compared with that address moved by as much as the exe was.
+    void *Find(uint32_t rva, const uint8_t *sig, size_t n, int absAt = -1)
     {
-        uint8_t *at = (uint8_t *)GetModuleHandleA(nullptr) + rva;
+        uint8_t *base = (uint8_t *)GetModuleHandleA(nullptr);
+        uint8_t *at = base + rva;
         MEMORY_BASIC_INFORMATION mbi;
         if (!VirtualQuery(at, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (uint8_t *)mbi.BaseAddress + mbi.RegionSize < at + n) return nullptr;
-        return std::memcmp(at, sig, n) ? nullptr : at;
+        if (absAt < 0) return std::memcmp(at, sig, n) ? nullptr : at;
+        uint32_t want, have;
+        std::memcpy(&want, sig + absAt, 4);
+        std::memcpy(&have, at + absAt, 4);
+        want = want - 0x400000u + (uint32_t)(uintptr_t)base;
+        if (std::memcmp(at, sig, absAt) || have != want || std::memcmp(at + absAt + 4, sig + absAt + 4, n - absAt - 4)) return nullptr;
+        return at;
     }
     void Look()
     {
@@ -66,7 +76,7 @@ namespace
         static const uint8_t destroySig[28] = { 0x55,0x89,0xe5,0x57,0x56,0x53,0x83,0xe4,0xf0,0x83,0xec,0x10,0x8b,0x5d,0x08,0x85,0xdb,0x7e,0x6f,0x3b,0x1d,0xe4,0x80,0x82,0x00,0x7d,0x67,0x80 };
         g_read = (ReadPixelsFn)Find(0x2251d0, readSig, sizeof(readSig));
         g_texCreate = (TexCreateFn)Find(0x2284b0, createSig, sizeof(createSig));
-        g_texDestroy = (TexDestroyFn)Find(0x229000, destroySig, sizeof(destroySig));
+        g_texDestroy = (TexDestroyFn)Find(0x229000, destroySig, sizeof(destroySig), 21); // cmp ebx, [0x8280e4]
         if (!g_read || !g_texCreate || !g_texDestroy)
         {
             g_problem = "spectating needs FTL 1.6.9 (this FTLGame.exe is another build)";

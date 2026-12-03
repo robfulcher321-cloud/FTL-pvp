@@ -3705,6 +3705,8 @@ HOOK_METHOD(ShipObject, HasEquipment, (const std::string& name) -> int)
         std::vector<CrewMember*> vCrewList;
 
         auto world = G_->GetWorld();
+        // No player ship yet (the hangar, or a ship drawn outside a run): FTL's own answer.
+        if (!world || !world->playerShip) return super(name);
 
         ShipManager *playerShip = world->playerShip->shipManager;
         ShipManager *enemyShip = world->playerShip->enemyShip ? world->playerShip->enemyShip->shipManager : nullptr;
