@@ -36,6 +36,7 @@ namespace
     // stopped (CommandGui::IsPaused answers yes; nothing charges, the sudden-death clock doesn't count it).
     const uint64_t COUNTDOWN_MS = 3000;
     uint64_t g_countdownFrom = 0;
+    uint32_t g_fightNo = 0; // one more for every fight this copy has begun
     bool CountingDown() { return g_countdownFrom && pvp::NowMs() - g_countdownFrom < COUNTDOWN_MS; }
     std::string g_myShip;
     std::string g_spawnedShip;
@@ -519,9 +520,11 @@ static void BeginFight(const char *what)
             if (a && a->projectileFactory) { a->projectileFactory->cooldown.first = 0.f; a->projectileFactory->chargeLevel = 0; ++emptied; }
     }
     g_countdownFrom = pvp::NowMs();
+    ++g_fightNo;
     PvpGetSession().Note(std::string("arena: ") + what + " - " + std::to_string(emptied) + " weapon(s) emptied, 3-2-1 countdown (time stopped)");
 }
 
+unsigned PvpArenaFightNo() { return g_fightNo; }
 bool PvpArenaCountingDown() { return (g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && CountingDown(); }
 
 // The 3-2-1, big in the middle of the screen (drawn over everything, from MouseControl::OnRender).

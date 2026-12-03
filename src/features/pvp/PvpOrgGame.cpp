@@ -310,14 +310,29 @@ namespace
     }
 
     // The drafted ship's run starts by itself: the menu's NEW GAME, the ship, the hangar's START.
+    bool WeLost();
     void FightOver(int result)
     {
-        if (g_overKey == RoundKey()) return;
-        g_overKey = RoundKey();
+        if (g_overKey == PvpArenaFightNo()) return;
+        g_overKey = PvpArenaFightNo();
         g_overAt = pvp::NowMs();
         g_overResult = result;
     }
-    bool HoldingEnd() { return g_overAt && pvp::NowMs() - g_overAt < END_HOLD_MS && (PvpArenaFighting() || PvpArenaAiFighting()); }
+    bool InArenaFight() { return PvpArenaFighting() || PvpArenaAiFighting(); }
+    bool HoldingEnd()
+    {
+        if (!InArenaFight()) return false;
+        // The next round came before this copy knew how its fight ended (the last fight of a round: the organiser
+        // moves on at once): the end is shown now, as this copy sees it.
+        if (g_overKey != PvpArenaFightNo())
+        {
+            ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
+            bool lost = (mine && mine->bDestroyed) || WeLost();
+            bool won = theirs && theirs->bDestroyed;
+            FightOver(lost && won ? 2 : lost ? -1 : won ? 1 : (g_org.Me().winStreak > 0 ? 1 : -1));
+        }
+        return pvp::NowMs() - g_overAt < END_HOLD_MS;
+    }
 
     void StepRunStart()
     {
@@ -551,7 +566,7 @@ namespace
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int opp = st.OpponentOf(me);
         // Our fight decided (by either copy's report): the end is shown, whoever reported it.
-        if (pair && pair->done && (PvpArenaFighting() || PvpArenaAiFighting()))
+        if (pair && pair->done && InArenaFight())
             FightOver(pair->winner == pvp::ORG_BOTH ? 2 : pair->winner == (uint8_t)me ? 1 : -1);
         if (g_org.Me().eliminated)
         {
@@ -1383,8 +1398,8 @@ namespace
     // VICTORY / DEFEAT over the fight that has ended, and how many fights are still on.
     void DrawFightEnd()
     {
-        if (!g_org.InGame() || !g_overAt || (!PvpArenaFighting() && !PvpArenaAiFighting()) || App()->menu.bOpen) return;
-        if (g_overKey != RoundKey() && !HoldingEnd()) return;
+        if (!g_org.InGame() || !g_overAt || !InArenaFight() || App()->menu.bOpen) return;
+        if (g_overKey != PvpArenaFightNo()) return;
         const OrgState &st = g_org.State();
         std::string big = g_overResult == 1 ? "VICTORY" : g_overResult == 2 ? "BOTH SHIPS LOST" : "DEFEAT";
         GL_Color col = g_overResult == 1 ? GL_Color(0.45f, 1.f, 0.45f, 1.f) : GL_Color(1.f, 0.45f, 0.35f, 1.f);

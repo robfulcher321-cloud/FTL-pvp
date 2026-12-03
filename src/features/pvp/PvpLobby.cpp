@@ -1759,11 +1759,11 @@ namespace
         CommandGui *gui = Gui();
         if (!OrgMode() || !g_shopOpen || !gui || !gui->storeScreens.bOpen || UpgradeOnly(g_shopRound) || gui->storeScreens.windows.empty()) return;
         if (gui->storeScreens.currentTab != 0) return; // (the BUY page only)
-        Store *store = static_cast<Store*>(gui->storeScreens.windows[0]);
-        if (!store) return;
-        const Globals::Rect &ex = store->exitButton.hitbox;
+        // Left of the window's CLOSE button (TabbedWindow::doneButton), on the same line.
+        const Globals::Rect &ex = gui->storeScreens.doneButton.hitbox;
+        if (ex.w <= 0 || ex.h <= 0) return;
         int h = ex.h > 20 && ex.h < 60 ? ex.h : 32;
-        DrawButton(g_btnReroll, ex.x - 196, ex.y, 186, h, "REROLL  (" + std::to_string(RerollFee(g_rerollsSeen)) + " scrap)", false);
+        DrawButton(g_btnReroll, ex.x - 206, ex.y, 196, h, "REROLL  (" + std::to_string(RerollFee(g_rerollsSeen)) + " scrap)", false);
     }
 }
 

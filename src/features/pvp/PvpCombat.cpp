@@ -1734,6 +1734,10 @@ namespace
                 if (it != party->end()) { party->erase(it); found = true; }
             }
         }
+        // ...or nowhere at all: our copy played the host's beam-out (StartTeleport) and FTL took it off its ship
+        // with no ship to go to (currentShipId -1, in no crew list - seen 2026-12-04 in a test: the guest's two
+        // boarders were in the factory twice, the old ones with ship -1, and showed as extra crew boxes).
+        if (!found && c->currentShipId < 0 && !CrewOnShip(0, c) && !CrewOnShip(1, c)) found = true;
         ShipManager *to = G_->GetShipManager(toShip);
         if (!found || !to) return false;
         if (room < 0 || room >= (int)to->ship.vRoomList.size()) room = 0;
