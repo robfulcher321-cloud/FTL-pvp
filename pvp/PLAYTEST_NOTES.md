@@ -214,3 +214,15 @@ opens) - OK? (b) a watched fight is shown from the watched player's side (their 
 the fight's host on the left?
 Size: large (the combat code assumes one link and one opponent; the player-ship rebuild between blueprints is new).
 Expect several build/test rounds with 4 copies. Until it works, the picture stream stays as the fallback.
+
+### UI redesign - merged and looked at (build 64692b9, 2 copies)
+Fable's branch pvp-ui is merged into pvp. Seen on screen: main menu (HOST GAME / JOIN GAME / OPTIONS / QUIT,
+hover works, OPTIONS opens and closes), lobby, draft, shop panel, store with REROLL, round strip, health-bar stack,
+3-2-1 "GET READY" window, VICTORY window, no JUMP button. Fixed after the first look: HOST / JOIN lettering was
+bigger and whiter than Multiverse's own entries (now 28 px, its blue glow, same right edge); lobby title line ran
+through the title; SUDDEN DEATH value overlapped its buttons; the shop panel's "checked by the host" line ran into
+the next one; OPEN SHOP fell back to the small font.
+Still to look at / decide: the WATCH A FIGHT bar (spectating) is not restyled (it goes with the redraw); hover on
+our menu entries is FTL's yellow, Multiverse's own are orange; the 3-2-1 window covers the right edge of your own
+ship for those 3 s; AI ships still show FTL's "ENEMY FTL CHARGING" label (they can't jump - escape is off); the
+HANGAR menu entry (direct 1v1 / no-draft rounds) has not been seen running.
