@@ -788,7 +788,7 @@ class Session:
                 step("round %d: the loser lost meta HP (%s)" % (n, "as the round's damage says" if hurt else "none: the tournament"),
                      (lp.get("meta_hp") < before[loser].get("meta_hp")) == hurt and lp.get("last_damage", 0) == (before[loser].get("meta_hp") - lp.get("meta_hp")),
                      {"before": before[loser].get("meta_hp"), "after": lp.get("meta_hp"), "last_damage": lp.get("last_damage")})
-            winners = [i for i in alive if i != loser]
+            winners = [i for i in alive if after[i].get("wins", 0) > before.get(i, {}).get("wins", 0)]  # (a pair without the loser still has a loser of its own)
             step("round %d: everybody was paid (income 40 base, +20 a win, streaks)" % n,
                  all(after[i].get("last_income", 0) >= 40 for i in alive) and all(after[i].get("last_income", 0) >= 60 for i in winners),
                  {i: (after[i].get("last_income"), after[i].get("scrap")) for i in alive})
