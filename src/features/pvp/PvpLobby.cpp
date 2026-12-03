@@ -238,7 +238,9 @@ namespace
     // Before a game's FIRST fight there is no shop, only FTL's upgrade screen (system levels, reactor); the shop
     // comes after every fight from then on (Robert, 2026-12-03). The 1v1 modes keep their start shop.
     bool UpgradeOnly(uint32_t round) { return OrgMode() && round % 1000u == 1u; }
-    uint32_t LinkNo() { return OrgMode() ? (Org().State().gameId * 31u + OrgRoundNo()) | 1u : Net().ConnectionNo(); }
+    // Never 0 (no link yet), and different for every round: "| 1" made rounds 1 and 2 (3 and 4, ...) the same
+    // number (the game id is odd), so the host never started round 2's shop.
+    uint32_t LinkNo() { return OrgMode() ? (Org().State().gameId * 31u + OrgRoundNo()) * 2u + 1u : Net().ConnectionNo(); }
     void SendUp(const std::vector<uint8_t> &frame) { if (OrgMode()) { if (!Org().IsHost()) Org().SendLobby(frame); } else Net().SendGame(frame); }
     void HostSend(int to, const std::vector<uint8_t> &frame) { if (OrgMode()) Org().SendLobby(frame, to); else Net().SendGame(frame); }
 
