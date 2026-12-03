@@ -180,3 +180,19 @@ look (no cause yet); 21 battery shots don't show their impact on the guest (hull
   * In the game: no JUMP button; the shop panel, the round strip / timers, the 3-2-1 countdown, VICTORY / DEFEAT,
     the health-bar stack, betting, game over, OTHER SHIPS - all restyled to fit FTL's UI (not "console boxes").
 - Still undecided: treat old configs' mode=auto as mode=lobby (asked 02:17).
+
+## Overnight progress (2026-12-04, from 06:27)
+- Spectating rules - DONE, tested (build 1889219, 2 copies): during a round neither player can watch while their own
+  fight is on (watchable = []); as soon as copy a's AI fight was won, a could watch b (watchable = [1]); in the
+  player fight both had []. The bar stack has no title now (screenshot: just the names and bars).
+- Battery impact on the guest - DONE, tested: cause found in FTLGame.exe (PDSFire::CollisionCheck 0x44f6a0 checks its
+  OWN passedTarget, targetId and the space; it never sets startedDeath, which is what our check looked for). The
+  guest's copy is now put in that state before the replayed hit. Sudden death after 15 s: 5 battery shots on the
+  guest, all "impact shown", 0 REPLAY MISMATCH; the guest's hull took the damage with breaches drawn.
+- In-game updater - DONE (PvpUpdater.cpp), partly tested: on Robert's PC, through its test hook, it fetched the
+  pvp-stable release, the signature checked OK, it found the running DLL differs, downloaded the 21.6 MB DLL and
+  the SHA-256 matched the signed manifest. NOT yet tested: the real install (moving the running DLL aside, putting
+  the new one in place) and FTL restarting itself - that needs a normal (non-test) start with an older build.
+  Skipped when: Solo, test copies, pvp_channel.txt = latest, FTL_PVP_NO_UPDATE set. Note: on Robert's own PC (test
+  builds) it will offer the stable build every PvP start - say No, or put "latest" in pvp_channel.txt.
+- UI redesign - Fable is working on it on a separate branch (pvp-ui); not merged or tested yet.
