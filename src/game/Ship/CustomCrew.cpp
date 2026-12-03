@@ -12,6 +12,7 @@
 #include "CustomSystems.h"
 #include "Tasks.h"
 #include "features/pvp/PvpMirror.h"
+#include "features/pvp/PvpGame.h"
 
 #include <boost/lexical_cast.hpp>
 #include <boost/algorithm/string.hpp>
@@ -2553,7 +2554,9 @@ HOOK_METHOD_PRIORITY(CrewMember, OnRenderHealth, 9999, ()->void)
         auto def = CustomCrewManager::GetInstance()->GetDefinition(species);
         float lowHealthThreshold = CM_EX(this)->CalculateStat(CrewStat::LOW_HEALTH_THRESHOLD, def);
         lowHealthThreshold = std::min(lowHealthThreshold, health.second * def->lowHealthThresholdPercentage);
-        if (selectionState > 0 || lastHealthChange > 0 || (health.first < health.second * 0.55f) || (health.first <= lowHealthThreshold))
+        // (FTL PvP: in an arena fight the opponent's crew always show their bar - Robert, 2026-12-04)
+        if (selectionState > 0 || lastHealthChange > 0 || (health.first < health.second * 0.55f) || (health.first <= lowHealthThreshold) ||
+            (iShipId != 0 && (PvpArenaFighting() || PvpArenaAiFighting())))
         {
             flashHealthTracker.Update();
             CachedImage& healthBoxActive = (health.first <= lowHealthThreshold && flashHealthTracker.Progress(-1.f) < 0.5f) ? healthBoxRed : healthBox;

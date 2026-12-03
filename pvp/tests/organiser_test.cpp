@@ -512,9 +512,9 @@ static void TestRoundMaths()
           "scrap: 40 base, +20 a win, streaks of 2 / 3 / 4+ give +10 / +20 / +30");
     CHECK(OrgAiRounds(8, set) == 4 && OrgAiRounds(1, set) == 1, "8 rounds have 4 AI rounds");
     std::string levels;
-    for (int k = 1; k <= 4; ++k) levels += std::to_string(OrgAiLevel(k, 4));
-    CHECK(levels == "0147", "AI levels over four AI rounds: 0, 1, 4, 7 (slowly at first)");
-    CHECK(OrgAiLevel(1, 1) == 0 && OrgAiLevel(6, 6) == 7, "one AI round: the weakest; the last is always 7");
+    for (int k = 1; k <= 10; ++k) levels += std::to_string(OrgAiLevel(k, 10));
+    CHECK(levels == "0011223333", "AI levels: half a sector per AI round (two rounds each of sectors 1, 2, 3), then sector 4 for good");
+    CHECK(OrgAiLevel(1, 1) == 0 && OrgAiLevel(4, 4) == OrgAiLevel(4, 20), "the length of the game doesn't change the AI's level");
     OrgState st;
     for (int i = 0; i < 4; ++i) { st.players[i].present = true; st.players[i].metaHp = 50; }
     st.players[1].metaHp = 80; st.players[2].eliminated = true; st.players[2].place = 4; st.players[3].wins = 3;

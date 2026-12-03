@@ -43,6 +43,7 @@
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
+#include "features/pvp/PvpUi.h"
 #include "features/pvp/net/PvpTestJson.h"
 #include <algorithm>
 #include <cmath>
@@ -191,6 +192,8 @@ namespace
     std::string g_lastSentTo[MAX_PLAYERS]; // host (organised games): what each player was last sent
     std::string g_myName;
     bool g_ready = false;
+    bool g_readyPending = false, g_readySettled = false; // READY pressed, waiting for the ship to stop changing
+    uint64_t g_readyPendingAt = 0;
     bool g_shopPending = false, g_shopOpen = false, g_released = true, g_skipShop = false, g_skipThisRun = false;
     uint64_t g_runStartedAt = 0;
     std::string g_runShip;
@@ -445,6 +448,10 @@ namespace
     void Audit(int id)
     {
         Player &p = g_players[id];
+        // Once the round's fights are on, the shop is over: the verdict given at GO stands. (After GO the host's
+        // figure for a player is the scrap it has LEFT, so checking again "refused" every player - play-test
+        // 2026-12-03, a false "the host REFUSED our ship" after every GO.)
+        if (OrgMode() && Org().State().round.fighting && p.audit != 0) return;
         p.audit = 0; p.auditWhy.clear(); p.spent = 0; p.accounted = 0;
         if (!p.hasBase || !p.hasNow || p.round != g_set.round) return;
         const Snapshot &b = p.base, &n = p.now;
@@ -698,7 +705,7 @@ namespace
         g_shopOpen = false;
         g_inspect = -1;
         g_shopPending = false;
-        g_ready = false;
+        g_ready = false; g_readyPending = false;
         g_players[MyId()].ready = false;
         g_players[MyId()].stage = ST_FIGHT;
         Note(std::string(who) + ": GO for round " + std::to_string(round) + " - final ship: " + g_players[MyId()].now.Text());
@@ -952,7 +959,7 @@ namespace
         g_shopRound = g_set.round;
         g_rerollsSeen = 0;
         g_inspect = -1;
-        g_ready = false;
+        g_ready = false; g_readyPending = false;
         if (OrgMode() && g_shopRound % 1000u > 1u) RestoreShip(gui, me);
         // The host's scrap figure, for both.
         int was = me->currentScrap;
@@ -981,14 +988,23 @@ namespace
     {
         CommandGui *gui = Gui();
         if (!g_shopOpen || !gui) { Say("READY is for the shop: pick a ship in the hangar and press START first."); return; }
-        if (on)
+        if (on && !g_readySettled)
         {
-            // Closing the windows first: FTL takes pending upgrades when the ship screen closes (Upgrades::Close, FTLGame.exe 0x531340).
+            // Closing the windows first: FTL takes pending upgrades when the ship screen closes (Upgrades::Close,
+            // FTLGame.exe 0x531340) - but the systems change a frame or two later. READY is only sent once the
+            // ship has stopped changing (the shop's tick, below): at the play-test of 2026-12-03 READY went with
+            // the ship as it was before the upgrades, the host started the round with that, and the 110 scrap
+            // the upgrades cost was gone.
             CloseShopWindows(gui);
-            ShipManager *me = G_->GetShipManager(0);
-            if (me) { Player &p = g_players[MyId()]; p.now = TakeSnapshot(me, gui); p.hasNow = true; }
+            g_readyPending = true;
+            g_readyPendingAt = pvp::NowMs();
+            Note("shop: READY pressed - sent once the ship has settled");
+            return;
         }
-        if (g_ready != on) Note(std::string("shop: ") + (on ? "READY pressed" : "ready taken back"));
+        g_readySettled = false;
+        if (!on) g_readyPending = false;
+        if (on) { ShipManager *me = G_->GetShipManager(0); if (me) { Player &p = g_players[MyId()]; p.now = TakeSnapshot(me, gui); p.hasNow = true; } }
+        if (g_ready != on) Note(std::string("shop: ") + (on ? "READY" : "ready taken back"));
         g_ready = on;
         g_players[MyId()].ready = on;
         if (IsHost()) Audit(MyId());
@@ -1092,9 +1108,11 @@ namespace
     void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit)
     {
         b.x = x; b.y = y; b.w = w; b.h = h; b.shown = true;
-        Box(x, y, w, h, lit ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f), GL_Color(0.75f, 0.9f, 1.f, 1.f));
+        GL_Color fill = lit ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f);
+        int dy = PvpUiButtonState(x, y, w, h, fill);
+        Box(x, y + dy, w, h, fill, GL_Color(0.75f, 0.9f, 1.f, 1.f));
         CSurface::GL_SetColor(GL_Color(1.f, 1.f, 1.f, 1.f));
-        freetype::easy_printCenter(12, (float)(x + w / 2), (float)(y + (h - 14) / 2), label);
+        freetype::easy_printCenter(12, (float)(x + w / 2), (float)(y + dy + (h - 14) / 2), label);
     }
 
     std::string PlayerLine(int id, bool brief)
@@ -1212,12 +1230,11 @@ namespace
                 ? "No shop before the first fight: upgrade system levels and the reactor. The shop opens after every fight."
                 : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
         DrawButton(g_btnShop, x + 10, y + 188, 112, 28, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
-        DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
+        DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : g_readyPending ? "READY..." : "READY", g_ready || g_readyPending);
         if (OrgMode())
         {
-            // The reroll (20 scrap, doubling within the shop) and a look at the other players' ships.
-            if (!upgradeOnly) DrawButton(g_btnReroll, x + 10, y + 224, 150, 28, "REROLL  (" + std::to_string(RerollFee(g_rerollsSeen)) + ")", false);
-            DrawButton(g_btnInspect, upgradeOnly ? x + 10 : x + 166, y + 224, 140, 28, "OTHER SHIPS", g_inspect >= 0);
+            // A look at the other players' ships. (REROLL is in the store window itself: DrawStoreReroll.)
+            DrawButton(g_btnInspect, x + 10, y + 224, 140, 28, "OTHER SHIPS", g_inspect >= 0);
         }
         DrawInspect();
         CSurface::GL_SetColor(COLOR_WHITE);
@@ -1421,7 +1438,7 @@ bool PvpLobbyRunStarted(const std::string &ship)
     g_runShip = ship;
     g_runStartedAt = pvp::NowMs();
     g_shopOpen = false;
-    g_ready = false;
+    g_ready = false; g_readyPending = false;
     g_hasBase = false;
     g_skipThisRun = g_skipShop;
     Player &p = g_players[MyId()];
@@ -1459,7 +1476,7 @@ void PvpLobbyArenaLeft()
     g_released = true;
     g_shopPending = false;
     g_shopOpen = false;
-    g_ready = false;
+    g_ready = false; g_readyPending = false;
     g_hasBase = false;
     Player &p = g_players[MyId()];
     p.ready = false; p.hasBase = false; p.hasNow = false; p.audit = 0;
@@ -1670,6 +1687,7 @@ void PvpLobbyTick()
             Snapshot now = TakeSnapshot(ship, gui);
             if (!me.hasNow || now.Key() != me.now.Key())
             {
+                if (g_readyPending) g_readyPendingAt = pvp::NowMs(); // (still changing: wait on)
                 bool wasReady = g_ready;
                 me.now = now; me.hasNow = true;
                 me.audit = 0; me.auditWhy.clear();
@@ -1680,6 +1698,15 @@ void PvpLobbyTick()
             // (the arena lets nobody pause): nothing runs in the shop anyway, so no banner.
             if (!WindowsOpen(gui) && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused)) { gui->bPaused = false; gui->bAutoPaused = false; }
             if (g_ready && WindowsOpen(gui)) { g_ready = false; me.ready = false; Say("Ready taken back: a shop window was opened."); Note("shop: ready taken back (a window was opened)"); }
+            if (g_readyPending && WindowsOpen(gui)) { g_readyPending = false; Note("shop: READY not sent (a window was opened)"); }
+            if (g_readyPending && pvp::NowMs() - g_readyPendingAt >= 300) { g_readyPending = false; g_readySettled = true; SetReady(true); }
+            // The shop's time is nearly up with a window open: close it now, so what was bought or upgraded in it is
+            // on the ship (and in our record) before the host starts the round - not lost with the scrap it cost.
+            if (OrgMode() && WindowsOpen(gui) && Org().State().round.msLeft > 0 && Org().State().round.msLeft <= 2000 && !Org().State().round.fighting)
+            {
+                CloseShopWindows(gui);
+                Note("shop: time nearly up - shop windows closed so the purchases count");
+            }
         }
     }
     if (IsHost())
@@ -1709,10 +1736,41 @@ void PvpLobbyTick()
     }
 }
 
+namespace
+{
+    void DoReroll()
+    {
+        ShipManager *me = G_->GetShipManager(0);
+        int fee = RerollFee(g_rerollsSeen);
+        if (g_released || !g_shopOpen || UpgradeOnly(g_shopRound)) return;
+        if (!me || me->currentScrap < fee) { Say("A reroll costs " + std::to_string(fee) + " scrap."); return; }
+        if (g_ready) { g_ready = false; g_players[MyId()].ready = false; }
+        g_readyPending = false;
+        if (IsHost()) HostReroll(MyId(), g_shopRound);
+        else { pvp::Writer w(MsgType::LobbyReroll); w.U32(g_shopRound); SendUp(w.Data()); }
+        Note("shop: reroll asked for (" + std::to_string(fee) + " scrap)");
+    }
+
+    // REROLL inside the store window (Robert, 2026-12-04: "in the actual shop, not a separate window"):
+    // to the left of the store's own exit button, the same height.
+    void DrawStoreReroll()
+    {
+        CommandGui *gui = Gui();
+        if (!OrgMode() || !g_shopOpen || !gui || !gui->storeScreens.bOpen || UpgradeOnly(g_shopRound) || gui->storeScreens.windows.empty()) return;
+        if (gui->storeScreens.currentTab != 0) return; // (the BUY page only)
+        Store *store = static_cast<Store*>(gui->storeScreens.windows[0]);
+        if (!store) return;
+        const Globals::Rect &ex = store->exitButton.hitbox;
+        int h = ex.h > 20 && ex.h < 60 ? ex.h : 32;
+        DrawButton(g_btnReroll, ex.x - 196, ex.y, 186, h, "REROLL  (" + std::to_string(RerollFee(g_rerollsSeen)) + " scrap)", false);
+    }
+}
+
 void PvpLobbyRender()
 {
     if (!G_ || !App()) return;
     DrawPanel();
+    DrawStoreReroll();
     DrawNameTags();
 }
 
@@ -1731,18 +1789,7 @@ bool PvpLobbyMouseDown(int x, int y)
     if (g_btnInsNext.Hit(x, y)) { NextInspect(1); return true; }
     if (g_btnInspect.Hit(x, y)) { if (g_inspect >= 0) g_inspect = -1; else NextInspect(1); return true; }
     if (g_inspect >= 0 && x >= 336 && x < 336 + 580 && y >= 96 && y < 96 + 520) return true; // (the window covers the store)
-    if (g_btnReroll.Hit(x, y))
-    {
-        ShipManager *me = G_->GetShipManager(0);
-        int fee = RerollFee(g_rerollsSeen);
-        if (g_released || !g_shopOpen) return true;
-        if (!me || me->currentScrap < fee) { Say("A reroll costs " + std::to_string(fee) + " scrap."); return true; }
-        if (g_ready) { g_ready = false; g_players[MyId()].ready = false; }
-        if (IsHost()) HostReroll(MyId(), g_shopRound);
-        else { pvp::Writer w(MsgType::LobbyReroll); w.U32(g_shopRound); SendUp(w.Data()); }
-        Note("shop: reroll asked for (" + std::to_string(fee) + " scrap)");
-        return true;
-    }
+    if (g_btnReroll.Hit(x, y)) { DoReroll(); return true; }
     if (g_btnShop.Hit(x, y))
     {
         CommandGui *gui = Gui();
@@ -1940,8 +1987,14 @@ void PvpLobbyTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     else if (op == "reroll")
     {
         // As the REROLL button.
-        if (!g_btnReroll.shown) err = "no REROLL button now (an organised game's shop after its first fight)";
-        else PvpLobbyMouseDown(g_btnReroll.x + 2, g_btnReroll.y + 2);
+        // As the REROLL button in the store window (opened first if it isn't).
+        CommandGui *gui = Gui();
+        if (!OrgMode() || !g_shopOpen || UpgradeOnly(g_shopRound) || !gui) err = "no REROLL now (an organised game's shop after its first fight)";
+        else
+        {
+            if (!gui->storeScreens.bOpen) { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); gui->storeScreens.Open(); }
+            DoReroll();
+        }
         j.K("fee").I(RerollFee(g_rerollsSeen)).K("note").S(g_note);
     }
     else if (op == "inspect")

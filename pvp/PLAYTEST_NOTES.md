@@ -124,3 +124,30 @@ organised game. Ping ~34 ms, no replay mismatches, frames ~45 B.
    synced); the guest's copy of the shot never "hits", so no impact effect at the right time.
 - Spurious REFUSED (4) seen again after GO in round 6 ("host's figure is 1").
 - Robert lost round 5 to the AI (sector 4 Dynasty Fighter, AI condition 99%).
+
+## Robert's decisions (2026-12-04 00:49)
+- AI difficulty: no elites; half a sector per AI round (2 AI rounds per sector), capped at 4.
+  No other calculation.
+- No pause in AI fights (as in player fights).
+- End of fight: hold ~4-5 s with the explosion + VICTORY / DEFEAT banner, then leave.
+- Battery: both ships hit at the same moment; WHERE on each ship stays normal random.
+- Spectating must look like playing the game (full quality), just showing another player.
+- Meta HP: NOT the bottom / top-right bars. Instead one stack of every player in the lobby,
+  name above a meta HP bar, somewhere that covers nothing (side of the screen, as in auto
+  chess games); you highlighted in your colour, your current opponent in red; AI has no
+  meta HP. Shown in fights, shops and while spectating.
+- Buttons we made: hover highlight + press animation.
+- REROLL inside the actual store window, not in the separate panel.
+- Spectating, proper version (approved direction): the spectator's game draws the watched
+  fight itself from the live fight data, looking exactly like playing it - hovering gives the
+  same tooltips/descriptions - but nothing can be controlled.
+- Start spectating by clicking a player's bar in the meta HP stack (replaces WATCH buttons).
+22. **Spectating glitch: own UI shows through** - Hazard (host or guest, check both) could see
+   his OWN weapons in the weapon slots while spectating. The current picture overlay leaves
+   the spectator's own HUD partly visible / interactive. The proper version must hide or
+   replace the spectator's own HUD entirely.
+- Robert (00:54): spectating was ALWAYS meant to be the redraw, never a picture stream
+  ("not like a Discord stream"). Model: everyone's fights exist side by side like an RTS map
+  (Warcraft 3 / auto chess custom maps) - spectating moves your view to another fight and back.
+  The screenshot stream (PvpSpectate.cpp pictures) is to be replaced, not improved.
+- Fight start: 3-2-1 countdown on screen while both ships are shown; time paused during it (Robert 00:58).

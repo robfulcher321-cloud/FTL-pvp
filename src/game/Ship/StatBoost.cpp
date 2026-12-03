@@ -2,6 +2,7 @@
 #pragma GCC optimize ("O3")
 
 #include "CrewMember_Extend.h"
+#include "features/pvp/PvpPower.h"
 #include "Room_Extend.h"
 #include "StatBoost.h"
 #include "CustomSystems.h"
@@ -2242,7 +2243,7 @@ float CrewMember_Extend::CalculateStat(CrewStat stat, const CrewDefinition* def,
         case CrewStat::ACTIVATE_WHEN_READY:
             for (ActivatedPower *power : crewPowers)
             {
-                if (power->enabled) power->activateWhenReady = power->def->activateWhenReady  && (!power->def->activateReadyEnemies || (orig->GetPowerOwner() == 1));
+                if (power->enabled) power->activateWhenReady = power->def->activateWhenReady  && (!power->def->activateReadyEnemies || (orig->GetPowerOwner() == 1 && !PvpCrewIsGuestPlayers(orig)));
             }
             isEffect = true;
             break;

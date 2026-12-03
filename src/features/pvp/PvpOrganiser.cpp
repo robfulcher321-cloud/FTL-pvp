@@ -232,11 +232,13 @@ int OrgAiRounds(int rounds, const OrgSettings &set)
 
 int OrgAiLevel(int k, int total)
 {
-    if (total <= 1 || k <= 1) return 0;
-    // Slowly at first: (k - 1) / (total - 1) to the power 1.5, times 7.
-    double x = (double)(std::min(k, total) - 1) / (double)(total - 1);
-    int level = (int)(7.0 * x * std::sqrt(x) + 0.5);
-    return std::max(0, std::min(7, level));
+    // Half a sector per AI round, capped at sector 4 (Robert, 2026-12-04: the AI was far too strong and ramped up
+    // far too fast - 0, 1, 4, 7 over four rounds). FTL's sector levels count from 0: AI rounds 1-2 are sector 1
+    // (level 0), 3-4 sector 2, 5-6 sector 3, then sector 4 (level 3) for good. The length of the game is no
+    // longer part of it.
+    (void)total;
+    if (k <= 1) return 0;
+    return std::min(3, (k - 1) / 2);
 }
 
 std::vector<std::pair<int, int32_t>> OrgSettleBets(const std::vector<OrgStake> &stakes, int winner)

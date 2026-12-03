@@ -17,6 +17,7 @@
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpMirror.h"
+static void BeginFight(const char *what);
 
 namespace
 {
@@ -31,6 +32,11 @@ namespace
     bool ArenaPvp() { return g_state == ArenaState::WaitingForOpponent || g_state == ArenaState::Fighting; }
     std::string g_aiShip;      // the AI fight's enemy blueprint
     uint64_t g_aiSince = 0;
+    // 3-2-1 before every fight (Robert, 2026-12-04: "just so you can get ready"): both ships on screen, time
+    // stopped (CommandGui::IsPaused answers yes; nothing charges, the sudden-death clock doesn't count it).
+    const uint64_t COUNTDOWN_MS = 3000;
+    uint64_t g_countdownFrom = 0;
+    bool CountingDown() { return g_countdownFrom && pvp::NowMs() - g_countdownFrom < COUNTDOWN_MS; }
     std::string g_myShip;
     std::string g_spawnedShip;
     // The opponent's arena entry (their Nth "start a run") we last fought.
@@ -164,12 +170,12 @@ namespace
 {
     // The AI fight's enemy: an ordinary Multiverse ship of a faction one meets in a run, made by FTL's own ship
     // generator for the sector level the organiser gives the round (0 - 7: weak early, slowly harder). Elite
-    // lists from level 5. No surrender, no escape: it fights to the end.
+    // lists never (Robert, 2026-12-04). No surrender, no escape: it fights to the end.
     bool SpawnAi(WorldManager *world, int level, uint32_t seed)
     {
         // Every hostile ship list a Multiverse run meets: the factions' fight lists, pirates, slavers, ghosts,
-        // hackers, knights ...; from level 5 half of them are the factions' elite lists, at level 7 the elite and
-        // super-elite ones. FTL's generator scales each ship to the level (systems, weapons, crew).
+        // hackers, knights ...; the elite and super-elite lists are kept below but not used (no elites in AI rounds).
+        // FTL's generator scales each ship to the level (systems, weapons, crew).
         static const char *const normal[] = {
             "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_SLAVER_ALL", "LIST_SHIPS_REBEL_FIGHT", "LIST_SHIPS_AUTO_FIGHT", "LIST_SHIPS_MANTIS_FIGHT",
             "LIST_SHIPS_FREEMANTIS_FIGHT", "LIST_SHIPS_SLUG_FIGHT", "LIST_SHIPS_ZOLTAN_FIGHT", "LIST_SHIPS_LANIUS_FIGHT", "LIST_SHIPS_ENGI_FIGHT",
@@ -192,7 +198,7 @@ namespace
         BlueprintManager *bm = G_->GetBlueprints();
         auto have = [bm](const char *const *names, size_t n) { std::vector<std::string> v; for (size_t i = 0; i < n; ++i) if (!bm->GetBlueprintList(names[i]).empty()) v.push_back(names[i]); return v; };
         std::vector<std::string> lists = have(normal, sizeof(normal) / sizeof(normal[0]));
-        bool eliteRound = level >= 7 || (level >= 5 && (seed >> 7) % 2 == 0);
+        bool eliteRound = false; // (no elite ships in AI rounds - Robert, 2026-12-04; the level is capped at 3 too)
         if (eliteRound)
         {
             std::vector<std::string> e = have(elite, sizeof(elite) / sizeof(elite[0]));
@@ -395,7 +401,7 @@ void PvpArenaTick()
         }
     }
 
-    if (g_state == ArenaState::Fighting && gui && !PvpLinkPaused() && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused))
+    if ((g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && gui && !PvpLinkPaused() && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused))
     {
         // FTL's pause flag set without passing SetPaused's arena check: a window
         // that had lost the focus when the run started (FTL pauses for that) keeps
@@ -441,6 +447,7 @@ void PvpArenaTick()
                 g_state = ArenaState::AiFight;
                 g_aiSince = pvp::NowMs();
                 if (CommandGui *g = world->commandGui) if (g->shipScreens.bOpen) g->shipScreens.Close();
+                BeginFight(ghost ? "fight against a ghost" : "AI fight");
             }
             else g_problem = "could not put up an AI ship (see pvp_netlog.txt)";
             return;
@@ -469,6 +476,7 @@ void PvpArenaTick()
     {
         PvpCombatReset();
         g_state = ArenaState::Fighting;
+        BeginFight("player fight");
         // A ship screen (upgrades / crew / equipment) left open by the run before
         // stays "open" into this one, and while any window is open FTL performs no
         // teleporter order (CommandGui::OnLoop, FTLGame.exe 0x522571-0x522581:
@@ -493,6 +501,48 @@ void PvpArenaTick()
         g_spawnedShip.clear();
         g_problem = "could not spawn " + opponentShip + " (see pvp_netlog.txt)";
     }
+}
+
+// A fight begins: weapons empty (they charged in the shop: play-test 2026-12-03, "weapons fully charged at the
+// start of the fight"), then the 3-2-1.
+static void BeginFight(const char *what)
+{
+    int emptied = 0;
+    for (int s = 0; s < 2; ++s)
+    {
+        ShipManager *sm = G_->GetShipManager(s);
+        if (!sm) continue;
+        if (sm->weaponSystem)
+            for (ProjectileFactory *pf : sm->weaponSystem->weapons)
+                if (pf) { pf->cooldown.first = 0.f; pf->subCooldown.first = 0.f; pf->chargeLevel = 0; pf->fireWhenReady = false; ++emptied; }
+        for (ArtillerySystem *a : sm->artillerySystems)
+            if (a && a->projectileFactory) { a->projectileFactory->cooldown.first = 0.f; a->projectileFactory->chargeLevel = 0; ++emptied; }
+    }
+    g_countdownFrom = pvp::NowMs();
+    PvpGetSession().Note(std::string("arena: ") + what + " - " + std::to_string(emptied) + " weapon(s) emptied, 3-2-1 countdown (time stopped)");
+}
+
+bool PvpArenaCountingDown() { return (g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && CountingDown(); }
+
+// The 3-2-1, big in the middle of the screen (drawn over everything, from MouseControl::OnRender).
+void PvpArenaRenderCountdown()
+{
+    if (!PvpArenaCountingDown()) return;
+    uint64_t gone = pvp::NowMs() - g_countdownFrom;
+    int n = 3 - (int)(gone / 1000);
+    if (n < 1) return;
+    float t = (float)(gone % 1000) / 1000.f; // (each number shrinks a little and fades in its second)
+    float scale = 4.5f - 1.5f * t;
+    CSurface::GL_DrawRect(500.f, 250.f, 280.f, 170.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
+    CSurface::GL_SetColor(GL_Color(0.85f, 0.95f, 1.f, 1.f));
+    freetype::easy_printCenter(14, 640.f, 262.f, "GET READY");
+    CSurface::GL_PushMatrix();
+    CSurface::GL_Translate(640.f, 330.f);
+    CSurface::GL_Scale(scale, scale, 1.f);
+    CSurface::GL_SetColor(GL_Color(1.f, 0.85f, 0.3f, 1.f - 0.4f * t));
+    freetype::easy_printCenter(24, 0.f, -14.f, std::to_string(n));
+    CSurface::GL_PopMatrix();
+    CSurface::GL_SetColor(COLOR_WHITE);
 }
 
 static bool IsArenaOpponent(CompleteShip *ship)
@@ -1052,6 +1102,17 @@ void PvpArenaSetMirror(bool on, const char *who)
 HOOK_METHOD(ShipAI, OnLoop, (bool hostile) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> ShipAI::OnLoop -> Begin (PvpArena.cpp)\n")
+    if (g_state == ArenaState::AiFight && ship && ship->iShipId == 1)
+    {
+        // An AI round's enemy never runs or gives up, whatever its event or its
+        // own thresholds say (play-test 2026-12-03: AI ships jumped away).
+        escaping = false;
+        surrendered = false;
+        escapeThreshold = -1;
+        surrenderThreshold = -1;
+        escapeTimer = 0.f;
+        if (ship->bJumping) { ship->bJumping = false; ship->jump_timer.first = 0.f; }
+    }
     if (g_state == ArenaState::Fighting && ship && ship->iShipId == 1)
     {
         // FTL runs a ship's crew brain from here (FTLGame.exe 0x601317), so
@@ -1092,7 +1153,8 @@ static bool g_ourPauseCall = false;
 
 static bool ArenaBlocksPause(CommandGui *gui)
 {
-    return ArenaPvp() && gui && !gui->choiceBox.bOpen;
+    // No pause in a player fight, nor in an AI round's (Robert, 2026-12-04: "you can't pause in the AI fight").
+    return (ArenaPvp() || g_state == ArenaState::AiFight) && gui && !gui->choiceBox.bOpen;
 }
 
 // The one pause an arena fight has: both games stop while the connection is
@@ -1119,6 +1181,7 @@ HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 HOOK_METHOD(CommandGui, IsPaused, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::IsPaused -> Begin (PvpArena.cpp)\n")
+    if (PvpArenaCountingDown()) { super(); return true; }
     if (g_linkPause && ArenaPvp()) { super(); return true; }
     if (ArenaBlocksPause(this)) return false;
     return super();
@@ -1129,7 +1192,7 @@ HOOK_METHOD(CommandGui, IsPaused, () -> bool)
 HOOK_METHOD_PRIORITY(StarMap, Open, -10000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> StarMap::Open -> Begin (PvpArena.cpp)\n")
-    if (g_state != ArenaState::Inactive) return;
+    if (g_state != ArenaState::Inactive || PvpLobbyShopping()) return; // (nor from the shop: nobody ever jumps - Robert, 2026-12-04)
     super();
 }
 

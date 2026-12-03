@@ -16,6 +16,8 @@ void PvpArenaTick();
 bool PvpArenaFighting();
 // An organised round's AI fight is on (an ordinary enemy, on this copy alone).
 bool PvpArenaAiFighting();
+bool PvpArenaCountingDown();    // the 3-2-1 before a fight: time stands still
+void PvpArenaRenderCountdown(); // (MouseControl::OnRender)
 // When this copy's AI fight began (pvp::NowMs; 0 = none).
 uint64_t PvpArenaFightSince();
 

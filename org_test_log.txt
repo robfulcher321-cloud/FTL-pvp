@@ -157,3 +157,56 @@
 [1902179][4F98] === PvP session stop: shutdown
 [1902179][4468] === PvP session stop: shutdown
 [1902179][3C38] === PvP session stop: shutdown
+[555502][699E] === PvP session start, mod 0.15.0, protocol 27, Hyperspace 1.23.2 test
+[555502][61CE] === PvP session start, mod 0.15.0, protocol 27, Hyperspace 1.23.2 test
+[555502][663E] === PvP session start, mod 0.15.0, protocol 27, Hyperspace 1.23.2 test
+[555502][5E6E] === PvP session start, mod 0.15.0, protocol 27, Hyperspace 1.23.2 test
+[555502][699E] org_data.bin is not read as a package (not a PKG archive): CRC of the whole file 6B87AA1F (23 bytes)
+[555503][61CE] org_data.bin is not read as a package (not a PKG archive): CRC of the whole file 6B87AA1F (23 bytes)
+[555503][663E] org_data.bin is not read as a package (not a PKG archive): CRC of the whole file 6B87AA1F (23 bytes)
+[555503][5E6E] org_data.bin is not read as a package (not a PKG archive): CRC of the whole file 6B87AA1F (23 bytes)
+[555503][699E] fight link: game 3582113707, we are player 0 and HOST the fight against player 3 (port 27320 or one of the next)
+[555503][699E] fight link: listening on port 27320
+[555503][61CE] fight link: game 3582113707, we are player 1 and HOST the fight against player 2 (port 27320 or one of the next)
+[555503][61CE] fight link: listening on port 27321
+[555506][5E6E] fight link: game 3582113707, we are player 3 and JOIN player 0 at 127.0.0.1:27320
+[555509][699E] connected to 127.0.0.1 (we are HOST)
+[555509][699E] SEND Hello (71 bytes)
+[555509][5E6E] connected to 127.0.0.1 (we are GUEST)
+[555509][5E6E] SEND Hello (71 bytes)
+[555509][663E] fight link: game 3582113707, we are player 2 and JOIN player 1 at 192.0.2.2:27321
+[555512][61CE] connected to 192.0.2.2 (we are HOST)
+[555512][61CE] SEND Hello (71 bytes)
+[555512][663E] connected to 192.0.2.2 (we are GUEST)
+[555512][663E] SEND Hello (71 bytes)
+[555512][5E6E] RECV Hello (71 bytes) hs=1.23.2 test pvp=0.15.0
+[555512][5E6E] SEND HelloResult (6 bytes)
+[555515][699E] RECV Hello (71 bytes) hs=1.23.2 test pvp=0.15.0
+[555515][699E] SEND HelloResult (6 bytes)
+[555515][699E] RECV HelloResult (6 bytes) accepted
+[555515][699E] handshake complete - ready
+[555515][663E] RECV Hello (71 bytes) hs=1.23.2 test pvp=0.15.0
+[555515][663E] SEND HelloResult (6 bytes)
+[555515][5E6E] RECV HelloResult (6 bytes) accepted
+[555515][5E6E] handshake complete - ready
+[555519][61CE] RECV Hello (71 bytes) hs=1.23.2 test pvp=0.15.0
+[555519][61CE] SEND HelloResult (6 bytes)
+[555519][61CE] RECV HelloResult (6 bytes) accepted
+[555519][61CE] handshake complete - ready
+[555519][663E] RECV HelloResult (6 bytes) accepted
+[555519][663E] handshake complete - ready
+[555519][BB5F] === PvP session start, mod 0.15.0, protocol 27, Hyperspace 1.23.2 test
+[555519][BB5F] org_data.bin is not read as a package (not a PKG archive): CRC of the whole file 6B87AA1F (23 bytes)
+[555519][BB5F] === PvP session stop: test
+[555522][699E] SEND Bye (14 bytes)
+[555522][699E] fight link: closed (test over)
+[555522][61CE] SEND Bye (14 bytes)
+[555522][61CE] fight link: closed (test over)
+[555522][663E] SEND Bye (14 bytes)
+[555522][663E] fight link: closed (test over)
+[555522][5E6E] SEND Bye (14 bytes)
+[555522][5E6E] fight link: closed (test over)
+[555528][5E6E] === PvP session stop: shutdown
+[555529][663E] === PvP session stop: shutdown
+[555529][61CE] === PvP session stop: shutdown
+[555529][699E] === PvP session stop: shutdown

@@ -3,6 +3,7 @@
 #pragma GCC push_options
 #pragma GCC optimize ("O1")
 #include "CustomCrew.h"
+#include "features/pvp/PvpPower.h"
 #include "helpers/PALMemoryProtection.h"
 #include "CustomAugments.h"
 
@@ -371,7 +372,7 @@ void CrewMember::_HS_ResetPower() // called on FTL jump
 // To be used by AI only: vanilla activation (will activate first ability)
 void CrewMember::_HS_ActivatePower()
 {
-    if (this->GetPowerOwner() == 1)
+    if (this->GetPowerOwner() == 1 && !PvpCrewIsGuestPlayers(this)) // (FTL PvP: not for the guest's crew - its player decides)
     {
         auto ex = CM_EX(this);
 

@@ -16,6 +16,7 @@
 #include "features/pvp/PvpModeDialog.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "overrides/FileHelper.h"
+#include "features/pvp/PvpUi.h"
 
 namespace
 {
@@ -106,6 +107,7 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
     LOG_HOOK("HOOK_METHOD -> MouseControl::OnRender -> Begin (PvpHooks.cpp)\n")
 
     PvpLobbyRender(); // the lobby / shop panel and the names over the ships
+    PvpArenaRenderCountdown(); // the 3-2-1 before a fight
     PvpOrgRender();   // Host game / Join game, the lobby of an organised game, the ship draft
 
     std::string status = g_configProblem.empty() ? g_session.StatusText() : "PvP: " + g_configProblem;
@@ -159,11 +161,38 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
 // The lobby panel's own buttons and its name field (PvpLobby.cpp). The
 // handlers get window coordinates and turn them into the game's 1280 x 720
 // (FTLGame.exe 0x401c29-0x401c68); the same sum here.
+PvpUiMouse &PvpUiMouseState() { static PvpUiMouse m; return m; }
+
+int PvpUiButtonState(int x, int y, int w, int h, GL_Color &fill, bool enabled)
+{
+    if (!enabled) return 0;
+    MouseControl *mc = G_ ? G_->GetMouseControl() : nullptr;
+    Point m = mc ? mc->position : Point(-1, -1);
+    auto inside = [&](int px, int py) { return px >= x && px < x + w && py >= y && py < y + h; };
+    const PvpUiMouse &ms = PvpUiMouseState();
+    bool pressed = inside(ms.downX, ms.downY) && (ms.held || pvp::NowMs() - ms.downAt < 160);
+    if (pressed)
+    {
+        fill = GL_Color(fill.r * 0.6f, fill.g * 0.6f, fill.b * 0.6f, 1.f);
+        return 1;
+    }
+    if (inside(m.x, m.y)) fill = GL_Color(std::min(1.f, fill.r + 0.14f), std::min(1.f, fill.g + 0.16f), std::min(1.f, fill.b + 0.18f), 1.f);
+    return 0;
+}
+
+HOOK_METHOD_PRIORITY(CApp, OnLButtonUp, -1000, (int x, int y) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnLButtonUp -> Begin (PvpHooks.cpp)\n")
+    PvpUiMouseState().held = false;
+    super(x, y);
+}
+
 HOOK_METHOD_PRIORITY(CApp, OnLButtonDown, -1000, (int x, int y) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CApp::OnLButtonDown -> Begin (PvpHooks.cpp)\n")
     float mx = mouseModifier_x != 0.f ? mouseModifier_x : 1.f, my = mouseModifier_y != 0.f ? mouseModifier_y : 1.f;
     int gx = (int)((float)(x - x_bar) * mx) - modifier_x, gy = (int)((float)(y - y_bar) * my) - modifier_y;
+    { PvpUiMouse &ms = PvpUiMouseState(); ms.downX = gx; ms.downY = gy; ms.downAt = pvp::NowMs(); ms.held = true; }
     if (PvpOrgMouseDown(gx, gy)) return;
     if (PvpLobbyMouseDown(gx, gy)) return;
     super(x, y);

@@ -329,7 +329,7 @@ PowerReadyState ActivatedPower::PowerReady()
             return POWER_NOT_READY_SILENCED;
         }
 
-        return PowerReq(crew->GetPowerOwner() == 0 ? &def->playerReq : &def->enemyReq);
+        return PowerReq(crew->GetPowerOwner() == 0 || PvpCrewIsGuestPlayers(crew) ? &def->playerReq : &def->enemyReq); // (FTL PvP: the guest's crew are a player's)
 
     }();
 
@@ -791,9 +791,9 @@ void ActivatedPower::OnUpdate()
             }
             else
             {
-                // Vanilla condition
+                // Vanilla condition (the AI's: never for a PvP guest's crew, whose player decides)
                 if (crew->crewTarget && crew->CanFight() && crew->crewTarget->IsCrew() && this->PowerReady() == POWER_READY &&
-                    crew->GetPowerOwner() == 1 && crew->health.first > 0.5f*crew->health.second)
+                    crew->GetPowerOwner() == 1 && !PvpCrewIsGuestPlayers(crew) && crew->health.first > 0.5f*crew->health.second)
                 {
                     if (!crew->ship->RoomLocked(crew->iRoomId))
                     {

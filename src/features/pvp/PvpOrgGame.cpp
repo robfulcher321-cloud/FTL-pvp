@@ -30,6 +30,7 @@
 #include "Colors.h"
 #include "CustomShipSelect.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpUi.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpSpectate.h"
@@ -65,6 +66,12 @@ namespace
     pvp::OrgSettings g_hostSet;     // what Host game starts with (the config's, then whatever the host last set)
     // The round this copy has acted on.
     uint32_t g_runRound = 0, g_linkRound = 0, g_resultRound = 0, g_listenSent = 0;
+    // The end of our fight, held on screen (Robert, 2026-12-04: "no explosion or victory message, it just cuts
+    // straight back to the hangar"): the ships stay up with VICTORY / DEFEAT for END_HOLD_MS before the run is left.
+    const uint64_t END_HOLD_MS = 4500;
+    uint32_t g_overKey = 0;   // the round whose fight of ours has ended
+    uint64_t g_overAt = 0;
+    int g_overResult = 0;     // 1 won, -1 lost, 2 both lost
     int g_runStep = 0;
     uint64_t g_runStepAt = 0;
     bool g_linkStarted = false;
@@ -303,6 +310,15 @@ namespace
     }
 
     // The drafted ship's run starts by itself: the menu's NEW GAME, the ship, the hangar's START.
+    void FightOver(int result)
+    {
+        if (g_overKey == RoundKey()) return;
+        g_overKey = RoundKey();
+        g_overAt = pvp::NowMs();
+        g_overResult = result;
+    }
+    bool HoldingEnd() { return g_overAt && pvp::NowMs() - g_overAt < END_HOLD_MS && (PvpArenaFighting() || PvpArenaAiFighting()); }
+
     void StepRunStart()
     {
         const OrgState &st = g_org.State();
@@ -316,7 +332,9 @@ namespace
         ShipBuilder &hangar = app->menu.shipBuilder;
         if (!app->menu.bOpen)
         {
-            // In a run already (the last round's fight): out of it first, by the Esc menu's "hangar".
+            // In a run already (the last round's fight): out of it first, by the Esc menu's "hangar" - once the
+            // end of that fight has been on screen for a moment.
+            if (HoldingEnd()) return;
             if (g_runStep == 0 && world->bStartedGame && app->gui)
             {
                 if (app->gui->gameover) app->gui->gameOverScreen.command = 6; else app->gui->menuBox.command = 6;
@@ -361,6 +379,7 @@ namespace
             return;
         }
         if (!world->bStartedGame || !app->gui) return;
+        if (HoldingEnd()) return;
         last = now;
         // The Esc menu's "main menu" (or the game-over window's).
         if (app->gui->gameover) app->gui->gameOverScreen.command = 5; else app->gui->menuBox.command = 5;
@@ -472,8 +491,15 @@ namespace
         if (!world || !t || t->bDestroyed || !bp) return;
         SpaceManager &sm = world->space;
         // From the planet, as FTL's own battery (SpaceManager::UpdatePDS).
-        Point from(sm.currentPlanet.x + sm.currentPlanet.w / 2 - sm.shipPosition.x, sm.currentPlanet.y + sm.currentPlanet.h / 2 - sm.shipPosition.y);
-        PDSFire *p = sm.CreatePDSFire(bp, from, t->GetRandomRoomCenter(), ship, true);
+        Point planet(sm.currentPlanet.x + sm.currentPlanet.w / 2 - sm.shipPosition.x, sm.currentPlanet.y + sm.currentPlanet.h / 2 - sm.shipPosition.y);
+        // Where it lands stays random; how far it flies doesn't: every shot starts the same distance from where it
+        // lands, in the planet's direction, so both ships are hit at the same moment (Robert, 2026-12-04).
+        Pointf to = t->GetRandomRoomCenter();
+        float dx = (float)planet.x - to.x, dy = (float)planet.y - to.y, len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1.f) { dx = 0.f; dy = -1.f; len = 1.f; }
+        const float FLIGHT = 700.f;
+        Point from((int)(to.x + dx / len * FLIGHT), (int)(to.y + dy / len * FLIGHT));
+        PDSFire *p = sm.CreatePDSFire(bp, from, to, ship, true);
         if (p) p->damage.iShieldPiercing = 10; // (through shields, as the battery in a run)
         if (++g_clock.shots == 1 || g_clock.shots % 50 == 0) Note("org: sudden death - the battery fires at both ships (" + std::to_string(g_clock.shots) + " shots so far, level " + std::to_string(SuddenDeathLevel()) + ")");
     }
@@ -491,7 +517,7 @@ namespace
         double every = std::max(0.25, 8.0 / (double)(1 << std::min(level - 1, 5)));
         for (int s = 0; s < 2; ++s)
         {
-            if (g_clock.next[s] <= 0.0) g_clock.next[s] = g_clock.secs + (s ? every / 2.0 : 0.0);
+            if (g_clock.next[s] <= 0.0) g_clock.next[s] = g_clock.secs; // (both ships together, the same shot)
             if (g_clock.secs >= g_clock.next[s]) { FireBattery(s); g_clock.next[s] = g_clock.secs + every; }
         }
     }
@@ -500,6 +526,7 @@ namespace
     void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how, int stomp = 500)
     {
         g_resultRound = RoundKey();
+        FightOver(winner == pvp::ORG_BOTH ? 2 : winner == (uint8_t)g_org.MyId() ? 1 : -1);
         ShipManager *mine = G_->GetShipManager(0);
         int missiles = mine ? mine->GetMissileCount() : -1, parts = mine ? mine->GetDroneCount() : -1;
         Note("org: round " + std::to_string(st.round.number) + ": " + how + " - reporting " +
@@ -523,6 +550,9 @@ namespace
         int me = g_org.MyId();
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int opp = st.OpponentOf(me);
+        // Our fight decided (by either copy's report): the end is shown, whoever reported it.
+        if (pair && pair->done && (PvpArenaFighting() || PvpArenaAiFighting()))
+            FightOver(pair->winner == pvp::ORG_BOTH ? 2 : pair->winner == (uint8_t)me ? 1 : -1);
         if (g_org.Me().eliminated)
         {
             // Out of the game: no more runs; the round screen in the menu says how the others are doing.
@@ -660,12 +690,10 @@ namespace
     // A button: drawn now, remembered for the next click. `lit`: 1 = on (green), 2 = cannot be pressed (dim).
     void Button(int x, int y, int w, int h, const std::string &label, int act, int arg = 0, int lit = 0)
     {
-        Point m = Mouse();
-        bool hover = lit != 2 && m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
         GL_Color fill = lit == 1 ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : (lit == 2 ? GL_Color(0.1f, 0.11f, 0.13f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f));
-        if (hover) fill = GL_Color(fill.r + 0.12f, fill.g + 0.14f, fill.b + 0.16f, 0.98f);
-        Box(x, y, w, h, fill, lit == 2 ? GL_Color(0.35f, 0.4f, 0.45f, 1.f) : GL_Color(0.75f, 0.9f, 1.f, 1.f));
-        TextCentre(12, x + w / 2, y + (h - 14) / 2, label, lit == 2 ? GL_Color(0.5f, 0.55f, 0.6f, 1.f) : GL_Color(1.f, 1.f, 1.f, 1.f));
+        int dy = PvpUiButtonState(x, y, w, h, fill, lit != 2);
+        Box(x, y + dy, w, h, fill, lit == 2 ? GL_Color(0.35f, 0.4f, 0.45f, 1.f) : GL_Color(0.75f, 0.9f, 1.f, 1.f));
+        TextCentre(12, x + w / 2, y + dy + (h - 14) / 2, label, lit == 2 ? GL_Color(0.5f, 0.55f, 0.6f, 1.f) : GL_Color(1.f, 1.f, 1.f, 1.f));
         if (lit != 2) { Btn b = { x, y, w, h, act, arg, label }; g_btns.push_back(b); }
     }
     void Swatch(int x, int y, int w, int h, int colour)
@@ -1337,6 +1365,33 @@ void PvpOrgTick()
     PvpSpectateTick();
 }
 
+namespace
+{
+    // VICTORY / DEFEAT over the fight that has ended, and how many fights are still on.
+    void DrawFightEnd()
+    {
+        if (!g_org.InGame() || !g_overAt || (!PvpArenaFighting() && !PvpArenaAiFighting()) || App()->menu.bOpen) return;
+        if (g_overKey != RoundKey() && !HoldingEnd()) return;
+        const OrgState &st = g_org.State();
+        std::string big = g_overResult == 1 ? "VICTORY" : g_overResult == 2 ? "BOTH SHIPS LOST" : "DEFEAT";
+        GL_Color col = g_overResult == 1 ? GL_Color(0.45f, 1.f, 0.45f, 1.f) : GL_Color(1.f, 0.45f, 0.35f, 1.f);
+        CSurface::GL_DrawRect(440.f, 120.f, 400.f, 96.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
+        CSurface::GL_PushMatrix();
+        CSurface::GL_Translate(640.f, 150.f);
+        CSurface::GL_Scale(2.f, 2.f, 1.f);
+        CSurface::GL_SetColor(col);
+        freetype::easy_printCenter(24, 0.f, -12.f, big);
+        CSurface::GL_PopMatrix();
+        int left = 0;
+        if (st.phase == OrgPhase::Playing && st.round.fighting)
+            for (const pvp::OrgPairing &p : st.round.pairings) if (!p.done) ++left;
+        std::string small = left > 0 ? "waiting for " + std::to_string(left) + (left == 1 ? " more fight" : " more fights") : std::string("the round is over");
+        CSurface::GL_SetColor(GL_Color(0.85f, 0.95f, 1.f, 1.f));
+        freetype::easy_printCenter(12, 640.f, 192.f, small);
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+}
+
 void PvpOrgRender()
 {
     g_btns.clear();
@@ -1354,6 +1409,7 @@ void PvpOrgRender()
     case S_OVER: DrawOver(); break;
     default:
         if (g_org.InGame() && !App()->menu.bOpen) DrawRunStrip();
+        DrawFightEnd();
         break;
     }
     CSurface::GL_SetColor(COLOR_WHITE);

@@ -1713,6 +1713,42 @@ namespace
         c->StartTeleportArrive();
     }
 
+    // Guest: a crew member our own copy is beaming somewhere (a teleport ability
+    // or the teleporter put it in a CompleteShip's leaving / arriving party: in
+    // no ship's crew list until it lands). The host's frame already has it
+    // aboard: take it out of the party and put it there now, keeping its
+    // number. Until 0.15.1 the guest took it for lost, added a second one where
+    // the host has it, and the first landed later as an extra with no number -
+    // the duplicate crew of the 2026-12-03 play-test (Maxim x2, the Queen).
+    bool GuestTakeFromParty(CrewMember *c, int toShip, int room)
+    {
+        WorldManager *world = G_->GetWorld();
+        CompleteShip *cs[2] = { world ? world->playerShip : nullptr, world && world->playerShip ? world->playerShip->enemyShip : nullptr };
+        bool found = false;
+        for (CompleteShip *s : cs)
+        {
+            if (!s) continue;
+            for (std::vector<CrewMember*> *party : { &s->arrivingParty, &s->leavingParty })
+            {
+                auto it = std::find(party->begin(), party->end(), c);
+                if (it != party->end()) { party->erase(it); found = true; }
+            }
+        }
+        ShipManager *to = G_->GetShipManager(toShip);
+        if (!found || !to) return false;
+        if (room < 0 || room >= (int)to->ship.vRoomList.size()) room = 0;
+        for (int s = 0; s < 2; ++s)
+            if (ShipManager *sm = G_->GetShipManager(s)) sm->vCrewList.erase(std::remove(sm->vCrewList.begin(), sm->vCrewList.end(), c), sm->vCrewList.end());
+        c->EmptySlot();
+        c->SetCurrentShip(toShip);
+        to->AddCrewMember(c, room);
+        c->StartTeleportArrive();
+        char b[200];
+        snprintf(b, sizeof(b), "crew: guest's %s (owner ship %d) was still beaming on our copy - put aboard ship %d room %d now, where the host has it", c->species.c_str(), c->iShipId, toShip, room);
+        Net().Note(b);
+        return CrewOnShip(toShip, c);
+    }
+
     // Guest: the host has a crew-shaped drone aboard `toShip` and our copy of
     // that drone hasn't put its own there. Do what FTL does when one comes
     // aboard (SetCurrentShip + ShipManager::AddCrewMember, as for any arrival).
@@ -1974,6 +2010,12 @@ namespace
                         int hostOwner = rc.owner & 1, slot = rc.id - DRONE_CREW_ID;
                         bool hostOut = slot < (int)a[hostOwner].drones.size() && !(a[hostOwner].drones[slot].flags & DF_DEAD);
                         if (now - since < 500 || !hostOut || CrewOnShip(0, c) || CrewOnShip(1, c) || !GuestBoardDroneCrew(c, owner, slot, localShip, rc.room)) continue;
+                        live.insert(c);
+                        goto have_crew;
+                    }
+                    // Ours is mid-teleport on our copy: put it where the host has it.
+                    if (!c->bDead && GuestTakeFromParty(c, localShip, rc.room))
+                    {
                         live.insert(c);
                         goto have_crew;
                     }
@@ -5951,6 +5993,21 @@ HOOK_METHOD_PRIORITY(CrewMember, MoveToRoom, -2000, (int roomId, int slotId, boo
     if (iShipId != 0 || bDead) return false;
     auto it = g_ownIds.idOf.find(this);
     if (it == g_ownIds.idOf.end()) return false;
+    // Hyperspace's square-by-square movement sends the chosen square, then
+    // FTL's own click handling sends "any square of that room" for the same
+    // crew member; on the host the second undid the first (play-test
+    // 2026-12-03: "I move to the right room but have to spam the square").
+    // Same click = same frame: the "any square" order then adds nothing.
+    {
+        static std::map<uint16_t, std::pair<int, uint64_t>> lastSquare; // crew -> (room, when a square was ordered)
+        uint64_t nowMs = pvp::NowMs();
+        if (slotId >= 0) lastSquare[it->second] = std::make_pair(roomId, nowMs);
+        else
+        {
+            auto ls = lastSquare.find(it->second);
+            if (ls != lastSquare.end() && ls->second.first == roomId && nowMs - ls->second.second < 250) return true;
+        }
+    }
     pvp::Writer w(MsgType::CrewOrder);
     w.U16(it->second).U8((uint8_t)currentShipId).I32(roomId).I32(slotId).U8(bForceMove ? 1 : 0);
     GuestSendCmd(w.Data());
@@ -6513,6 +6570,11 @@ HOOK_METHOD_PRIORITY(CrewAI, UpdateIntruders, -1000, () -> void)
     for (CrewMember *c : all) if (c && (c->bMindControlled || c->IsDrone())) intruderList.push_back(c);
     super();
     intruderList = all;
+}
+
+bool PvpCrewIsGuestPlayers(CrewMember *crew)
+{
+    return crew && IsHostFight() && crew->GetPowerOwner() == 1;
 }
 
 // Crew abilities (Hyperspace): called from ActivatedPower::PreparePower.
