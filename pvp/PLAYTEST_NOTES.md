@@ -152,3 +152,16 @@ organised game. Ping ~34 ms, no replay mismatches, frames ~45 B.
   The screenshot stream (PvpSpectate.cpp pictures) is to be replaced, not improved.
 - Fight start: 3-2-1 countdown on screen while both ships are shown; time paused during it (Robert 00:58).
 - Shop between rounds: 2 min default, timer at the top, everybody READY skips it (Robert 01:06).
+
+## Status after batch 1 (0.15.1, build b6a2db0, tested with 2 and 4 copies on Robert's PC, 2026-12-04)
+Fixed and seen working in a test: 1, 2 (guest abilities start; none fired by the host on its own), 3/6/8 (a guest
+teleport no longer duplicates crew - "was still beaming ... put aboard"; no extra crew in the factory), 7 (one click =
+one square order), 4 (no false REFUSED after GO), 5 (an upgrade then READY at once: the level is in the next
+round), 9 (VICTORY / DEFEAT + 4.5 s hold, also the last fight of a round), 10 (AI escape/surrender off), 12 (no pause
+in AI fights), 13 (weapons start empty; 3-2-1 with time stopped), 15 (meta HP stack), 16 (names and looks kept),
+18 (battery hits both ships within ~20 ms), 20 (AI levels 0,0,1,1,2,2,3,3, no elites), REROLL in the store window,
+button hover/press, shop 2 min with the timer at the top.
+New, fixed: a guest's own FTL "game over" lost it a fight (now judged by the fight's host); a crash drawing the hangar
+after a fight (HasEquipment 'slug' on freed crew).
+Still open: 11 spectating redraw (big); 14 enemy crew health bars (done, not yet looked at in a screenshot); 19 healing
+look (no cause yet); 21 battery shots don't show their impact on the guest (hull right); 17 the "mode=auto" config.
