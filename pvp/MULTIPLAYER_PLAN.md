@@ -151,8 +151,7 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
   - Open: are systems always guaranteed in stock (like today's start shop),
     or only when the random roll offers them? Default: one guaranteed system
     slot per page plus the random rest.
-- **Fight time limit**: default 5 minutes; then the side with more hull
-  percentage wins.
+- **No fight time limit: sudden death** (decided 2026-12-03, see 4c).
 
 ## Build stages (each one tested before the next)
 
@@ -205,8 +204,7 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
      FTL's own generator at the round's sector level, 0 - 7 over the game
      (`OrgAiLevel`: 0, 1, 4, 7 for four AI rounds), drawn and flown the normal
      way; won by destroying it or its crew;
-   - the fight limit (5 min): then the ship with more hull in % wins; the
-     organiser settles a fight nobody reported 30 s after it;
+   - no time limit: sudden death (4c);
    - after every fight: scrap 40, +20 a win, +10 / +20 / +30 for a streak of
      2 / 3 / 4+ (win or loss streak); a loss costs meta HP (AI: 8 + 2 x round,
      players: 15 + 3 x round, the tournament: 0); at 0 a player is out and
@@ -229,8 +227,17 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
      35 %, crew alive 20 %, crew health 20 % (dead = 0), systems' health 15 %,
      free of fires and breaches 10 %. The winner's LOWEST condition during the
      fight counts, not its condition at the end: stalling to repair, heal or
-     clone before finishing a beaten opponent gains nothing;
-   - at the time limit the better condition wins (not hull alone);
+     clone before finishing a beaten opponent gains nothing; crew waiting in a
+     clone bay count as alive at 0 health (only a clone the bay loses is a
+     crew death);
+   - NO TIME LIMIT: SUDDEN DEATH (Robert, 2026-12-03). A minute before,
+     "SUDDEN DEATH IN 1:00"; after 5 min of fight time (fightSeconds) FTL's
+     anti-ship battery (PDS_SHOT, from the planet, through shields) fires at
+     BOTH ships, one shot each every 8 s, twice as often every minute (4, 2, 1
+     s ...) until a ship is down. Its damage counts in the stomp. Both ships
+     down together: both lose (like TFT). In a player fight the fight's host
+     fires; AI fights count fight time only (a pause stops it). The organiser
+     settles a fight nobody reports 10 min into sudden death;
    - AI fights draw from every hostile ship list of a Multiverse run (39
      lists: factions, pirates, slavers, ghosts, hackers, knights ...; from
      level 5 half are elite lists, at 7 elite and super-elite); an AI crew is
