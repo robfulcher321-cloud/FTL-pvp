@@ -1451,13 +1451,12 @@ namespace
             return st.players[a].metaHp > st.players[b].metaHp;
         });
         const int W = 150, ROW = 24;
-        int h = (int)ids.size() * ROW + 18;
+        int h = (int)ids.size() * ROW + 8;
         int x = 6, y = std::max(crewBottom + 54, 300);
         if (y + h > 588) y = std::max(120, 588 - h);
         // In the shop the left is the shop panel's: the stack goes to the right edge (the store window is in the middle).
         if (PvpLobbyShopping()) { x = 1280 - W - 8; y = 104; }
         Box(x - 2, y, W + 4, h, GL_Color(0.03f, 0.06f, 0.1f, 0.8f), C_EDGE);
-        Text(9, x + 4, y + 3, "META HP", C_DIM);
         int me = g_org.MyId(), opp = st.OpponentOf(me);
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int ghost = pair && pair->b == pvp::ORG_NOBODY ? pair->ghost : -1;
@@ -1466,7 +1465,7 @@ namespace
         {
             int id = ids[k];
             const OrgPlayer &p = st.players[id];
-            int ry = y + 16 + (int)k * ROW;
+            int ry = y + 6 + (int)k * ROW;
             bool facing = st.round.fighting && (id == opp || id == ghost);
             if (id == me) CSurface::GL_DrawRect((float)x, (float)ry - 1.f, (float)W, (float)ROW - 2.f, ColourOf(p.colour, 0.28f));
             if (facing) CSurface::GL_DrawRectOutline(x, ry - 1, W, ROW - 2, GL_Color(1.f, 0.2f, 0.15f, 1.f), 2.f);

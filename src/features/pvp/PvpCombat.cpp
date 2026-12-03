@@ -4368,7 +4368,7 @@ namespace
         Net().Note(b);
     }
 
-    int g_spawnProblems = 0, g_strays = 0;
+    int g_spawnProblems = 0, g_strays = 0, g_pdsImpactsLogged = 0;
 
     // The host announced a projectile that no weapon volley made: make the
     // same one from its blueprint. From here on it is a copy like any other
@@ -4484,6 +4484,23 @@ namespace
             p->last_position = p->target;
             p->missed = false;
         }
+        // A battery (PDS) shot has its own CollisionCheck (FTLGame.exe 0x44f6a0, read 2026-12-04): it hits only
+        // if other->GetSelfId() == targetId, it is within a step of its aim point, destinationSpace == currentSpace,
+        // neither Projectile::missed nor its OWN passedTarget (PDSFire shadows it) is set - then it sets that
+        // passedTarget, calls DamageArea, and on a hit starts explosionAnimation and plays hitSolidSound. It never
+        // sets startedDeath. The copy is put in exactly that state, so the impact shows when the host's did.
+        PDSFire *pds = p->GetType() == 6 ? static_cast<PDSFire*>(p) : nullptr;
+        char pdsWas[120] = "";
+        if (pds && e.kind == EV_DA)
+        {
+            int selfId = ship->_collideable.GetSelfId();
+            snprintf(pdsWas, sizeof(pdsWas), " [pds before: targetId %d/%d space %d->%d passed %d]", pds->targetId, selfId, pds->currentSpace,
+                     pds->destinationSpace, pds->PDSFire::passedTarget ? 1 : 0);
+            pds->targetId = selfId;
+            pds->destinationSpace = ship->iShipId;
+            pds->PDSFire::passedTarget = false;
+            pds->PDSFire::missed = false;
+        }
         bool wasDying = p->startedDeath;
         // The replayed hit shows its damage number, but only the host's state
         // (written right after this) may bring a hull to zero.
@@ -4497,15 +4514,21 @@ namespace
         if (ship->ship.hullIntegrity.first < 1) ship->ship.hullIntegrity.first = 1;
         // Did FTL show what the host saw?
         bool ok = true;
-        if (e.kind == EV_DA) ok = e.hit ? (p->startedDeath && !wasDying) : p->missed;
+        if (pds && e.kind == EV_DA) ok = pds->PDSFire::passedTarget && (!e.hit || pds->explosionAnimation.tracker.running);
+        else if (e.kind == EV_DA) ok = e.hit ? (p->startedDeath && !wasDying) : p->missed;
         else if (e.type == 2) ok = p->hitTarget;
         if (!ok)
         {
             ++g_replayMismatch;
-            char b[220];
-            snprintf(b, sizeof(b), "guest: REPLAY MISMATCH shot #%u %s: host %d, our copy: dying=%d missed=%d hitTarget=%d", e.id,
-                     e.kind == EV_CM ? "shield" : "hit", e.kind == EV_CM ? e.type : e.hit, p->startedDeath ? 1 : 0, p->missed ? 1 : 0, p->hitTarget ? 1 : 0);
+            char b[360];
+            snprintf(b, sizeof(b), "guest: REPLAY MISMATCH shot #%u %s: host %d, our copy: dying=%d missed=%d hitTarget=%d%s", e.id,
+                     e.kind == EV_CM ? "shield" : "hit", e.kind == EV_CM ? e.type : e.hit, p->startedDeath ? 1 : 0, p->missed ? 1 : 0, p->hitTarget ? 1 : 0, pdsWas);
             Net().Note(b);
+        }
+        else if (pds && e.kind == EV_DA && g_pdsImpactsLogged < 6)
+        {
+            ++g_pdsImpactsLogged;
+            Net().Note("guest: battery shot #" + std::to_string(e.id) + " impact shown" + pdsWas);
         }
     }
 

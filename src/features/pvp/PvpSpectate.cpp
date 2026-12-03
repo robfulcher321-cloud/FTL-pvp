@@ -187,6 +187,15 @@ namespace
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return out;
         bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
         if (tournament && st.round.betting) return out; // (the next fight hasn't begun)
+        // Our own fight comes first: nothing to watch until it is decided (Robert, 2026-12-04) - in the tournament,
+        // while it is the fight that is on.
+        int me = Org().MyId();
+        if (!Org().Me().eliminated)
+            for (size_t pi = 0; pi < st.round.pairings.size(); ++pi)
+            {
+                const pvp::OrgPairing &p = st.round.pairings[pi];
+                if ((p.a == me || p.b == me) && !p.done && (!tournament || pi == st.round.current)) return out;
+            }
         for (size_t pi = 0; pi < st.round.pairings.size(); ++pi)
         {
             const pvp::OrgPairing &p = st.round.pairings[pi];
