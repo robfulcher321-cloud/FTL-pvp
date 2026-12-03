@@ -101,12 +101,16 @@ namespace
         if (out) *out = sb;
         for (const std::string &w : sb->weapons) { auto it = bm->weaponBlueprints.find(w); in.weaponCosts.push_back(it == bm->weaponBlueprints.end() ? 0 : it->second.desc.cost); }
         for (const std::string &d : sb->drones) { auto it = bm->droneBlueprints.find(d); in.droneCosts.push_back(it == bm->droneBlueprints.end() ? 0 : it->second.desc.cost); }
-        for (const std::string &a : sb->augments) { auto it = bm->augmentBlueprints.find(a); in.augmentCosts.push_back(it == bm->augmentBlueprints.end() ? 0 : it->second.desc.cost); }
+        // An augment with no use in one fight counts 0 (PvpShipValue.h, ShipValueAugmentCounts); it stays in the count.
+        auto augCost = [bm](const std::string &a) -> int {
+            auto it = bm->augmentBlueprints.find(a);
+            return it == bm->augmentBlueprints.end() || !pvp::ShipValueAugmentCounts(a) ? 0 : it->second.desc.cost;
+        };
+        for (const std::string &a : sb->augments) in.augmentCosts.push_back(augCost(a));
         const CustomShipDefinition &def = CustomShipSelect::GetInstance()->GetDefinition(ship);
         for (const auto &h : def.hiddenAugs)
         {
-            auto it = bm->augmentBlueprints.find(h.first);
-            for (int k = 0; k < h.second && k < 8; ++k) in.augmentCosts.push_back(it == bm->augmentBlueprints.end() ? 0 : it->second.desc.cost);
+            for (int k = 0; k < h.second && k < 8; ++k) in.augmentCosts.push_back(augCost(h.first));
         }
         for (int type : sb->systems)
         {
@@ -187,6 +191,7 @@ namespace
             row.name = sb->name.GetText();
             row.cls = sb->shipClass.GetText();
             row.v = pvp::ComputeShipValue(row.in);
+            row.v.correction = pvp::ShipValueCorrection(n);
             rows.push_back(row);
         }
         return rows;
@@ -656,7 +661,7 @@ namespace
         CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
         Box(x, y, w, h, C_PANEL, C_EDGE);
         Text(13, x + 16, y + 12, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"), C_TEXT);
-        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A typical ship is worth " + std::to_string(st.set.draftReference) + ": one worth more starts with that much less scrap, a cheaper one with more (at most 3/4 either way).", C_DIM);
+        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A typical ship is worth " + std::to_string(st.set.draftReference) + ": one worth more starts with 1 scrap less per 2 points, a cheaper one with more (at most 3/4 either way).", C_DIM);
         int hover = -1;
         for (size_t i = 0; i < me.offers.size() && i < 3; ++i)
         {
@@ -1186,14 +1191,14 @@ void PvpOrgTestShipValues(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     j.K("count").I((long long)rows.size()).K("hull_base").I(pvp::SHIP_VALUE_HULL_BASE).K("hull_point").I(pvp::SHIP_VALUE_HULL_POINT);
     if (req.StrOr("format", "csv") == "csv" && only.empty())
     {
-        std::string csv = "ship,class,name,value,weapons,drones,augments,systems,reactor,crew,hull,consumables,n_weapons,n_drones,n_augments,n_crew,reactor_bars,hull_points,missiles,drone_parts,capped_prices\n";
+        std::string csv = "ship,class,name,value,weapons,drones,augments,systems,reactor,crew,hull,consumables,n_weapons,n_drones,n_augments,n_crew,reactor_bars,hull_points,missiles,drone_parts,capped_prices,correction\n";
         auto clean = [](std::string s) { for (char &c : s) if (c == ',' || c == '\n' || c == '\r' || c == '"') c = ' '; return s; };
         for (const ShipRow &r : rows)
         {
             char buf[400];
-            std::snprintf(buf, sizeof(buf), "%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", r.ship.c_str(), clean(r.cls).c_str(), clean(r.name).c_str(), r.v.Total(), r.v.weapons, r.v.drones, r.v.augments, r.v.systems,
+            std::snprintf(buf, sizeof(buf), "%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", r.ship.c_str(), clean(r.cls).c_str(), clean(r.name).c_str(), r.v.Total(), r.v.weapons, r.v.drones, r.v.augments, r.v.systems,
                           r.v.reactor, r.v.crew, r.v.hull, r.v.consumables, (int)r.in.weaponCosts.size(), (int)r.in.droneCosts.size(), (int)r.in.augmentCosts.size(), (int)r.in.crewCosts.size(), (int)r.in.reactorBarCosts.size(),
-                          r.in.hull, r.in.missiles, r.in.droneParts, r.v.capped);
+                          r.in.hull, r.in.missiles, r.in.droneParts, r.v.capped, r.v.correction);
             csv += buf;
         }
         j.K("csv").S(csv);
@@ -1205,7 +1210,7 @@ void PvpOrgTestShipValues(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (!only.empty() && r.ship != only) continue;
         j.Obj();
         j.K("ship").S(r.ship).K("class").S(r.cls).K("name").S(r.name).K("value").I(r.v.Total());
-        j.K("weapons").I(r.v.weapons).K("drones").I(r.v.drones).K("augments").I(r.v.augments).K("systems").I(r.v.systems).K("reactor").I(r.v.reactor).K("crew").I(r.v.crew).K("hull").I(r.v.hull).K("consumables").I(r.v.consumables);
+        j.K("weapons").I(r.v.weapons).K("drones").I(r.v.drones).K("augments").I(r.v.augments).K("systems").I(r.v.systems).K("reactor").I(r.v.reactor).K("crew").I(r.v.crew).K("hull").I(r.v.hull).K("consumables").I(r.v.consumables).K("correction").I(r.v.correction);
         if (!only.empty())
         {
             j.K("capped_prices").I(r.v.capped);

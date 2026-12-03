@@ -489,10 +489,12 @@ class Session:
                     bad[pid] = "no pick"
                     continue
                 limit = (base * 3 + 2) // 4
-                want_scrap = max(floor, base - max(-limit, min(limit, vals[p["pick"]] - ref)))
+                d = vals[p["pick"]] - ref
+                d = abs(d) // 2 * (1 if d >= 0 else -1)  # 1 scrap per 2 points of value, rounded towards the reference (C++ division)
+                want_scrap = max(floor, base - max(-limit, min(limit, d)))
                 if p.get("scrap") != want_scrap or p.get("ship") != p["offers"][p["pick"]]["ship"]:
                     bad[pid] = {"scrap": p.get("scrap"), "expected": want_scrap, "values": vals, "pick": p.get("pick")}
-            step("starting scrap = %d - (ship value - %d, the median of the whole pool; limited to +-3/4 of %d), floor %d, for every player" % (base, ref, base, floor), not bad and ref > 0, bad or {"draft_reference": ref})
+            step("starting scrap = %d - (ship value - %d, the median of the whole pool) / 2; limited to +-3/4 of %d, floor %d, for every player" % (base, ref, base, floor), not bad and ref > 0, bad or {"draft_reference": ref})
             same = [json.dumps((self.org(c).get("game") or {}).get("players"), sort_keys=True) for c in cs]
             step("every copy has the same player table (ships, values, scrap, colours)", len(set(same)) == 1)
         if until == "picked":
@@ -520,6 +522,8 @@ class Session:
                 if have != p.get("scrap") or (p.get("ship") and blueprint != p.get("ship")):
                     bad[me] = {"shop_scrap": have, "organiser_scrap": p.get("scrap"), "ship": blueprint, "drafted": p.get("ship")}
             step("each copy's shop begins with ITS scrap and its drafted ship", not bad, bad)
+            first = {str(self.org(c).get("my_id")): (c.state().get("lobby") or {}).get("upgrade_only") for c in cs}
+            step("round 1 is the game's first fight: upgrades only, no store (the shop opens after every fight)", all(v is True for v in first.values()), first)
             pairs = (g.get("round") or {}).get("pairings") or []
             links = self.wait_for(lambda: all((self.org(c).get("fight_link") or {}).get("ready") for c in cs if self.org(c).get("my_id") in [x for pr in pairs if pr["b"] >= 0 for x in (pr["a"], pr["b"])]), 30.0, 0.5)
             g = self.org(host).get("game") or {}

@@ -166,9 +166,11 @@ bool OrgReadState(Reader &r, OrgState &s);
 // pool of `poolSize`. No ship twice in one list; none in two lists when the
 // pool is big enough (poolSize >= players * per).
 std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, uint32_t seed);
-// starting scrap = the host's figure - (the ship's value - the reference), the difference limited to +- 3/4 of the
-// host's figure, and not below the floor. The reference is ONE number for the whole game (the median value of the
+// starting scrap = the host's figure - (the ship's value - the reference) / ORG_VALUE_PER_SCRAP, the difference limited
+// to +- 3/4 of the host's figure, and not below the floor (1 scrap per 2 points of value: Robert, 2026-12-03; at 1 per
+// point 172 of the 312 ships sat at a limit, at 1 per 2 about 70). The reference is ONE number for the whole game (the median value of the
 // whole draft pool): a ship's scrap depends on that ship alone, never on what else was offered next to it.
+static const int ORG_VALUE_PER_SCRAP = 2;
 int32_t OrgDraftScrap(int32_t setting, int32_t shipValue, int32_t reference, int32_t floor);
 // The median of the pool's values (0 for an empty pool).
 int32_t OrgDraftReference(const std::vector<OrgOffer> &pool);

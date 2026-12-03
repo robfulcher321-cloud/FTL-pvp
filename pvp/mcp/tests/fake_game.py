@@ -520,7 +520,7 @@ def lobby_state():
         names = WORLD_NAMES()
         tags = [{"ship": int(k), "name": names.get(k, ""), "x": 300 if k == mine else 900, "y": 150, "side": "own (left)" if k == mine else "opponent (right)"} for k in ("0", "1")]
     return {"on": True, "active": PEER is not None, "my_id": int(mine), "round": LOB["round"], "scrap": LOB["scrap"], "stock_mode": "shared", "seed": 1,
-            "shopping": LOB["shop"], "shop_open": LOB["shop"], "shop_round": LOB["round"], "ready": LOB["ready"], "go_round": LOB["go"], "note": LOB["note"],
+            "shopping": LOB["shop"], "shop_open": LOB["shop"], "upgrade_only": bool(LOB["shop"] and CFG.get("mode") == "lobby" and (org_view() or {}).get("in_game")), "shop_round": LOB["round"], "ready": LOB["ready"], "go_round": LOB["go"], "note": LOB["note"],
             "status": "Shop: buy what you want, then press READY" if LOB["shop"] else "", "editing_name": False, "name_tags": tags,
             "unlocks": {"view_all": SCREEN == "hangar", "all_ships_setting": True, "real_hash": "0BADF00D"},
             "players": players,
@@ -1113,7 +1113,7 @@ def org_act(req):
         if g["phase"] != "draft" or not 0 <= i < len(p["offers"]) or p["pick"] >= 0:
             raise ValueError("not one of the ships offered")
         vals = [o["value"] for o in p["offers"]]
-        p.update({"pick": i, "ship": p["offers"][i]["ship"], "ship_value": vals[i], "scrap": max(g["settings"]["scrap_floor"], g["settings"]["scrap"] - max(-((g["settings"]["scrap"] * 3 + 2) // 4), min((g["settings"]["scrap"] * 3 + 2) // 4, vals[i] - g["settings"]["draft_reference"])))})
+        p.update({"pick": i, "ship": p["offers"][i]["ship"], "ship_value": vals[i], "scrap": max(g["settings"]["scrap_floor"], g["settings"]["scrap"] - max(-((g["settings"]["scrap"] * 3 + 2) // 4), min((g["settings"]["scrap"] * 3 + 2) // 4, int((vals[i] - g["settings"]["draft_reference"]) / 2))))})
         if all(q["pick"] >= 0 for q in g["players"].values()):
             ids = sorted(int(k) for k in g["players"])
             g["round"] = {"number": 1, "pairings": [{"a": ids[i], "b": ids[i + 1] if i + 1 < len(ids) else -1, "host": ids[i], "host_addr": "", "host_port": 0, "done": False, "winner": -1} for i in range(0, len(ids), 2)]}

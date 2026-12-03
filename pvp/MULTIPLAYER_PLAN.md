@@ -76,16 +76,36 @@ without hand-tuning:
 - hull above a baseline;
 - the drone parts, missiles and fuel the ship starts with.
 
-`starting scrap = host's setting - (ship value - REFERENCE)`, where REFERENCE
+`starting scrap = host's setting - (ship value - REFERENCE) / 2`, where REFERENCE
 is one fixed number for the whole game: the median value of the entire draft
 pool (all selectable layouts), computed once from the blueprints and the same
 on every copy. A ship's scrap depends only on that ship. The difference is
 limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
-(Decided 2026-12-03 after the first table.)
+(Decided 2026-12-03 after the first table; 1 scrap per 2 points of value, not
+1 per point, decided the same day: at 1 per point 172 of the 312 ships sat at
+a limit, at 1 per 2 about 70.)
+
+Two adjustments on top of the store prices (2026-12-03):
+
+- augments that do nothing in a single fight (scrap, fuel, jumps, beacons, the
+  map, trade goods, crates that only open in the storage) count 0;
+- a short hand-made table (`ShipValueCorrection` in `PvpShipValue.h`) takes
+  100-150 value points (50-75 scrap) off ships that price high but start
+  weak by their own description or loadout (Tenere Lineam, Menagerie
+  Menace, the four Limit ships, Cash Crop, Tesla, Big Chonker, Crapbucket,
+  P.O.S., Dolly-96, The Albatross, Loan Shark).
+
+**Every ship stays in the draft**, flagships and the 40-crew Crewser
+included: this is a casual mode and Robert accepts it won't be fully fair.
 
 ## Round structure (decided 2026-12-03)
 
 - **Rounds alternate**: AI fight → shop → PvP fight → shop → AI fight → ...
+- **No shop before the first fight** (the first AI fight): only FTL's upgrade
+  screen (system levels, reactor). From then on a random shop comes after
+  **every** fight, AI or PvP (Robert, 2026-12-03). BUILT: round 1 of an
+  organised game opens the upgrade screen instead of the store, with an empty
+  stock, and the organiser refuses a new system bought then.
   for the host's number of rounds. PvP pairings are random, avoiding repeat
   pairings where possible. A player without an opponent (odd count, someone
   left or eliminated) fights an AI.
@@ -96,8 +116,9 @@ limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
   first several AI rounds they are clearly weaker than a player's ship (sector
   1-2 strength), then ramp towards sector 5-8 strength by the late game.
 - **Ship reset**: between fights each ship is reset to its last shop
-  loadout: full hull, systems repaired, crew alive, consumables refilled to
-  their cap.
+  loadout: full hull, systems repaired, crew alive. **Missiles and drone
+  parts are NOT refilled** (Robert, 2026-12-03): what a fight uses is gone,
+  and more are bought in the shop as in a normal run.
 - **Meta HP and elimination**: every player starts with meta HP. **Every
   fight you lose** (AI or PvP) costs meta HP. At 0 you are eliminated and
   become a spectator. The last player standing wins. Damage can scale with
@@ -168,8 +189,8 @@ limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
    chosen ship may count). Each player's
    shop starts with its own scrap and the organiser checks each against its
    own budget. The table: `pvp/ship_values.csv`.
-   Not built: a per-ship correction table. Open for play: the exchange rate
-   (with 150 scrap 172 of the 312 ships sit at one of the two limits, 37 or 263).
+   Since 2026-12-03: 1 scrap per 2 points of value, run-only augments count 0,
+   and a small correction table for ships that start weak (see "Ship value").
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,
@@ -183,7 +204,6 @@ limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
 8. **Later**:
    - Steam / server game list;
    - interest on saved scrap;
-   - consumable caps;
    - 8 players.
 
 ## What carries over unchanged

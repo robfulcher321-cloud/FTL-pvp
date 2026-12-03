@@ -229,6 +229,9 @@ namespace
     // What tells a new game / round / connection apart from the one before.
     // The shop round of an organised game: a number of its own per draft and round, known to every copy from the organiser's state.
     uint32_t OrgRoundNo() { return Org().State().draftNo * 1000u + Org().State().round.number; }
+    // Before a game's FIRST fight there is no shop, only FTL's upgrade screen (system levels, reactor); the shop
+    // comes after every fight from then on (Robert, 2026-12-03). The 1v1 modes keep their start shop.
+    bool UpgradeOnly(uint32_t round) { return OrgMode() && round % 1000u == 1u; }
     uint32_t LinkNo() { return OrgMode() ? (Org().State().gameId * 31u + OrgRoundNo()) | 1u : Net().ConnectionNo(); }
     void SendUp(const std::vector<uint8_t> &frame) { if (OrgMode()) { if (!Org().IsHost()) Org().SendLobby(frame); } else Net().SendGame(frame); }
     void HostSend(int to, const std::vector<uint8_t> &frame) { if (OrgMode()) Org().SendLobby(frame, to); else Net().SendGame(frame); }
@@ -353,7 +356,17 @@ namespace
         uint32_t base = g_cfg.shopSeed ? (uint32_t)g_cfg.shopSeed : (uint32_t)(pvp::NowMs() * 2654435761u) ^ (uint32_t)std::rand();
         g_set.seed = base + round * 7919u;
         for (int id = 0; id < MAX_PLAYERS; ++id)
+        {
             g_stock[id] = MakeStock(round, g_set.stockMode == 1 ? g_set.seed + (uint32_t)id * 104729u : g_set.seed);
+            if (UpgradeOnly(round))
+            {
+                // Upgrades only: nothing for sale, not even missiles or drone parts.
+                g_stock[id].items.clear();
+                g_stock[id].missiles = 0;
+                g_stock[id].droneParts = 0;
+            }
+        }
+        if (UpgradeOnly(round)) Note("host: round " + std::to_string(round) + " is the game's first: upgrades only, no shop");
         Note("host: round " + std::to_string(round) + " - starting scrap " + std::to_string(g_set.scrap) + ", stock seed " + std::to_string(g_set.seed) +
              (g_set.stockMode == 1 ? " (a stock of its own per player)" : " (the same stock for every player)"));
         Note("host: stock: " + g_stock[0].Text());
@@ -419,6 +432,7 @@ namespace
                     if (ti == sb->systemInfo.end() || ti->second.location.empty()) { refuse("the " + p.ship + " has no room for the " + name + " system"); continue; }
                     start = std::max(start, ti->second.powerLevel);
                 }
+                if (UpgradeOnly(g_set.round)) { refuse("a new " + name + " system before the first fight (upgrades only, the shop opens after it)"); continue; }
                 from = std::min(start, level);
                 cost += sys->desc.cost;
                 if (type == 4) boughtDrones = true;
@@ -808,8 +822,16 @@ namespace
         Player &p = g_players[MyId()];
         p.base = g_base; p.hasBase = true; p.now = g_base; p.hasNow = true; p.round = g_shopRound; p.ready = false;
         Note("shop: round " + std::to_string(g_shopRound) + " begins with " + std::to_string(g_set.scrap) + " scrap (the run's own was " + std::to_string(was) + "); ship " + g_runShip + ": " + g_base.Text());
-        OpenStore(gui, me, g_stock[MyId()]);
-        
+        if (UpgradeOnly(g_shopRound))
+        {
+            // No store: FTL's upgrade screen on its systems tab.
+            Note("shop: round " + std::to_string(g_shopRound) + " is the first fight: upgrades only (the shop opens after it)");
+            if (gui->storeScreens.bOpen) gui->storeScreens.Close();
+            gui->shipScreens.SetTab(0);
+            gui->shipScreens.Open();
+        }
+        else OpenStore(gui, me, g_stock[MyId()]);
+
     }
 
     bool WindowsOpen(CommandGui *gui) { return gui && (gui->storeScreens.bOpen || gui->shipScreens.bOpen); }
@@ -928,7 +950,8 @@ namespace
         int x = 8, y = 296, w = 316, h = 226;
         Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
         CSurface::GL_SetColor(text);
-        freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP SHOP  -  round " + std::to_string(g_shopRound));
+        const bool upgradeOnly = UpgradeOnly(g_shopRound);
+        freetype::easy_print(13, (float)(x + 10), (float)(y + 8), (upgradeOnly ? "UPGRADES  -  round " : "PVP SHOP  -  round ") + std::to_string(g_shopRound % 1000u));
         freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
         freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
         if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "The host refused this ship: " + me.auditWhy); }
@@ -936,8 +959,10 @@ namespace
         else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
         CSurface::GL_SetColor(dim);
         if (me.audit != 2)
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 126), w - 20, noteOn ? g_note : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
-        DrawButton(g_btnShop, x + 10, y + 188, 112, 28, "OPEN SHOP", false);
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 126), w - 20, noteOn ? g_note : upgradeOnly
+                ? "No shop before the first fight: upgrade system levels and the reactor. The shop opens after every fight."
+                : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
+        DrawButton(g_btnShop, x + 10, y + 188, 112, 28, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
         DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : "READY", g_ready);
         CSurface::GL_SetColor(COLOR_WHITE);
     }
@@ -1375,7 +1400,8 @@ bool PvpLobbyMouseDown(int x, int y)
     if (g_btnShop.Hit(x, y))
     {
         CommandGui *gui = Gui();
-        if (gui && g_shopOpen && !gui->storeScreens.bOpen) { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); gui->storeScreens.Open(); }
+        if (gui && g_shopOpen && UpgradeOnly(g_shopRound)) { if (!gui->shipScreens.bOpen) { gui->shipScreens.SetTab(0); gui->shipScreens.Open(); } }
+        else if (gui && g_shopOpen && !gui->storeScreens.bOpen) { if (gui->shipScreens.bOpen) gui->shipScreens.Close(); gui->storeScreens.Open(); }
         return true;
     }
     return false;

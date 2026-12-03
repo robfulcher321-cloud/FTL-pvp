@@ -82,9 +82,10 @@ static void TestDraftMaths()
     CHECK(d[0].size() == 2 && d[1].size() == 2, "2 ships: two each (never the same ship twice in an offer)");
 
     CHECK(OrgDraftScrap(150, 1170, 1170, 30) == 150, "a ship worth the reference: the host's figure");
-    CHECK(OrgDraftScrap(150, 1270, 1170, 30) == 50, "100 over the reference: 100 less");
-    CHECK(OrgDraftScrap(150, 1070, 1170, 30) == 250, "100 under: 100 more");
-    CHECK(OrgDraftScrap(150, 7485, 1170, 30) == 37 && OrgDraftScrap(150, 1400, 1170, 30) == 37, "far over: the difference is limited to 3/4 of the host's figure (113)");
+    CHECK(OrgDraftScrap(150, 1270, 1170, 30) == 100, "100 over the reference: 50 less (1 scrap per 2 points)");
+    CHECK(OrgDraftScrap(150, 1070, 1170, 30) == 200, "100 under: 50 more");
+    CHECK(OrgDraftScrap(150, 1271, 1170, 30) == 100 && OrgDraftScrap(150, 1069, 1170, 30) == 200, "half points round towards the reference");
+    CHECK(OrgDraftScrap(150, 7485, 1170, 30) == 37 && OrgDraftScrap(150, 1400, 1170, 30) == 37 && OrgDraftScrap(150, 1390, 1170, 30) == 40, "far over: the difference is limited to 3/4 of the host's figure (113)");
     CHECK(OrgDraftScrap(150, 700, 1170, 30) == 263, "far under: at most 3/4 more");
     CHECK(OrgDraftScrap(40, 1400, 1170, 30) == 30, "the floor still holds");
     {
@@ -151,6 +152,14 @@ static void TestShipValue()
     m.systems = { sys("cloaking", 170, 1, 3, { 30, 9999 }) };
     ShipValue mv = ComputeShipValue(m);
     CHECK(mv.crew == 45 + 2 * SHIP_VALUE_PRICE_CAP && mv.systems == 170 + 30 + SHIP_VALUE_PRICE_CAP && mv.capped == 3, "marker prices are capped (and counted)");
+    // Augments for a run, not a fight, count 0; combat ones count; a few weak starts get a little off.
+    CHECK(!ShipValueAugmentCounts("SCRAP_COLLECTOR") && !ShipValueAugmentCounts("CRATE_SCRAP_HUGE") && !ShipValueAugmentCounts("ADV_SCANNERS"), "run augments do not count");
+    CHECK(ShipValueAugmentCounts("LOCKED_ENERGY_SHIELD") && ShipValueAugmentCounts("EX_AUTO_COOLDOWN") && ShipValueAugmentCounts(""), "fight augments count");
+    CHECK(ShipValueCorrection("ELITE_SHIP_REBEL_2") == -150 && ShipValueCorrection("PLAYER_SHIP_CULTIVATOR_3") == -100 && ShipValueCorrection("PLAYER_SHIP_KESTREL") == 0, "the correction table");
+    ShipValue cv; cv.weapons = 120; cv.correction = -150;
+    CHECK(cv.Total() == 0, "a correction never makes a value negative");
+    cv.weapons = 500;
+    CHECK(cv.Total() == 350, "the correction is part of the total");
 }
 
 static HelloInfo MakeHello(uint64_t data = 0xABCDEF)

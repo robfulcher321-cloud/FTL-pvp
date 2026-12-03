@@ -177,7 +177,7 @@ int32_t OrgDraftScrap(int32_t setting, int32_t shipValue, int32_t reference, int
     // Never by more than three quarters of the host's figure either way: a value far out (forty crew, a
     // flagship) can neither empty nor flood the shop.
     long long limit = ((long long)setting * 3 + 2) / 4;
-    long long diff = std::max(-limit, std::min(limit, (long long)shipValue - reference));
+    long long diff = std::max(-limit, std::min(limit, ((long long)shipValue - reference) / ORG_VALUE_PER_SCRAP));
     return (int32_t)std::max<long long>(floor, (long long)setting - diff);
 }
 
