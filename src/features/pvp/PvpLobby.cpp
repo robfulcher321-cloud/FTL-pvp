@@ -38,6 +38,7 @@
 #include "CustomStore.h"
 #include "CustomShipSelect.h"
 #include "CustomUpgrades.h"
+#include "CustomAugments.h"
 #include "ShipUnlocks.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
@@ -637,8 +638,10 @@ namespace
     }
 
     // GO for a round: the fight starts the way it always did.
+    uint32_t g_goHeard = 0; // a GO that came before this copy's shop for that round had opened (the run was still loading)
     void Go(uint32_t round, const char *who)
     {
+        if (!g_released && round != g_shopRound) { g_goHeard = round; return; }
         if (g_released || round != g_shopRound) return;
         CloseShopWindows(Gui());
         g_released = true;
@@ -656,43 +659,53 @@ namespace
         if (!IsHost() || !Active()) return;
         if (OrgMode())
         {
-            // An organised game: GO when every player who has an opponent this round is ready and checked.
+            // An organised game: GO for everybody still in it once all of them are ready and checked, or when the
+            // shop's countdown (the organiser's) reaches 0 - then whoever isn't ready fights with the ship it has.
             const pvp::OrgState &os = Org().State();
-            if (os.phase != pvp::OrgPhase::Playing || g_goRound == g_set.round) return;
-            int fighters = 0;
-            for (const pvp::OrgPairing &pr : os.round.pairings)
+            if (os.phase != pvp::OrgPhase::Playing || os.round.fighting || g_goRound == g_set.round) return;
+            bool timeUp = os.round.msLeft == 0, allReady = true;
+            int players = 0;
+            for (int id = 0; id < MAX_PLAYERS; ++id)
             {
-                if (pr.b == pvp::ORG_NOBODY) continue;
-                for (int id : { (int)pr.a, (int)pr.b })
-                {
-                    const Player &p = g_players[id];
-                    if (!p.present || p.stage != ST_SHOP || !p.ready || p.round != g_set.round || p.audit != 1) return;
-                    ++fighters;
-                }
+                const pvp::OrgPlayer &op = os.players[id];
+                if (!op.present || op.eliminated) continue;
+                ++players;
+                const Player &p = g_players[id];
+                if (!p.present || p.stage != ST_SHOP || !p.ready || p.round != g_set.round || p.audit != 1) allReady = false;
             }
-            if (!fighters) return;
+            if (!players || (!allReady && !timeUp)) return;
             uint32_t round = g_set.round;
             g_goRound = round;
             pvp::Writer w(MsgType::LobbyGo);
             w.U32(round).U8((uint8_t)os.round.pairings.size());
             std::string text;
+            std::vector<std::pair<int, int32_t>> scrapLeft;
             for (const pvp::OrgPairing &pr : os.round.pairings)
             {
                 w.U8(pr.a).U8(pr.b);
-                if (pr.b == pvp::ORG_NOBODY) continue;
-                text += (text.empty() ? "" : ", ") + std::to_string(pr.a) + " v " + std::to_string(pr.b);
-                for (int id : { (int)pr.a, (int)pr.b })
+                text += (text.empty() ? "" : ", ") + std::to_string(pr.a) + (pr.b == pvp::ORG_NOBODY ? std::string(" v AI") : " v " + std::to_string(pr.b));
+            }
+            for (int id = 0; id < MAX_PLAYERS; ++id)
+            {
+                const pvp::OrgPlayer &op = os.players[id];
+                if (!op.present || op.eliminated) continue;
+                const Player &p = g_players[id];
+                bool checked = p.present && p.round == g_set.round && p.audit == 1 && p.hasNow;
+                // The ship the organiser accepted: the next round puts it back, others inspect it. One that was not
+                // checked (time up while refused or still loading) keeps the loadout it had and its scrap.
+                if (checked)
                 {
-                    const Player &p = g_players[id];
-                    Note("host: player " + std::to_string(id) + " '" + ShownName(id) + "' spent " + std::to_string(p.spent) + " of " + std::to_string(BudgetOf(id)) + " (accounted " + std::to_string(p.accounted) + "); final ship: " + p.now.Text());
-                    // The ship the organiser accepted: what the reset between fights and inspecting a player will use.
                     std::string key = p.now.Key();
                     Org().SetLoadout(id, std::vector<uint8_t>(key.begin(), key.end()));
                 }
+                scrapLeft.push_back(std::make_pair(id, checked ? BudgetOf(id) - p.spent : BudgetOf(id)));
+                Note("host: player " + std::to_string(id) + " '" + ShownName(id) + "' " + (checked ? "spent " + std::to_string(p.spent) + " of " + std::to_string(BudgetOf(id)) + "; final ship: " + p.now.Text()
+                                                                                                    : std::string("was not checked when the time ran out: keeps its scrap and last loadout")));
             }
             HostSend(-1, w.Data());
-            Note("host: everybody ready and checked - GO for round " + std::to_string(round) + " (" + text + ")");
-            if (OtherId() >= 0) Go(round, "host");
+            Note(std::string("host: ") + (allReady ? "everybody ready and checked" : "the shop's time is up") + " - GO for round " + std::to_string(round) + " (" + text + ")");
+            Org().FightsStarted(scrapLeft);
+            if (!Org().Me().eliminated) Go(round, "host");
             HostSendAll(true);
             return;
         }
@@ -807,12 +820,86 @@ namespace
         return custom;
     }
 
+    // An organised game's later rounds: every round is a new run of the drafted ship, so the ship the organiser
+    // accepted at the last GO is put back on it - systems and levels, reactor, weapons, drones, the hold,
+    // augments, crew - with the missiles and drone parts it had left after its fight (no free refill: Robert,
+    // 2026-12-03). Hull, system damage and crew health are new: the reset between fights.
+    void RestoreShip(CommandGui *gui, ShipManager *me)
+    {
+        const pvp::OrgPlayer &op = Org().Me();
+        if (op.loadout.empty()) return;
+        std::vector<uint8_t> bytes(op.loadout.begin(), op.loadout.end());
+        bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer); // (the Key() form starts with a message type)
+        pvp::Reader r(bytes);
+        r.U8();
+        Snapshot want;
+        want.Read(r);
+        if (!r.Ok()) { Note("restore: the organiser's loadout for us is unreadable - the ship stays as the blueprint has it"); return; }
+        BlueprintManager *bm = G_->GetBlueprints();
+        std::string log = "restore: round " + std::to_string(g_shopRound % 1000u) + ":";
+        // Systems and their levels.
+        bool added = false;
+        for (const auto &sl : want.systems)
+        {
+            int type = sl.first, level = sl.second;
+            if (!me->HasSystem(type))
+            {
+                int room = me->AddSystem(type);
+                added = true;
+                log += " +system " + std::to_string(type) + (me->HasSystem(type) ? "" : " (FAILED, room " + std::to_string(room) + ")");
+            }
+            ShipSystem *sys = me->GetSystem(type);
+            if (sys && level > sys->healthState.second && level <= 16) sys->UpgradeSystem(level - sys->healthState.second);
+        }
+        if (added) gui->sysControl.CreateSystemBoxes();
+        if (PowerManager *pm = PowerManager::GetPowerManager(0)) if (want.reactor > pm->currentPower.second) pm->currentPower.second = want.reactor;
+        // Weapons and drones by slot.
+        if (me->weaponSystem)
+        {
+            for (int slot = (int)me->weaponSystem->weapons.size() - 1; slot >= 0; --slot) me->weaponSystem->RemoveWeapon(slot);
+            for (size_t i = 0; i < want.weapons.size() && (int)i < me->weaponSystem->slot_count; ++i)
+                if (!want.weapons[i].empty()) if (WeaponBlueprint *bp = bm->GetWeaponBlueprint(want.weapons[i])) me->AddWeapon(bp, (int)i);
+        }
+        if (me->droneSystem)
+        {
+            for (int slot = (int)me->droneSystem->drones.size() - 1; slot >= 0; --slot) me->RemoveDrone(slot);
+            for (size_t i = 0; i < want.drones.size() && (int)i < me->droneSystem->slot_count; ++i)
+                if (!want.drones[i].empty()) if (DroneBlueprint *bp = bm->GetDroneBlueprint(want.drones[i])) me->AddDrone(bp, (int)i);
+        }
+        std::vector<std::string> hold = gui->equipScreen.GetCargoHold();
+        for (const std::string &c : want.cargo)
+        {
+            auto it = std::find(hold.begin(), hold.end(), c);
+            if (it != hold.end()) { hold.erase(it); continue; }
+            gui->equipScreen.AddToCargo(c);
+        }
+        // Augments.
+        if (ShipInfo *info = G_->GetShipInfo(0))
+            if (info->augList != want.augments) { info->augList = want.augments; CustomAugmentManager::GetInstance()->UpdateAugments(0); }
+        // Crew: those bought in earlier shops are added (the blueprint's own are there already).
+        std::map<std::string, int> have;
+        for (CrewMember *c : me->vCrewList) if (c && c->iShipId == 0 && !c->IsDrone() && !c->bDead) ++have[c->species];
+        int crewAdded = 0;
+        for (const std::string &race : want.crew)
+        {
+            if (have[race] > 0) { --have[race]; continue; }
+            if (me->AddCrewMemberFromString("", race, false, -1, true, std::rand() % 2 == 0)) ++crewAdded;
+        }
+        // What the last fight left of missiles and drone parts.
+        int missiles = op.missiles >= 0 ? op.missiles : want.missiles, parts = op.droneParts >= 0 ? op.droneParts : want.droneParts;
+        if (missiles != me->GetMissileCount()) me->ModifyMissileCount(missiles - me->GetMissileCount());
+        if (parts != me->GetDroneCount()) me->ModifyDroneCount(parts - me->GetDroneCount());
+        Snapshot now = TakeSnapshot(me, gui);
+        Note(log + " " + std::to_string(crewAdded) + " crew added; missiles " + std::to_string(missiles) + ", drone parts " + std::to_string(parts) + " (after the last fight); the ship is now: " + now.Text());
+    }
+
     void ShopBegin(CommandGui *gui, ShipManager *me)
     {
         g_shopPending = false;
         g_shopOpen = true;
         g_shopRound = g_set.round;
         g_ready = false;
+        if (OrgMode() && g_shopRound % 1000u > 1u) RestoreShip(gui, me);
         // The host's scrap figure, for both.
         int was = me->currentScrap;
         me->ModifyScrapCount(g_set.scrap - was, false);
@@ -951,9 +1038,33 @@ namespace
         Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
         CSurface::GL_SetColor(text);
         const bool upgradeOnly = UpgradeOnly(g_shopRound);
-        freetype::easy_print(13, (float)(x + 10), (float)(y + 8), (upgradeOnly ? "UPGRADES  -  round " : "PVP SHOP  -  round ") + std::to_string(g_shopRound % 1000u));
-        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
-        freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
+        if (OrgMode())
+        {
+            // An organised game: the round, what comes, meta HP, the shop's countdown.
+            const pvp::OrgState &os = Org().State();
+            const pvp::OrgPlayer &om = Org().Me();
+            std::string title = (upgradeOnly ? "UPGRADES  -  round " : "SHOP  -  round ") + std::to_string(os.round.number) + " of " + std::to_string(os.set.rounds);
+            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), title);
+            if (os.round.msLeft >= 0 && !os.round.fighting)
+            {
+                int secs = (os.round.msLeft + 999) / 1000;
+                CSurface::GL_SetColor(secs <= 10 ? bad : text);
+                freetype::easy_print(13, (float)(x + w - 60), (float)(y + 8), std::to_string(secs) + " s");
+                CSurface::GL_SetColor(text);
+            }
+            std::string next = os.round.kind == pvp::OrgRoundKind::Tournament ? "Next: the tournament (no meta HP lost)"
+                             : OtherId() < 0 ? "Next: a fight against an AI ship"
+                             : "Next: you against " + ShownName(OtherId());
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, next);
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, "Meta HP " + std::to_string(om.metaHp) + "   Wins " + std::to_string(om.wins) + "   Losses " + std::to_string(om.losses) +
+                                             (om.lastIncome > 0 ? "   (+" + std::to_string(om.lastIncome) + " scrap last round)" : std::string()));
+        }
+        else
+        {
+            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), (upgradeOnly ? "UPGRADES  -  round " : "PVP SHOP  -  round ") + std::to_string(g_shopRound % 1000u));
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
+            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
+        }
         if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "The host refused this ship: " + me.auditWhy); }
         else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
         else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
@@ -1282,8 +1393,8 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame, int from)
     {
         uint32_t round = r.U32();
         if (!r.Ok() || IsHost()) return true;
-        if (OrgMode() && OtherId() < 0) return true; // (no opponent this round: nothing starts for us)
-        Go(round, "guest");
+        if (OrgMode() && Org().Me().eliminated) return true; // (out of the game: a spectator)
+        Go(round, "guest"); // (no opponent this round: an AI fight - PvpArena.cpp puts the AI ship up)
         return true;
     }
     return false;
@@ -1327,6 +1438,12 @@ void PvpLobbyTick()
             // Once the start beacon's text is gone (PvpArenaTick closes it) and the stock for this round is here.
             bool haveStock = g_stock[MyId()].have && g_stock[MyId()].round == g_set.round && (IsHost() || g_haveSettings) && (!OrgMode() || g_set.round == OrgRoundNo());
             if (pvp::NowMs() - g_runStartedAt > 700 && !gui->choiceBox.bOpen && haveStock) ShopBegin(gui, ship);
+        }
+        else if (g_shopOpen && OrgMode() && g_goHeard == g_shopRound)
+        {
+            // GO came while this run was still loading (the shop's time ran out): straight into the fight.
+            g_goHeard = 0;
+            Go(g_shopRound, "late");
         }
         else if (g_shopOpen)
         {

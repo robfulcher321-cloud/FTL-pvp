@@ -20,9 +20,17 @@
 
 namespace
 {
-    enum class ArenaState { Inactive, WaitingForOpponent, Fighting };
+    // AiFight (organised games, stage 4): this player's round is against an ordinary Multiverse enemy, on this
+    // copy alone - FTL's own enemy, drawn and flown the normal way (upright in the enemy window, its AI on). Of
+    // the arena only the closed jump map and the skipped event text apply to it.
+    enum class ArenaState { Inactive, WaitingForOpponent, Fighting, AiFight };
 
     ArenaState g_state = ArenaState::Inactive;
+    // A fight between two players (or waiting for one): everything below that changes how the opponent's ship
+    // is drawn, flown or paused applies only then, never to an AI fight.
+    bool ArenaPvp() { return g_state == ArenaState::WaitingForOpponent || g_state == ArenaState::Fighting; }
+    std::string g_aiShip;      // the AI fight's enemy blueprint
+    uint64_t g_aiSince = 0;
     std::string g_myShip;
     std::string g_spawnedShip;
     // The opponent's arena entry (their Nth "start a run") we last fought.
@@ -72,6 +80,7 @@ namespace
         if (G_->GetCApp() && G_->GetCApp()->gui) G_->GetCApp()->gui->combatControl.boss_visual = false;
         g_myShip.clear();
         g_spawnedShip.clear();
+        g_aiShip.clear();
         g_problem.clear();
         g_skippedStartBox = false;
         g_boxSize = Point(0, 0);
@@ -151,7 +160,61 @@ namespace
     }
 }
 
+namespace
+{
+    // The AI fight's enemy: an ordinary Multiverse ship of a faction one meets in a run, made by FTL's own ship
+    // generator for the sector level the organiser gives the round (0 - 7: weak early, slowly harder). Elite
+    // lists from level 5. No surrender, no escape: it fights to the end.
+    bool SpawnAi(WorldManager *world, int level, uint32_t seed)
+    {
+        static const char *const normal[] = {
+            "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_REBEL_FIGHT", "LIST_SHIPS_AUTO_FIGHT", "LIST_SHIPS_MANTIS_FIGHT", "LIST_SHIPS_SLUG_FIGHT",
+            "LIST_SHIPS_ZOLTAN_FIGHT", "LIST_SHIPS_LANIUS_FIGHT", "LIST_SHIPS_ENGI_FIGHT", "LIST_SHIPS_ROCK_FIGHT", "LIST_SHIPS_CRYSTAL_FIGHT",
+        };
+        static const char *const elite[] = {
+            "LIST_SHIPS_REBEL_ELITE_FIGHT", "LIST_SHIPS_ZOLTAN_ELITE_FIGHT", "LIST_SHIPS_ENGI_ELITE_FIGHT", "LIST_SHIPS_SLUG_ELITE_FIGHT",
+            "LIST_SHIPS_LANIUS_ELITE_FIGHT", "LIST_SHIPS_ROCK_ELITE_FIGHT", "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_MANTIS_FIGHT",
+        };
+        level = std::max(0, std::min(7, level));
+        BlueprintManager *bm = G_->GetBlueprints();
+        std::vector<std::string> lists;
+        for (const char *n : normal) if (!bm->GetBlueprintList(n).empty()) lists.push_back(n);
+        if (level >= 5)
+        {
+            std::vector<std::string> e;
+            for (const char *n : elite) if (!bm->GetBlueprintList(n).empty()) e.push_back(n);
+            if (!e.empty()) lists = e;
+        }
+        ShipEvent evt = G_->GetEventGenerator()->GetShipEvent("PVP_ARENA_OPPONENT");
+        evt.present = true;
+        evt.hostile = true;
+        evt.name = "PVP_AI_OPPONENT";
+        evt.blueprint = "";
+        evt.blueprintList.clear();
+        evt.auto_blueprint = lists.empty() ? std::string("PIRATE") : lists[seed % lists.size()];
+        evt.surrender = "";
+        evt.escape = "";
+        evt.gotaway = "";
+        evt.shipSeed = (int)(seed & 0x7fffffff);
+        // FTL's ship generator builds an enemy for the run's sector level: the round's level, for this one ship.
+        int was = world->starMap.worldLevel;
+        world->starMap.worldLevel = level;
+        CompleteShip *enemy = world->CreateShip(&evt, false);
+        world->starMap.worldLevel = was;
+        if (!enemy || !enemy->shipManager)
+        {
+            PvpGetSession().Note("arena: AI fight - CreateShip returned nothing for " + evt.auto_blueprint);
+            return false;
+        }
+        g_aiShip = enemy->shipManager->myBlueprint.blueprintName;
+        PvpGetSession().Note("arena: AI fight - " + g_aiShip + " from " + evt.auto_blueprint + " at sector level " + std::to_string(level) + " (" + std::to_string(enemy->shipManager->ship.hullIntegrity.second) + " hull)");
+        return true;
+    }
+}
+
 bool PvpArenaFighting() { return g_state == ArenaState::Fighting; }
+bool PvpArenaAiFighting() { return g_state == ArenaState::AiFight; }
+uint64_t PvpArenaFightSince() { return g_state == ArenaState::AiFight ? g_aiSince : 0; }
 
 HOOK_METHOD(EventGenerator, GetImageFromList, (const std::string &listName) -> std::string)
 {
@@ -209,6 +272,13 @@ std::string PvpArenaStatus()
         if (them && them->bDestroyed && !(me && me->bDestroyed)) return "Arena: VICTORY - opponent destroyed (Esc > Hangar for a rematch)";
         if (me && me->bDestroyed) return "Arena: defeated";
         return "Arena: vs " + g_spawnedShip;
+    }
+    case ArenaState::AiFight:
+    {
+        ShipManager *me = G_->GetShipManager(0), *them = G_->GetShipManager(1);
+        if (me && me->bDestroyed) return "AI fight: defeated";
+        if (!them || them->bDestroyed) return "AI fight: VICTORY";
+        return "AI fight: vs " + g_aiShip;
     }
     }
     return std::string();
@@ -309,6 +379,26 @@ void PvpArenaTick()
     }
     if (g_state != ArenaState::WaitingForOpponent) return;
     if (PvpLobbyShopping()) return; // still in the shop: nobody is put up before GO
+
+    // An organised round without an opponent for us: an AI fight on this copy.
+    if (PvpOrg().InGame() && PvpOrg().State().phase == pvp::OrgPhase::Playing && PvpOrg().State().round.fighting)
+    {
+        const pvp::OrgState &os = PvpOrg().State();
+        const pvp::OrgPairing *pair = os.PairingOf(PvpOrg().MyId());
+        if (pair && pair->b == pvp::ORG_NOBODY && !PvpOrg().Me().eliminated)
+        {
+            if (world->playerShip->enemyShip) return;
+            uint32_t seed = os.gameId * 2654435761u + os.round.number * 7919u + (uint32_t)PvpOrg().MyId() * 104729u;
+            if (SpawnAi(world, os.round.aiLevel, seed))
+            {
+                g_state = ArenaState::AiFight;
+                g_aiSince = pvp::NowMs();
+                if (CommandGui *g = world->commandGui) if (g->shipScreens.bOpen) g->shipScreens.Close();
+            }
+            else g_problem = "could not put up an AI ship (see pvp_netlog.txt)";
+            return;
+        }
+    }
 
     pvp::Session &session = PvpGetSession();
     const std::string &opponentShip = session.OpponentArenaShip();
@@ -545,7 +635,7 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
 // Enemy window size while the arena opponent is shown (see above).
 static bool ArenaBoxActive(CombatControl *cc)
 {
-    return g_state != ArenaState::Inactive && g_boxSize.x > 0 && cc->currentTarget && IsArenaOpponent(cc->currentTarget);
+    return ArenaPvp() && g_boxSize.x > 0 && cc->currentTarget && IsArenaOpponent(cc->currentTarget);
 }
 
 HOOK_METHOD(CombatControl, GetHostileBoxSize, () -> Point)
@@ -955,7 +1045,7 @@ static bool g_ourPauseCall = false;
 
 static bool ArenaBlocksPause(CommandGui *gui)
 {
-    return g_state != ArenaState::Inactive && gui && !gui->choiceBox.bOpen;
+    return ArenaPvp() && gui && !gui->choiceBox.bOpen;
 }
 
 // The one pause an arena fight has: both games stop while the connection is
@@ -974,7 +1064,7 @@ HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::SetPaused -> Begin (PvpArena.cpp)\n")
     if (g_ourPauseCall) { super(val, isAutoPause); return; }
-    if (g_linkPause && g_state != ArenaState::Inactive) return; // held until the line is back
+    if (g_linkPause && ArenaPvp()) return; // held until the line is back
     if (val && ArenaBlocksPause(this)) return;
     super(val, isAutoPause);
 }
@@ -982,7 +1072,7 @@ HOOK_METHOD(CommandGui, SetPaused, (bool val, bool isAutoPause) -> void)
 HOOK_METHOD(CommandGui, IsPaused, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> CommandGui::IsPaused -> Begin (PvpArena.cpp)\n")
-    if (g_linkPause && g_state != ArenaState::Inactive) { super(); return true; }
+    if (g_linkPause && ArenaPvp()) { super(); return true; }
     if (ArenaBlocksPause(this)) return false;
     return super();
 }
@@ -1014,7 +1104,7 @@ HOOK_METHOD_PRIORITY(StarMap, Open, -10000, () -> void)
 HOOK_METHOD_PRIORITY(ShipSystem, OnRenderFloor, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
+    if (!ArenaPvp() || _shipObj.iShipId != 1) return super();
     _shipObj.iShipId = 0;
     super();
     _shipObj.iShipId = 1;
@@ -1023,7 +1113,7 @@ HOOK_METHOD_PRIORITY(ShipSystem, OnRenderFloor, -1000, () -> void)
 HOOK_METHOD_PRIORITY(CloakingSystem, OnRenderFloor, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CloakingSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
+    if (!ArenaPvp() || _shipObj.iShipId != 1) return super();
     _shipObj.iShipId = 0;
     super();
     _shipObj.iShipId = 1;
@@ -1038,7 +1128,7 @@ HOOK_METHOD_PRIORITY(CloakingSystem, OnRenderFloor, -1000, () -> void)
 HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> Room::OnRenderSystem -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Inactive || _shipObject.iShipId != 1) return super(glowLevel);
+    if (!ArenaPvp() || _shipObject.iShipId != 1) return super(glowLevel);
     ShipManager *ship = G_->GetShipManager(1);
     ShipSystem *sys = ship ? ship->GetSystemInRoom(iRoomId) : nullptr;
     if (!sys || !sys->interiorImage) return super(glowLevel);
@@ -1068,7 +1158,7 @@ HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
 HOOK_METHOD_PRIORITY(ShipManager, GetShieldShape, -1000, () -> Globals::Ellipse)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::GetShieldShape -> Begin (PvpArena.cpp)\n")
-    if (g_state == ArenaState::Inactive || !shieldSystem) return super();
+    if (!ArenaPvp() || !shieldSystem) return super();
     return shieldSystem->baseShield;
 }
 
@@ -1080,7 +1170,7 @@ namespace
 {
     void ArenaFixDroneDestination(SpaceDrone *d)
     {
-        if (g_state == ArenaState::Inactive || !d || !d->movementTarget) return;
+        if (!ArenaPvp() || !d || !d->movementTarget) return;
         ShipManager *ship = (d->currentSpace == 0 || d->currentSpace == 1) ? G_->GetShipManager(d->currentSpace) : nullptr;
         if (!ship || !ship->shieldSystem || d->movementTarget != &ship->_targetable) return;
         Globals::Ellipse used = d->movementTarget->GetShieldShape();

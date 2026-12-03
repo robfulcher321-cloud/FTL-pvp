@@ -191,16 +191,39 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    own budget. The table: `pvp/ship_values.csv`.
    Since 2026-12-03: 1 scrap per 2 points of value, run-only augments count 0,
    and a small correction table for ships that start weak (see "Ship value").
-4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
-   → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
-   its players); results reported; ship reset between fights; meta HP,
-   elimination, scrap with win / streak bonuses.
+4. **Round loop** - BUILT (0.15, organiser protocol 3):
+   - rounds alternate: AI (1, 3, 5 ...), players (2, 6 ...), the tournament every
+     4th (4, 8 ...: until stage 6 its fights run like a player round, at the same
+     time, without meta-HP damage);
+   - each round: every player's run starts with its drafted ship, the ship it
+     ended the last shop with is put back on it (systems and levels, reactor,
+     weapons, drones, hold, augments, crew) with the missiles and drone parts
+     its last fight left; the shop's countdown (50 s, the organiser's clock);
+     GO when everybody is READY and checked or the time is up;
+   - AI fights: an ordinary Multiverse enemy (pirate, rebel, auto, mantis, slug,
+     zoltan, lanius, engi, rock, crystal; elite lists from level 5) made by
+     FTL's own generator at the round's sector level, 0 - 7 over the game
+     (`OrgAiLevel`: 0, 1, 4, 7 for four AI rounds), drawn and flown the normal
+     way; won by destroying it or its crew;
+   - the fight limit (5 min): then the ship with more hull in % wins; the
+     organiser settles a fight nobody reported 30 s after it;
+   - after every fight: scrap 40, +20 a win, +10 / +20 / +30 for a streak of
+     2 / 3 / 4+ (win or loss streak); a loss costs meta HP (AI: 8 + 2 x round,
+     players: 15 + 3 x round, the tournament: 0); at 0 a player is out and
+     watches; the game ends when one player is left or the rounds are played:
+     the winner and everybody's place on every copy, BACK TO LOBBY for a rematch;
+   - a strip at the top of the screen in a fight (round, clock, fights done),
+     the round table in the menu (meta HP, W / L, scrap, how each fight stands);
+   - test interface: `org_loop` plays a whole game with every running copy.
+   - Not built yet: rerolling the shop; inspecting another player's ship;
+     settings for the shop / fight time and meta HP in the lobby (defaults;
+     the test interface sets them).
 5. **Spectating**: watch any running fight (read-only frame stream), switch
    between fights.
 6. **Mini tournament** every 4th round: sequential fights everyone watches,
    scrap betting before each, no meta-HP damage.
-7. **End of game**: last player standing wins, scoreboard, back to the lobby
-   for a rematch.
+7. **End of game** - BUILT with stage 4: last player standing (or the most
+   meta HP after the last round) wins, places, back to the lobby for a rematch.
 8. **Later**:
    - Steam / server game list;
    - interest on saved scrap;

@@ -3,6 +3,7 @@
 #include "PvpOrganiser.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -41,6 +42,7 @@ const char *OrgPhaseName(OrgPhase p)
     case OrgPhase::Draft: return "draft";
     case OrgPhase::Playing: return "playing";
     case OrgPhase::Results: return "results";
+    case OrgPhase::Over: return "over";
     }
     return "?";
 }
@@ -71,7 +73,8 @@ void OrgWriteState(Writer &w, const OrgState &s)
 {
     w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
     w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
-    w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8((uint8_t)s.round.pairings.size());
+    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U8(s.winner);
+    w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8(s.round.fighting ? 1 : 0).U8(s.round.aiLevel).U8((uint8_t)s.round.pairings.size());
     for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0);
     uint8_t mask = 0;
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (s.players[i].present) mask |= (uint8_t)(1u << i);
@@ -85,6 +88,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
         for (const OrgOffer &o : p.offers) w.Str(o.ship).Str(o.name).I32(o.value);
         w.U8((uint8_t)p.pick).Str(p.ship).I32(p.shipValue).I32(p.scrap);
         w.I32(p.metaHp).U16(p.wins).U16(p.losses).U16(p.winStreak).U16(p.lossStreak).U32(p.shopSeed).U16(p.rerolls);
+        w.U8(p.place).I32(p.missiles).I32(p.droneParts).I32(p.lastDamage).I32(p.lastIncome);
         WriteBytes(w, p.loadout);
     }
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
@@ -96,7 +100,8 @@ bool OrgReadState(Reader &r, OrgState &s)
     s = OrgState();
     s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
     s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.draftReference = r.I32(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
-    s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32();
+    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.winner = r.U8();
+    s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32(); s.round.fighting = r.U8() != 0; s.round.aiLevel = r.U8();
     int n = r.U8();
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
     {
@@ -117,6 +122,7 @@ bool OrgReadState(Reader &r, OrgState &s)
         for (int k = 0; k < offers && r.Ok() && k < 8; ++k) { OrgOffer o; o.ship = r.Str(); o.name = r.Str(); o.value = r.I32(); p.offers.push_back(o); }
         p.pick = (int8_t)r.U8(); p.ship = r.Str(); p.shipValue = r.I32(); p.scrap = r.I32();
         p.metaHp = r.I32(); p.wins = r.U16(); p.losses = r.U16(); p.winStreak = r.U16(); p.lossStreak = r.U16(); p.shopSeed = r.U32(); p.rerolls = r.U16();
+        p.place = r.U8(); p.missiles = r.I32(); p.droneParts = r.I32(); p.lastDamage = r.I32(); p.lastIncome = r.I32();
         std::string lo = r.Str();
         p.loadout.assign(lo.begin(), lo.end());
     }
@@ -189,6 +195,61 @@ int32_t OrgDraftReference(const std::vector<OrgOffer> &pool)
     std::sort(v.begin(), v.end());
     size_t n = v.size();
     return n % 2 ? v[n / 2] : (int32_t)(((long long)v[n / 2 - 1] + v[n / 2] + 1) / 2);
+}
+
+OrgRoundKind OrgKindOfRound(uint32_t round, const OrgSettings &set)
+{
+    if (set.tournamentEvery > 1 && round > 1 && round % set.tournamentEvery == 0) return OrgRoundKind::Tournament;
+    return round % 2 == 1 ? OrgRoundKind::AI : OrgRoundKind::PvP;
+}
+
+int32_t OrgLossDamage(uint32_t round, OrgRoundKind kind)
+{
+    if (kind == OrgRoundKind::Tournament || kind == OrgRoundKind::Shop) return 0;
+    if (kind == OrgRoundKind::AI) return 8 + 2 * (int32_t)std::min<uint32_t>(round, 40);
+    return 15 + 3 * (int32_t)std::min<uint32_t>(round, 40);
+}
+
+int32_t OrgIncome(const OrgSettings &set, bool won, int winStreak, int lossStreak)
+{
+    int streak = won ? winStreak : lossStreak;
+    int bonus = streak >= 2 ? 10 * std::min(3, streak - 1) : 0;
+    return std::max(0, set.incomeBase) + (won ? std::max(0, set.incomeWin) : 0) + bonus;
+}
+
+int OrgAiRounds(int rounds, const OrgSettings &set)
+{
+    int n = 0;
+    for (int r = 1; r <= rounds; ++r) if (OrgKindOfRound((uint32_t)r, set) == OrgRoundKind::AI) ++n;
+    return n;
+}
+
+int OrgAiLevel(int k, int total)
+{
+    if (total <= 1 || k <= 1) return 0;
+    // Slowly at first: (k - 1) / (total - 1) to the power 1.5, times 7.
+    double x = (double)(std::min(k, total) - 1) / (double)(total - 1);
+    int level = (int)(7.0 * x * std::sqrt(x) + 0.5);
+    return std::max(0, std::min(7, level));
+}
+
+std::vector<int> OrgStandings(const OrgState &s)
+{
+    std::vector<int> alive, out;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (s.players[i].present && !s.players[i].eliminated) alive.push_back(i);
+    std::stable_sort(alive.begin(), alive.end(), [&s](int a, int b) {
+        const OrgPlayer &x = s.players[a], &y = s.players[b];
+        if (x.metaHp != y.metaHp) return x.metaHp > y.metaHp;
+        if (x.wins != y.wins) return x.wins > y.wins;
+        return x.losses < y.losses;
+    });
+    out = alive;
+    std::vector<int> gone;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (s.players[i].present && s.players[i].eliminated) gone.push_back(i);
+    // The place an eliminated player was given (the last one out has the best place of them).
+    std::stable_sort(gone.begin(), gone.end(), [&s](int a, int b) { return s.players[a].place < s.players[b].place; });
+    out.insert(out.end(), gone.begin(), gone.end());
+    return out;
 }
 
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &idsIn, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed)
@@ -533,6 +594,7 @@ void Organiser::HostDrop(Peer &p, const std::string &why)
         // In a round its fight has a link of its own; it keeps its place and can come back.
         Log("player " + std::to_string(p.id) + " '" + pl.name + "' lost its line to the organiser (" + why + ") - its place is kept");
         pl.connected = false;
+        Changed();
     }
     p.id = -1;
     Changed();
@@ -580,16 +642,34 @@ void Organiser::HostBeginRound()
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
         if (state.players[i].present && !state.players[i].eliminated) ids.push_back(i);
     state.round.number += 1;
-    state.round.kind = OrgRoundKind::PvP;
-    state.round.msLeft = -1;
-    state.round.pairings = OrgMakePairings(ids, state.met, seed + state.round.number * 7919u);
+    state.round.kind = OrgKindOfRound(state.round.number, state.set);
+    state.round.fighting = false;
+    state.round.aiLevel = 0;
     std::string text;
-    for (OrgPairing &p : state.round.pairings)
+    if (state.round.kind == OrgRoundKind::AI)
     {
-        if (p.b == ORG_NOBODY) { text += (text.empty() ? "" : "; ") + std::string("player ") + std::to_string(p.a) + " has no opponent"; continue; }
-        ++state.met[p.a][p.b]; ++state.met[p.b][p.a];
-        p.hostAddr = p.host == 0 ? std::string() : state.players[p.host].address;
-        text += (text.empty() ? "" : "; ") + std::to_string(p.a) + " v " + std::to_string(p.b) + " (player " + std::to_string(p.host) + " hosts the fight)";
+        // Everybody against an AI ship of its own, on its own copy: no fight link.
+        state.round.pairings.clear();
+        for (int id : ids) { OrgPairing p; p.a = (uint8_t)id; p.host = (uint8_t)id; state.round.pairings.push_back(p); }
+        int k = 0;
+        for (uint32_t r = 1; r <= state.round.number; ++r) if (OrgKindOfRound(r, state.set) == OrgRoundKind::AI) ++k;
+        state.round.aiLevel = (uint8_t)OrgAiLevel(k, OrgAiRounds(state.set.rounds, state.set));
+        text = "everybody against the AI (sector level " + std::to_string(state.round.aiLevel) + ")";
+    }
+    else
+    {
+        state.round.pairings = OrgMakePairings(ids, state.met, seed + state.round.number * 7919u);
+        for (OrgPairing &p : state.round.pairings)
+        {
+            if (p.b == ORG_NOBODY) { text += (text.empty() ? "" : "; ") + std::string("player ") + std::to_string(p.a) + " has no opponent: an AI fight"; continue; }
+            ++state.met[p.a][p.b]; ++state.met[p.b][p.a];
+            p.hostAddr = p.host == 0 ? std::string() : state.players[p.host].address;
+            text += (text.empty() ? "" : "; ") + std::to_string(p.a) + " v " + std::to_string(p.b) + " (player " + std::to_string(p.host) + " hosts the fight)";
+        }
+        // (an AI fight for a player without an opponent is at the level of the AI round before)
+        int k = 0;
+        for (uint32_t r = 1; r <= state.round.number; ++r) if (OrgKindOfRound(r, state.set) == OrgRoundKind::AI) ++k;
+        state.round.aiLevel = (uint8_t)OrgAiLevel(std::max(1, k), OrgAiRounds(state.set.rounds, state.set));
     }
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
     {
@@ -598,9 +678,130 @@ void Organiser::HostBeginRound()
         pl.shopSeed = seed + state.round.number * 104729u + (uint32_t)i * 15485863u;
         pl.rerolls = 0;
     }
+    // The shop phase: shopSeconds to buy (the first round: to upgrade), then GO.
+    state.round.msLeft = (int32_t)state.set.shopSeconds * 1000;
+    phaseEndsAt = NowMs() + (uint64_t)state.round.msLeft;
     state.phase = OrgPhase::Playing;
-    Log("round " + std::to_string(state.round.number) + ": " + text);
+    static const char *kinds[4] = { "PvP", "AI", "shop", "tournament" };
+    Log("round " + std::to_string(state.round.number) + " of " + std::to_string(state.set.rounds) + " (" + kinds[(int)state.round.kind & 3] + "): " + text +
+        "; the shop closes in " + std::to_string(state.set.shopSeconds) + " s");
     Changed();
+}
+
+void Organiser::FightsStarted(const std::vector<std::pair<int, int32_t>> &scrapLeft)
+{
+    if (role != Role::Host || state.phase != OrgPhase::Playing || state.round.fighting) return;
+    std::string text;
+    for (const auto &sl : scrapLeft)
+    {
+        if (sl.first < 0 || sl.first >= ORG_MAX_PLAYERS || !state.players[sl.first].present) continue;
+        state.players[sl.first].scrap = std::max(0, sl.second);
+        text += (text.empty() ? "" : ", ") + std::to_string(sl.first) + ": " + std::to_string(sl.second);
+    }
+    state.round.fighting = true;
+    state.round.msLeft = (int32_t)state.set.fightSeconds * 1000;
+    phaseEndsAt = NowMs() + (uint64_t)state.round.msLeft;
+    Log("round " + std::to_string(state.round.number) + ": GO - the fights are on (" + std::to_string(state.set.fightSeconds) + " s limit); scrap left " + text);
+    Changed();
+}
+
+// The organiser's clock: the countdown everybody sees, and the backstop for a fight nobody reports.
+void Organiser::HostTickRound(uint64_t now)
+{
+    if (state.phase != OrgPhase::Playing) return;
+    int32_t left = phaseEndsAt > now ? (int32_t)(phaseEndsAt - now) : 0;
+    // (sent once a second: the shown countdown, not a stream)
+    if (left / 1000 != state.round.msLeft / 1000 || (left == 0) != (state.round.msLeft == 0)) { state.round.msLeft = left; Changed(); }
+    if (!state.round.fighting) return; // (GO at 0 is the shop's: PvpLobby.cpp gives it)
+    // Thirty seconds past the limit a fight nobody reported is settled here: a player whose line is down loses,
+    // otherwise nobody wins it.
+    if (now < phaseEndsAt + 30000) return;
+    bool any = false;
+    for (OrgPairing &p : state.round.pairings)
+    {
+        if (p.done) continue;
+        bool aIn = state.players[p.a].connected, bIn = p.b == ORG_NOBODY || state.players[p.b].connected;
+        uint8_t w = ORG_NOBODY;
+        if (p.b == ORG_NOBODY) w = aIn ? ORG_NOBODY : ORG_AI;
+        else if (aIn && !bIn) w = p.a;
+        else if (bIn && !aIn) w = p.b;
+        Log("round " + std::to_string(state.round.number) + ": fight of player " + std::to_string(p.a) + (p.b == ORG_NOBODY ? std::string(" against the AI") : " v " + std::to_string(p.b)) +
+            " not reported 30 s after the limit - settled: " + (w == ORG_NOBODY ? std::string("no winner") : w == ORG_AI ? std::string("the AI wins") : "player " + std::to_string(w) + " wins"));
+        p.done = true;
+        p.winner = w;
+        any = true;
+    }
+    if (any) HostEndRound();
+}
+
+void Organiser::HostEndRound()
+{
+    OrgRound &rd = state.round;
+    for (OrgPlayer &pl : state.players) { pl.lastDamage = 0; pl.lastIncome = 0; }
+    for (const OrgPairing &p : rd.pairings)
+    {
+        for (uint8_t who : { p.a, p.b })
+        {
+            if (who == ORG_NOBODY) continue;
+            OrgPlayer &pl = state.players[who];
+            if (p.winner == ORG_NOBODY) { pl.lastIncome = OrgIncome(state.set, false, 0, 0); pl.scrap += pl.lastIncome; continue; } // (no winner: base income, streaks untouched)
+            bool won = p.winner == who;
+            if (won) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
+            else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
+            pl.lastIncome = OrgIncome(state.set, won, pl.winStreak, pl.lossStreak);
+            pl.scrap += pl.lastIncome;
+            if (!won)
+            {
+                pl.lastDamage = OrgLossDamage(rd.number, rd.kind);
+                pl.metaHp -= pl.lastDamage;
+            }
+        }
+    }
+    // Elimination: everybody at 0 this round goes out together; they share the place below the players still in.
+    std::vector<int> out;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        OrgPlayer &pl = state.players[i];
+        if (pl.present && !pl.eliminated && pl.metaHp <= 0) out.push_back(i);
+    }
+    int alive = 0;
+    for (const OrgPlayer &pl : state.players) if (pl.present && !pl.eliminated) ++alive;
+    int stillIn = alive - (int)out.size();
+    for (int id : out)
+    {
+        OrgPlayer &pl = state.players[id];
+        pl.eliminated = true;
+        pl.place = (uint8_t)(stillIn + 1);
+        Log("round " + std::to_string(rd.number) + ": player " + std::to_string(id) + " '" + pl.name + "' is out of meta HP - eliminated, place " + std::to_string(pl.place));
+    }
+    std::string text;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        const OrgPlayer &pl = state.players[i];
+        if (!pl.present) continue;
+        text += (text.empty() ? "" : "; ") + std::to_string(i) + " '" + pl.name + "' HP " + std::to_string(pl.metaHp) + " (-" + std::to_string(pl.lastDamage) + "), scrap " +
+                std::to_string(pl.scrap) + " (+" + std::to_string(pl.lastIncome) + ")" + (pl.eliminated ? " OUT" : "");
+    }
+    Log("round " + std::to_string(rd.number) + " is over: " + text);
+    if (stillIn <= 1 || rd.number >= state.set.rounds)
+    {
+        std::vector<int> order = OrgStandings(state);
+        int place = 0;
+        for (int id : order)
+        {
+            ++place;
+            if (!state.players[id].eliminated) state.players[id].place = (uint8_t)place;
+        }
+        state.winner = order.empty() ? ORG_NOBODY : (uint8_t)order[0];
+        state.phase = OrgPhase::Over;
+        rd.msLeft = -1;
+        for (OrgPlayer &pl : state.players) pl.ready = false;
+        Log(std::string("the game is over") + (stillIn <= 1 ? " (one player left)" : " (all " + std::to_string(state.set.rounds) + " rounds played)") + ": " +
+            (state.winner == ORG_NOBODY ? std::string("no winner") : "player " + std::to_string(state.winner) + " '" + state.players[state.winner].name + "' wins"));
+        Changed();
+        return;
+    }
+    HostBeginRound();
 }
 
 void Organiser::HostListening(int id, uint32_t round, uint16_t fightPort)
@@ -615,36 +816,31 @@ void Organiser::HostListening(int id, uint32_t round, uint16_t fightPort)
         }
 }
 
-void Organiser::HostResult(int id, uint32_t round, uint8_t winner)
+void Organiser::HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts)
 {
     if (round != state.round.number || state.phase != OrgPhase::Playing) return;
+    if (id >= 0 && id < ORG_MAX_PLAYERS && state.players[id].present && missiles >= 0)
+    {
+        // What the reporter has left after its fight: the reset to its loadout keeps these (no free refill).
+        state.players[id].missiles = missiles;
+        state.players[id].droneParts = std::max(0, droneParts);
+    }
     for (OrgPairing &p : state.round.pairings)
     {
         if (p.a != id && p.b != id) continue;
+        bool ai = p.b == ORG_NOBODY;
         if (p.done) { if (p.winner != winner) Log("round " + std::to_string(round) + ": player " + std::to_string(id) + " reports winner " + std::to_string(winner) + ", but " + std::to_string(p.winner) + " is already recorded (the first report stands)"); return; }
-        if (winner != p.a && winner != p.b && winner != ORG_NOBODY) return;
+        if (ai ? (winner != p.a && winner != ORG_AI && winner != ORG_NOBODY) : (winner != p.a && winner != p.b && winner != ORG_NOBODY)) return;
         p.done = true;
         p.winner = winner;
-        for (uint8_t who : { p.a, p.b })
-        {
-            if (who == ORG_NOBODY || winner == ORG_NOBODY) continue;
-            OrgPlayer &pl = state.players[who];
-            if (who == winner) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
-            else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
-        }
-        Log("round " + std::to_string(round) + ": fight " + std::to_string(p.a) + " v " + std::to_string(p.b) + " - " + (winner == ORG_NOBODY ? std::string("no winner") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
-            " (reported by player " + std::to_string(id) + ")");
+        Log("round " + std::to_string(round) + ": fight " + std::to_string(p.a) + (ai ? std::string(" v AI") : " v " + std::to_string(p.b)) + " - " +
+            (winner == ORG_NOBODY ? std::string("no winner") : winner == ORG_AI ? std::string("the AI won") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
+            " (reported by player " + std::to_string(id) + (missiles >= 0 ? ", who has " + std::to_string(missiles) + " missiles and " + std::to_string(droneParts) + " drone parts left" : std::string()) + ")");
         Changed();
     }
     bool all = true;
-    for (const OrgPairing &p : state.round.pairings) if (p.b != ORG_NOBODY && !p.done) all = false;
-    if (all)
-    {
-        state.phase = OrgPhase::Results;
-        for (OrgPlayer &pl : state.players) pl.ready = false;
-        Log("round " + std::to_string(round) + " is over");
-        Changed();
-    }
+    for (const OrgPairing &p : state.round.pairings) if (!p.done) all = false;
+    if (all) HostEndRound();
 }
 
 void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
@@ -731,7 +927,8 @@ void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
     {
         uint32_t round = r.U32();
         uint8_t winner = r.U8();
-        if (r.Ok()) HostResult(p.id, round, winner);
+        int32_t missiles = r.I32(), droneParts = r.I32();
+        if (r.Ok()) HostResult(p.id, round, winner, missiles, droneParts);
         break;
     }
     case OrgMsg::Lobby:
@@ -757,6 +954,7 @@ void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
 
 void Organiser::TickHost(uint64_t now)
 {
+    HostTickRound(now);
     intptr_t s;
     std::string from;
     while (listener.Accept(s, from))
@@ -958,11 +1156,11 @@ void Organiser::ReportListening(uint32_t round, uint16_t fightPort)
     else link.SendFrame(Writer((MsgType)OrgMsg::Listening).U32(round).U16(fightPort).Data());
 }
 
-void Organiser::ReportResult(uint32_t round, uint8_t winner)
+void Organiser::ReportResult(uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts)
 {
     if (!InGame()) return;
-    if (role == Role::Host) HostResult(0, round, winner);
-    else link.SendFrame(Writer((MsgType)OrgMsg::Result).U32(round).U8(winner).Data());
+    if (role == Role::Host) HostResult(0, round, winner, missiles, droneParts);
+    else link.SendFrame(Writer((MsgType)OrgMsg::Result).U32(round).U8(winner).I32(missiles).I32(droneParts).Data());
 }
 
 void Organiser::SendLobby(const std::vector<uint8_t> &frame, int to)
@@ -1007,11 +1205,16 @@ bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
     s.scrapFloor = std::max(0, std::min(s.scrap, s.scrapFloor));
     s.draft = (uint8_t)std::min<int>(3, s.draft);
     const OrgSettings &o = state.set;
-    if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds && s.rerollCost == o.rerollCost) return true;
+    s.shopSeconds = (uint16_t)std::max(3, std::min(600, (int)s.shopSeconds));
+    s.fightSeconds = (uint16_t)std::max(10, std::min(1800, (int)s.fightSeconds));
+    s.metaHp = std::max(1, std::min(1000, s.metaHp));
+    if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds &&
+        s.rerollCost == o.rerollCost && s.fightSeconds == o.fightSeconds && s.tournamentEvery == o.tournamentEvery && s.incomeBase == o.incomeBase && s.incomeWin == o.incomeWin) return true;
     state.set = s;
     // What everybody said READY to has changed.
     for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
-    Log("settings: " + std::to_string(s.slots) + " slots, " + std::to_string(s.rounds) + " rounds, starting scrap " + std::to_string(s.scrap) + " (floor " + std::to_string(s.scrapFloor) + "), draft of " + std::to_string(s.draft));
+    Log("settings: " + std::to_string(s.slots) + " slots, " + std::to_string(s.rounds) + " rounds, starting scrap " + std::to_string(s.scrap) + " (floor " + std::to_string(s.scrapFloor) + "), draft of " + std::to_string(s.draft) +
+        ", meta HP " + std::to_string(s.metaHp) + ", shop " + std::to_string(s.shopSeconds) + " s, fight limit " + std::to_string(s.fightSeconds) + " s, tournament every " + std::to_string(s.tournamentEvery));
     Changed();
     return true;
 }
@@ -1059,9 +1262,13 @@ bool Organiser::Start(const std::vector<OrgOffer> &pool, uint32_t startSeed, std
         pl.metaHp = state.set.metaHp;
         pl.wins = pl.losses = pl.winStreak = pl.lossStreak = 0;
         pl.eliminated = false;
+        pl.place = 0;
+        pl.missiles = pl.droneParts = -1;
+        pl.lastDamage = pl.lastIncome = 0;
         pl.loadout.clear();
         pl.ready = false;
     }
+    state.winner = ORG_NOBODY;
     int per = std::min<int>(state.set.draft, (int)pool.size());
     if (per <= 0)
     {

@@ -39,9 +39,10 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 2; // 2: the draft's reference value in the settings
+static const uint16_t ORG_PROTOCOL_VERSION = 3; // 2: the draft's reference value in the settings; 3: the round loop (stage 4)
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
+static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
 
 enum class OrgMsg : uint8_t
 {
@@ -52,7 +53,7 @@ enum class OrgMsg : uint8_t
     Me = 5,        // player -> organiser: my name, colour, ready
     Pick = 6,      // player -> organiser: the ship I take from my draft offer
     Listening = 7, // fight host -> organiser: my fight link listens on this port
-    Result = 8,    // fighter -> organiser: who won my fight of this round
+    Result = 8,    // fighter -> organiser: who won my fight of this round (ORG_AI: the AI), + my missiles and drone parts left
     Lobby = 9,     // both ways: one of the shop's messages (PvpLobby.cpp), unchanged
     Leave = 10,    // player -> organiser: goodbye (+ reason)
     Ping = 11,
@@ -71,7 +72,8 @@ enum class OrgPhase : uint8_t
     Lobby = 0,   // players come and go, settings, ready
     Draft = 1,   // everybody picks one of the ships offered
     Playing = 2, // a round is on (shop -> fights)
-    Results = 3, // the last round's fights are over
+    Results = 3, // the last round's fights are over (a game of one round, before the loop: not used by the loop)
+    Over = 4,    // the game is over: the winner and the standings
 };
 const char *OrgPhaseName(OrgPhase p);
 
@@ -85,10 +87,13 @@ struct OrgSettings
     int32_t scrapFloor = 30;  // nobody starts with less
     uint8_t draft = 3;        // ships offered to each player (0 = no draft: FTL's hangar)
     int32_t draftReference = 0; // the value a ship's worth is measured against: the median of the whole draft pool, set by the organiser at START
-    // Stage 4+ (carried, not used yet):
     int32_t metaHp = 100;     // every player's meta HP at the start
-    uint16_t shopSeconds = 50; // the shop phase between rounds
+    uint16_t shopSeconds = 50; // the shop phase before each round's fights
     int32_t rerollCost = 20;  // the first reroll of a shop phase (doubles each time)
+    uint16_t fightSeconds = 300; // a fight's time limit; then the ship with more hull (in %) wins
+    uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)
+    int32_t incomeBase = 40;  // scrap after every fight
+    int32_t incomeWin = 20;   // + this for a win
 };
 
 struct OrgOffer
@@ -115,6 +120,9 @@ struct OrgPlayer
     int32_t metaHp = 0;
     uint16_t wins = 0, losses = 0, winStreak = 0, lossStreak = 0;
     bool eliminated = false;
+    uint8_t place = 0;          // its final place once eliminated or the game is over (1 = the winner); 0 = still in it
+    int32_t missiles = -1, droneParts = -1; // left after its last fight (-1: as its loadout says)
+    int32_t lastDamage = 0, lastIncome = 0; // what the last round did to it (the round screen says so)
     uint32_t shopSeed = 0;      // its own stock for this round's shop
     uint16_t rerolls = 0;       // rerolls bought in this shop phase
     std::vector<uint8_t> loadout; // its ship as the organiser last accepted it (PvpLobby's Snapshot): the reset between fights, and what others inspect
@@ -137,7 +145,9 @@ struct OrgRound
     uint32_t number = 0;
     OrgRoundKind kind = OrgRoundKind::PvP;
     std::vector<OrgPairing> pairings;
-    int32_t msLeft = -1;        // the phase's countdown (the timed shop: stage 4); -1 = none
+    int32_t msLeft = -1;        // the countdown: the shop before GO, the fight limit after; -1 = none
+    bool fighting = false;      // GO was given: the fights of this round are on
+    uint8_t aiLevel = 0;        // AI rounds: the sector level the AI ships are made for (0 - 7)
 };
 
 struct OrgState
@@ -150,6 +160,7 @@ struct OrgState
     OrgRound round;
     uint32_t draftNo = 0;       // counts drafts (a pick names the draft it is for)
     uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS] = {}; // how often two players have been paired
+    uint8_t winner = ORG_NOBODY; // the game's winner (phase Over)
 
     int Count() const { int n = 0; for (const OrgPlayer &p : players) n += p.present ? 1 : 0; return n; }
     // The pairing a player is in this round (nullptr: none).
@@ -178,6 +189,25 @@ int32_t OrgDraftReference(const std::vector<OrgOffer> &pool);
 // number one player has no opponent. The fight's host: the organiser (id 0)
 // when it is one of the two, otherwise the lower id.
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &ids, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed);
+
+// ---- the round loop (pure functions)
+
+// Round 1, 3, 5 ...: everybody fights an AI ship of its own; 2, 4, 6 ...: players against each other; every
+// tournamentEvery-th round (4, 8 ...) the mini tournament instead.
+OrgRoundKind OrgKindOfRound(uint32_t round, const OrgSettings &set);
+// The meta HP a lost fight costs: more in later rounds, more against a player than against the AI; nothing in
+// the tournament.
+int32_t OrgLossDamage(uint32_t round, OrgRoundKind kind);
+// Scrap after a fight: base, + the win bonus, + a streak bonus (2 in a row +10, 3 +20, 4 or more +30; a win
+// streak and a loss streak alike).
+int32_t OrgIncome(const OrgSettings &set, bool won, int winStreak, int lossStreak);
+// The AI's sector level (0 - 7) for the k-th AI round (1 = the first) of a game with `total` of them: weak for
+// the first rounds, slowly harder, the last one at 7.
+int OrgAiLevel(int k, int total);
+// How many AI rounds a game of `rounds` rounds has.
+int OrgAiRounds(int rounds, const OrgSettings &set);
+// Everybody's place: the alive by meta HP, then wins, then fewer losses; the eliminated after them, the last out last.
+std::vector<int> OrgStandings(const OrgState &s);
 
 // ---- finding games
 
@@ -285,7 +315,7 @@ public:
     void SetReady(bool ready);
     bool PickShip(int index, std::string *why = nullptr);
     void ReportListening(uint32_t round, uint16_t fightPort);
-    void ReportResult(uint32_t round, uint8_t winner);
+    void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1);
     // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
     void SendLobby(const std::vector<uint8_t> &frame, int to = -1);
     bool PopLobby(std::vector<uint8_t> &frame, int &from);
@@ -302,6 +332,8 @@ public:
     bool BackToLobby();
     // What the organiser accepted as a player's ship (the shop's audit): kept in the state for the reset and for inspection.
     void SetLoadout(int id, const std::vector<uint8_t> &loadout);
+    // The shop's GO for this round (PvpLobby.cpp): each player's scrap is now what it had left; the fights are on.
+    void FightsStarted(const std::vector<std::pair<int, int32_t>> &scrapLeft);
 
     // Tests.
     void DebugCutLine();
@@ -329,8 +361,10 @@ private:
     void HostApplyMe(int id, const std::string &name, uint8_t colour, bool ready);
     bool HostPick(int id, uint32_t draftNo, int index, std::string *why);
     void HostListening(int id, uint32_t round, uint16_t fightPort);
-    void HostResult(int id, uint32_t round, uint8_t winner);
+    void HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts);
     void HostBeginRound();
+    void HostEndRound();
+    void HostTickRound(uint64_t now);
     void AnswerQueries();
     Peer *PeerOf(int id);
     uint8_t UsedColours(int except) const;
@@ -345,6 +379,8 @@ private:
     uint16_t port = 0;
     int pingMs = -1;
     uint32_t seed = 0;
+    uint64_t phaseEndsAt = 0;   // the organiser's clock for round.msLeft
+    int eliminatedSoFar = 0;
 
     // Host.
     Listener listener;

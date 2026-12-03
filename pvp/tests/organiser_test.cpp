@@ -305,6 +305,12 @@ static void TestGame()
     d.PickShip(1);
     Run(all, 2000, [&]() { return d.State().phase == OrgPhase::Playing && b.State().phase == OrgPhase::Playing && c.State().phase == OrgPhase::Playing; });
     CHECK(d.State().phase == OrgPhase::Playing && d.State().round.number == 1, "the last pick starts round 1");
+    {
+        const OrgRound &r1 = d.State().round;
+        bool solo = r1.pairings.size() == 4;
+        for (const OrgPairing &p : r1.pairings) if (p.b != ORG_NOBODY) solo = false;
+        CHECK(r1.kind == OrgRoundKind::AI && solo && r1.aiLevel == 0 && !r1.fighting && r1.msLeft > 40000, "round 1: everybody against an AI of its own, the weakest level, the shop's countdown running");
+    }
     bool scrapOk = true, different = false;
     for (int i = 0; i < 4; ++i)
     {
@@ -314,6 +320,25 @@ static void TestGame()
     }
     CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the pool's median), on every copy: it depends on the ship alone");
 
+    // Round 1's AI fights: GO, then everybody reports (two win, two lose; one has used missiles).
+    host.FightsStarted({ { 0, 150 }, { b.MyId(), 90 }, { c.MyId(), 60 }, { d.MyId(), 200 } });
+    Run(all, 1500, [&]() { return d.State().round.fighting; });
+    CHECK(d.State().round.fighting && d.State().players[b.MyId()].scrap == 90 && d.State().round.msLeft > 200000, "GO: the fights are on, each player's scrap is what it kept, the fight limit counts down");
+    host.ReportResult(1, 0, 8, 2);
+    b.ReportResult(1, b.MyId(), 3, 0);
+    c.ReportResult(1, ORG_AI, 0, 0);
+    Run(all, 1500, [&]() { return host.State().round.pairings[2].done; });
+    CHECK(host.State().phase == OrgPhase::Playing && host.State().round.number == 1 && host.State().players[b.MyId()].missiles == 3, "three of four AI fights reported: the round waits; the missiles left are kept");
+    d.ReportResult(1, ORG_AI, 4, 4);
+    Run(all, 2000, [&]() { return d.State().round.number == 2; });
+    {
+        const OrgState &s2 = d.State();
+        const OrgPlayer &w = s2.players[0], &l = s2.players[c.MyId()];
+        CHECK(s2.round.number == 2 && s2.round.kind == OrgRoundKind::PvP && s2.phase == OrgPhase::Playing && !s2.round.fighting,
+              "every AI fight reported: round 2 (players against each other) begins with its shop");
+        CHECK(w.metaHp == 100 && w.wins == 1 && w.scrap == 150 + 60 && l.metaHp == 100 - OrgLossDamage(1, OrgRoundKind::AI) && l.losses == 1 && l.scrap == 60 + 40 && l.lastDamage == 10 && l.lastIncome == 40,
+              "a win: no damage, base + win scrap; a loss to the AI: meta HP lost, base scrap");
+    }
     // The pairings and the fight links the organiser asks for.
     const OrgRound &rd = d.State().round;
     std::set<int> paired;
@@ -391,15 +416,18 @@ static void TestGame()
 
     // Results.
     const OrgPairing p0 = host.State().round.pairings[0], p1 = host.State().round.pairings[1];
-    org[p0.a]->ReportResult(1, p0.a);
-    org[p0.b]->ReportResult(1, p0.a); // (both fighters report; the same winner)
+    OrgState before = host.State();
+    host.FightsStarted({});
+    org[p0.a]->ReportResult(2, p0.a);
+    org[p0.b]->ReportResult(2, p0.a); // (both fighters report; the same winner)
     Run(all, 1500, [&]() { return d.State().round.pairings[0].done; }, sp);
-    CHECK(d.State().round.pairings[0].done && d.State().round.pairings[0].winner == p0.a && d.State().phase == OrgPhase::Playing, "a fight's result reaches everybody; the round waits for the other fight");
-    org[p1.b]->ReportResult(1, p1.b);
-    Run(all, 1500, [&]() { return d.State().phase == OrgPhase::Results; }, sp);
+    CHECK(d.State().round.pairings[0].done && d.State().round.pairings[0].winner == p0.a && d.State().phase == OrgPhase::Playing && d.State().round.number == 2, "a fight's result reaches everybody; the round waits for the other fight");
+    org[p1.b]->ReportResult(2, p1.b);
+    Run(all, 1500, [&]() { return d.State().round.number == 3; }, sp);
     const OrgState &ds = d.State();
-    CHECK(ds.phase == OrgPhase::Results && ds.players[p0.a].wins == 1 && ds.players[p0.a].winStreak == 1 && ds.players[p0.b].losses == 1 && ds.players[p0.b].lossStreak == 1 && ds.players[p1.b].wins == 1 && ds.players[p1.a].losses == 1,
-          "both fights reported: the round is over, wins / losses / streaks are counted once per fight");
+    CHECK(ds.round.number == 3 && ds.players[p0.a].wins == before.players[p0.a].wins + 1 && ds.players[p0.b].losses == before.players[p0.b].losses + 1 && ds.players[p1.b].wins == before.players[p1.b].wins + 1 &&
+          ds.players[p1.a].losses == before.players[p1.a].losses + 1 && ds.players[p0.b].metaHp == before.players[p0.b].metaHp - OrgLossDamage(2, OrgRoundKind::PvP),
+          "both fights reported: the round is over, wins / losses counted once per fight, the losers lose meta HP; round 3 begins");
 
     // A player whose line to the organiser drops in a running game keeps its place and comes back.
     for (Session &s : sess) s.Park("test over");
@@ -408,7 +436,7 @@ static void TestGame()
     c.DebugCutLine();
     Run(all, 4000, [&]() { return !host.State().players[cid].connected; });
     bool keptPlace = host.State().players[cid].present && !host.State().players[cid].connected;
-    Run(all, 6000, [&]() { return host.State().players[cid].connected && c.State().phase == OrgPhase::Results; });
+    Run(all, 6000, [&]() { return host.State().players[cid].connected && c.State().phase == OrgPhase::Playing; });
     CHECK(keptPlace && host.State().players[cid].connected && c.MyId() == cid, "a dropped line in a running game: the place is kept and the player gets it back");
 
     // Back to the lobby; then the host leaves.
@@ -451,11 +479,14 @@ static void TestTwoPlayers()
     CHECK(host.Start({}, 1), "two players, draft off: start");
     Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Playing; });
     const OrgState &s = guest.State();
-    CHECK(s.phase == OrgPhase::Playing && s.round.pairings.size() == 1 && s.round.pairings[0].a == 0 && s.round.pairings[0].b == 1 && s.round.pairings[0].host == 0, "straight to round 1: player 0 against player 1, the organiser hosts the fight");
+    CHECK(s.phase == OrgPhase::Playing && s.round.kind == OrgRoundKind::AI && s.round.pairings.size() == 2, "straight to round 1: each against an AI");
     CHECK(s.players[0].scrap == 120 && s.players[1].scrap == 120, "no draft: both start with the host's scrap figure");
-    // The guest leaves in the lobby of a later game: its slot is free again.
     host.ReportResult(1, 0);
-    Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Results; });
+    guest.ReportResult(1, 1);
+    Run(both, 1500, [&]() { return guest.State().round.number == 2; });
+    const OrgState &s2 = guest.State();
+    CHECK(s2.round.kind == OrgRoundKind::PvP && s2.round.pairings.size() == 1 && s2.round.pairings[0].a == 0 && s2.round.pairings[0].b == 1 && s2.round.pairings[0].host == 0, "round 2: player 0 against player 1, the organiser hosts the fight");
+    // The guest leaves in the lobby of a later game: its slot is free again.
     host.BackToLobby();
     Run(both, 1500, [&]() { return guest.State().phase == OrgPhase::Lobby; });
     guest.Leave("bye");
@@ -463,14 +494,92 @@ static void TestTwoPlayers()
     CHECK(host.State().Count() == 1 && !host.State().players[1].present, "a player who leaves the lobby frees its slot");
 }
 
+static void TestRoundMaths()
+{
+    std::printf("the round loop's numbers\n");
+    OrgSettings set;
+    std::string kinds;
+    for (uint32_t r = 1; r <= 9; ++r) kinds += "PAST"[(int)OrgKindOfRound(r, set)];
+    CHECK(kinds == "APATAPATA", "rounds: AI, PvP, AI, tournament, ... (every 4th the tournament)");
+    set.tournamentEvery = 0;
+    CHECK(OrgKindOfRound(4, set) == OrgRoundKind::PvP, "no tournament: AI and PvP alternate");
+    set = OrgSettings();
+    CHECK(OrgLossDamage(1, OrgRoundKind::AI) == 10 && OrgLossDamage(2, OrgRoundKind::PvP) == 21 && OrgLossDamage(4, OrgRoundKind::Tournament) == 0 &&
+          OrgLossDamage(7, OrgRoundKind::AI) > OrgLossDamage(1, OrgRoundKind::AI), "damage: more later, more against a player, none in the tournament");
+    CHECK(OrgIncome(set, true, 1, 0) == 60 && OrgIncome(set, false, 0, 1) == 40 && OrgIncome(set, true, 2, 0) == 70 && OrgIncome(set, false, 0, 3) == 60 && OrgIncome(set, true, 9, 0) == 90,
+          "scrap: 40 base, +20 a win, streaks of 2 / 3 / 4+ give +10 / +20 / +30");
+    CHECK(OrgAiRounds(8, set) == 4 && OrgAiRounds(1, set) == 1, "8 rounds have 4 AI rounds");
+    std::string levels;
+    for (int k = 1; k <= 4; ++k) levels += std::to_string(OrgAiLevel(k, 4));
+    CHECK(levels == "0147", "AI levels over four AI rounds: 0, 1, 4, 7 (slowly at first)");
+    CHECK(OrgAiLevel(1, 1) == 0 && OrgAiLevel(6, 6) == 7, "one AI round: the weakest; the last is always 7");
+    OrgState st;
+    for (int i = 0; i < 4; ++i) { st.players[i].present = true; st.players[i].metaHp = 50; }
+    st.players[1].metaHp = 80; st.players[2].eliminated = true; st.players[2].place = 4; st.players[3].wins = 3;
+    std::vector<int> order = OrgStandings(st);
+    CHECK(order.size() == 4 && order[0] == 1 && order[1] == 3 && order[2] == 0 && order[3] == 2, "standings: meta HP, then wins; the eliminated last");
+}
+
+// A whole game of three to its end: the loop runs the rounds, the losers lose meta HP, somebody is
+// eliminated, the last round crowns the winner.
+static void TestWholeGame()
+{
+    std::printf("a whole game of three\n");
+    Organiser host, b, c;
+    HelloInfo hello = MakeHello();
+    OrgSettings set;
+    set.slots = 3; set.draft = 0; set.rounds = 6; set.metaHp = 40;
+    host.Host(PORT + 4, Who("A", 0, hello), set, "loop");
+    b.Join("127.0.0.1", PORT + 4, Who("B", 1, hello));
+    c.Join("127.0.0.1", PORT + 4, Who("C", 2, hello));
+    std::vector<Organiser *> all = { &host, &b, &c };
+    Organiser *byId[3] = { &host, nullptr, nullptr };
+    Run(all, 3000, [&]() { return b.InGame() && c.InGame() && host.State().Count() == 3; });
+    byId[b.MyId()] = &b; byId[c.MyId()] = &c;
+    b.SetReady(true); c.SetReady(true);
+    Run(all, 1500, [&]() { return host.CanStart(); });
+    host.Start({}, 7);
+    // Player 2 loses every fight; in a PvP pair the lower id wins.
+    std::string kinds;
+    uint32_t last = 0;
+    for (int guard = 0; guard < 200 && host.State().phase == OrgPhase::Playing; ++guard)
+    {
+        Run(all, 1500, [&]() { return c.State().round.number == host.State().round.number && b.State().round.number == host.State().round.number; });
+        const OrgState s = host.State();
+        if (s.round.number != last) { last = s.round.number; kinds += "PAST"[(int)s.round.kind]; host.FightsStarted({}); }
+        for (const OrgPairing &p : s.round.pairings)
+        {
+            if (p.done) continue;
+            uint8_t w = p.b == ORG_NOBODY ? (p.a == 2 ? ORG_AI : p.a) : std::min(p.a, p.b);
+            if (p.b != ORG_NOBODY && (p.a == 2 || p.b == 2)) w = p.a == 2 ? p.b : p.a;
+            byId[p.a]->ReportResult(s.round.number, w);
+        }
+        Run(all, 1500, [&]() { return host.State().round.number != s.round.number || host.State().phase != OrgPhase::Playing; });
+    }
+    Run(all, 1500, [&]() { return b.State().phase == OrgPhase::Over && c.State().phase == OrgPhase::Over; });
+    const OrgState &e = c.State();
+    CHECK(e.phase == OrgPhase::Over, "the game ends");
+    CHECK(e.players[2].eliminated && e.players[2].place == 3 && e.players[2].metaHp <= 0, "the player who lost everything was eliminated, third");
+    CHECK(e.winner != ORG_NOBODY && e.players[e.winner].place == 1 && !e.players[e.winner].eliminated, "a winner is crowned, first place");
+    bool kept = !kinds.empty() && kinds.size() <= 6 && kinds[0] == 'A';
+    CHECK(kept, ("rounds played: " + kinds).c_str());
+    CHECK(host.BackToLobby(), "from the end of the game back to the lobby");
+    Run(all, 1500, [&]() { return c.State().phase == OrgPhase::Lobby; });
+    CHECK(c.State().phase == OrgPhase::Lobby && c.State().Count() == 3, "everybody is back in the lobby for a rematch");
+    host.Leave("test over");
+    Run(all, 1000, [&]() { return !b.InGame(); });
+}
+
 int main()
 {
+    TestRoundMaths();
     TestColours();
     TestDraftMaths();
     TestShipValue();
     TestStateRoundTrip();
     TestGame();
     TestTwoPlayers();
+    TestWholeGame();
     std::printf(failures ? "\n%d FAILED\n" : "\nall organiser tests passed\n", failures);
     return failures ? 1 : 0;
 }

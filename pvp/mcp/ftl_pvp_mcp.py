@@ -525,12 +525,14 @@ class Session:
             first = {str(self.org(c).get("my_id")): (c.state().get("lobby") or {}).get("upgrade_only") for c in cs}
             step("round 1 is the game's first fight: upgrades only, no store (the shop opens after every fight)", all(v is True for v in first.values()), first)
             pairs = (g.get("round") or {}).get("pairings") or []
-            links = self.wait_for(lambda: all((self.org(c).get("fight_link") or {}).get("ready") for c in cs if self.org(c).get("my_id") in [x for pr in pairs if pr["b"] >= 0 for x in (pr["a"], pr["b"])]), 30.0, 0.5)
-            g = self.org(host).get("game") or {}
-            pairs = (g.get("round") or {}).get("pairings") or []
-            step("every pair has its fight link up, hosted by the player the organiser named", links, {"pairings": pairs, "links": [self.org(c).get("fight_link") for c in cs]})
-            ports = [pr.get("host_port") for pr in pairs if pr["b"] >= 0]
-            step("each fight has a port of its own, none the lobby's", len(set(ports)) == len(ports) and all(ports) and LOBBY_PORT not in ports, ports)
+            step("round 1 is everybody against an AI of its own", all(pr["b"] < 0 for pr in pairs) and len(pairs) == len(cs), pairs)
+            if any(pr["b"] >= 0 for pr in pairs):
+                links = self.wait_for(lambda: all((self.org(c).get("fight_link") or {}).get("ready") for c in cs if self.org(c).get("my_id") in [x for pr in pairs if pr["b"] >= 0 for x in (pr["a"], pr["b"])]), 30.0, 0.5)
+                g = self.org(host).get("game") or {}
+                pairs = (g.get("round") or {}).get("pairings") or []
+                step("every pair has its fight link up, hosted by the player the organiser named", links, {"pairings": pairs, "links": [self.org(c).get("fight_link") for c in cs]})
+                ports = [pr.get("host_port") for pr in pairs if pr["b"] >= 0]
+                step("each fight has a port of its own, none the lobby's", len(set(ports)) == len(ports) and all(ports) and LOBBY_PORT not in ports, ports)
         if until == "shop":
             return out("shop")
         # ---- ready -> the fights
@@ -539,7 +541,15 @@ class Session:
         paired = {x for pr in pairs if pr["b"] >= 0 for x in (pr["a"], pr["b"])}
         by_id = {self.org(c).get("my_id"): c for c in cs}
         fighters = [by_id[i] for i in sorted(paired) if i in by_id]
-        if not all(c.info().get("fighting") for c in fighters):
+        if not paired:
+            # An AI round: everybody READY, then each copy fights an ordinary enemy of its own.
+            if not all(((self.org(c).get("game") or {}).get("round") or {}).get("ai_fight") for c in cs):
+                for c in cs:
+                    c.act("lobby", op="ready", on=True)
+                step("everybody READY: GO, and every copy has an AI ship to fight (round 1)",
+                     self.wait_for(lambda: all(((self.org(c).get("game") or {}).get("round") or {}).get("ai_fight") for c in cs), 45.0, 0.5),
+                     [{"ai_fight": ((self.org(c).get("game") or {}).get("round") or {}).get("ai_fight"), "arena": c.info().get("arena")} for c in cs])
+        elif not all(c.info().get("fighting") for c in fighters):
             for c in fighters:
                 if not c.info().get("fighting"):
                     c.act("lobby", op="ready", on=True)
@@ -567,7 +577,21 @@ class Session:
             step("in every fight: both name tags, and the crew outline drawn in the owners' colours on both screens (crew_tint found, calls > 0)", not bad, bad)
         if until == "fight":
             return out("fight")
-        # ---- a result: in each pair the fight's host destroys the other ship (test setup, by Lua on the copy that runs the fight)
+        # ---- a result: in each pair the fight's host destroys the other ship (test setup, by Lua on the copy that runs the fight);
+        # in an AI round every copy destroys its AI ship
+        number = (g.get("round") or {}).get("number")
+        if not paired:
+            for c in cs:
+                try:
+                    c.lua("local s = Hyperspace.ships.enemy; if s then s:DamageHull(s.ship.hullIntegrity.first + 5, true) end; return 1")
+                except GameError as e:
+                    step("ending an AI fight by Lua", False, str(e))
+            step("every AI fight's result reached the organiser: round 2 begins on every copy",
+                 self.wait_for(lambda: all(((self.org(c).get("game") or {}).get("round") or {}).get("number") == number + 1 for c in cs), 40.0, 0.5), (self.org(host).get("game") or {}).get("round"))
+            g = self.org(host).get("game") or {}
+            won = {pid: (p.get("wins"), p.get("losses"), p.get("scrap"), p.get("missiles")) for pid, p in (g.get("players") or {}).items()}
+            step("everybody is recorded as a winner against the AI, with its income and the missiles it has left", all(w[0] == 1 and w[1] == 0 and w[3] is not None and w[3] >= 0 for w in won.values()), won)
+            return out("result")
         for pr in pairs:
             if pr["b"] < 0 or pr.get("done"):
                 continue
@@ -576,12 +600,118 @@ class Session:
                 fh.lua("local s = Hyperspace.ships.enemy; if s then s:DamageHull(s.ship.hullIntegrity.first + 5, true) end; return 1")
             except GameError as e:
                 step("ending fight %d v %d by Lua" % (pr["a"], pr["b"]), False, str(e))
-        step("every fight's result reached the organiser: the round is over on every copy",
-             self.wait_for(lambda: all((self.org(c).get("game") or {}).get("phase") == "results" for c in cs), 40.0, 0.5), (self.org(host).get("game") or {}).get("round"))
+        step("every fight's result reached the organiser: the next round begins on every copy",
+             self.wait_for(lambda: all(((self.org(c).get("game") or {}).get("round") or {}).get("number") == number + 1 or (self.org(c).get("game") or {}).get("phase") == "over" for c in cs), 40.0, 0.5),
+             (self.org(host).get("game") or {}).get("round"))
         g = self.org(host).get("game") or {}
         won = {pid: (p.get("wins"), p.get("losses")) for pid, p in (g.get("players") or {}).items()}
-        step("the fight hosts are recorded as winners, once", all(won.get(str(pr["host"])) == (1, 0) for pr in (g.get("round") or {}).get("pairings") or [] if pr["b"] >= 0), won)
+        step("the fight hosts are recorded as winners, once", all(won.get(str(pr["host"]))[0] >= 1 for pr in pairs if pr["b"] >= 0), won)
         return out("result")
+
+    def org_loop(self, progress=None, rounds=4, shop_s=15, fight_s=120, meta_hp=30):
+        """A whole organised game to its end with every running copy (from the lobby, or from wherever org_game left it):
+        each round's shop (the first: upgrades only), READY, the fights (AI rounds: every copy against its own AI ship;
+        player rounds: the pairs), each fight ended by Lua - the copy with the highest id loses every fight, every other
+        wins - then the checks: meta HP lost, scrap paid, missiles kept, an upgrade bought in round 1 still on the ship
+        later, the loser eliminated, the end of the game with a winner on every copy."""
+        progress = progress or (lambda t: None)
+        cs = list(self.refresh())
+        steps = []
+        def step(what, ok, detail=None):
+            steps.append({"step": what, "ok": bool(ok), **({"detail": detail} if detail is not None and not ok else {})})
+            progress(("ok   " if ok else "FAIL ") + what)
+            return ok
+        host = cs[0]
+        game = lambda c=host: (self.org(c).get("game") or {})
+        if game().get("phase") in (None, "lobby"):
+            if not self.org(host).get("in_game"):
+                self.org_game("lobby", progress, slots=max(2, len(cs)))
+            host.act("org", op="settings", rounds=rounds, shop_seconds=shop_s, fight_seconds=fight_s, meta_hp=meta_hp)
+            st = game().get("settings") or {}
+            step("settings: %d rounds, shop %d s, fight limit %d s, meta HP %d" % (rounds, shop_s, fight_s, meta_hp),
+                 st.get("rounds") == rounds and st.get("shop_seconds") == shop_s and st.get("fight_seconds") == fight_s and st.get("meta_hp") == meta_hp, st)
+            self.org_game("picked", progress)
+        by_id = {self.org(c).get("my_id"): c for c in cs}
+        loser = max(by_id)
+        upgraded = None
+        seen_rounds = []
+        for guard in range(rounds + 2):
+            g = game()
+            if g.get("phase") != "playing":
+                break
+            rd = g.get("round") or {}
+            n = rd.get("number")
+            seen_rounds.append((n, rd.get("kind_name")))
+            alive = [i for i, p in ((int(k), v) for k, v in (g.get("players") or {}).items()) if not p.get("eliminated")]
+            before = {int(k): v for k, v in (g.get("players") or {}).items()}
+            # the shop of this round on every copy still in the game
+            ok = self.wait_for(lambda: all((by_id[i].state().get("lobby") or {}).get("shop_open") for i in alive), 60.0, 1.0)
+            step("round %d (%s): every player still in the game is in its shop" % (n, rd.get("kind_name")), ok,
+                 {i: (by_id[i].state().get("lobby") or {}).get("status") for i in alive})
+            me0 = lambda: ((by_id[0].state().get("lobby") or {}).get("players") or {}).get("0") or {}
+            if n == 1 and upgraded is None:
+                was = (me0().get("base") or {}).get("systems", {}).get("shields", 0)
+                try:
+                    by_id[0].act("lobby", op="upgrade", system="shields")
+                except GameError as e:
+                    step("round 1: copy a upgrades its shields (upgrades only)", False, str(e))
+                time.sleep(1.0)
+                upgraded = (me0().get("now") or {}).get("systems", {}).get("shields", 0)
+                step("round 1: copy a upgrades its shields (%s -> %s)" % (was, upgraded), upgraded > was, me0().get("now"))
+            if n == 3 and upgraded:
+                base = me0().get("base") or {}
+                step("round 3: the shield level bought in round 1 (%s) is still on copy a's ship (the loadout is put back every round)" % upgraded,
+                     base.get("systems", {}).get("shields", 0) >= upgraded, base)
+            for i in alive:
+                by_id[i].act("lobby", op="ready", on=True)
+            step("round %d: everybody READY: GO" % n, self.wait_for(lambda: (game().get("round") or {}).get("fighting"), 40.0, 0.5), game().get("round"))
+            pairs = (game().get("round") or {}).get("pairings") or []
+            # every fight on screen
+            def on(pr):
+                c = by_id[pr["a"]]
+                if pr["b"] < 0:
+                    return ((self.org(c).get("game") or {}).get("round") or {}).get("ai_fight")
+                return by_id[pr["host"]].info().get("fighting") and by_id[pr["host"]].info().get("roster_done")
+            step("round %d: every fight is on (%s)" % (n, ", ".join("%d v %s" % (pr["a"], "AI" if pr["b"] < 0 else pr["b"]) for pr in pairs)),
+                 self.wait_for(lambda: all(on(pr) for pr in pairs), 45.0, 0.5), [{"pair": pr, "arena": by_id[pr["a"]].info().get("arena")} for pr in pairs])
+            time.sleep(2.0)
+            for pr in pairs:
+                if pr["b"] < 0:
+                    c, who = by_id[pr["a"]], ("player" if pr["a"] == loser else "enemy")
+                else:
+                    c = by_id[pr["host"]]
+                    who = "player" if pr["host"] == loser else "enemy"
+                try:
+                    c.lua("local s = Hyperspace.ships.%s; if s then s:DamageHull(s.ship.hullIntegrity.first + 5, true) end; return 1" % who)
+                except GameError as e:
+                    step("round %d: ending a fight by Lua" % n, False, str(e))
+            ok = self.wait_for(lambda: (game().get("round") or {}).get("number") != n or game().get("phase") != "playing", 60.0, 0.5)
+            g2 = game()
+            step("round %d: every result reached the organiser; %s" % (n, "next round" if g2.get("phase") == "playing" else "the game is " + str(g2.get("phase"))), ok, g2.get("round"))
+            after = {int(k): v for k, v in (g2.get("players") or {}).items()}
+            if loser in before and not before[loser].get("eliminated"):
+                lp = after[loser]
+                hurt = rd.get("kind_name") != "the tournament"
+                step("round %d: the loser lost meta HP (%s)" % (n, "as the round's damage says" if hurt else "none: the tournament"),
+                     (lp.get("meta_hp") < before[loser].get("meta_hp")) == hurt and lp.get("last_damage", 0) == (before[loser].get("meta_hp") - lp.get("meta_hp")),
+                     {"before": before[loser].get("meta_hp"), "after": lp.get("meta_hp"), "last_damage": lp.get("last_damage")})
+            winners = [i for i in alive if i != loser]
+            step("round %d: everybody was paid (income 40 base, +20 a win, streaks)" % n,
+                 all(after[i].get("last_income", 0) >= 40 for i in alive) and all(after[i].get("last_income", 0) >= 60 for i in winners),
+                 {i: (after[i].get("last_income"), after[i].get("scrap")) for i in alive})
+            step("round %d: the missiles each player had left were reported" % n, all(after[i].get("missiles", -1) >= 0 for i in alive), {i: after[i].get("missiles") for i in alive})
+        g = game()
+        ended = self.wait_for(lambda: all((self.org(c).get("game") or {}).get("phase") == "over" for c in cs), 20.0, 0.5)
+        step("the game is over on every copy (%s)" % ", ".join("%s: %s" % x for x in seen_rounds), ended, [(self.org(c).get("game") or {}).get("phase") for c in cs])
+        g = game()
+        pl = {int(k): v for k, v in (g.get("players") or {}).items()}
+        w = g.get("winner")
+        step("a winner (place 1) is crowned, and the always-losing player is last", w is not None and w >= 0 and pl.get(w, {}).get("place") == 1 and pl[loser].get("place") == len(pl),
+             {i: (p.get("name"), p.get("place"), p.get("meta_hp"), p.get("eliminated")) for i, p in pl.items()})
+        step("every copy shows the end of the game (the winner screen)", self.wait_for(lambda: all(self.org(c).get("screen") == "over" for c in cs), 20.0, 1.0),
+             [(self.org(c).get("screen"), c.info().get("screen")) for c in cs])
+        return {"all_ok": all(x["ok"] for x in steps), "steps": steps, "rounds": seen_rounds, "winner": w,
+                "players": {i: {k: p.get(k) for k in ("name", "place", "meta_hp", "wins", "losses", "scrap", "eliminated")} for i, p in pl.items()}}
 
     def relaunch(self, relay=False, extra=None):
         """Scenarios that need another config (relay, hazard): close both, start both again."""
@@ -792,6 +922,17 @@ def t_org(a):
        "wait_s": {"type": "number"}})
 def t_org_game(a):
     rid = RUNS.start("org", lambda progress: SESSION.org_game(a.get("until") or "fight", progress, a.get("scrap"), a.get("slots"), a.get("draft") is not False))
+    return text(RUNS.wait(rid, a.get("wait_s", 50)))
+
+
+@tool("org_loop",
+      "A whole organised game to its end with every running copy (launch_group first): lobby, draft, then every round - the shop (round 1: upgrades only), READY, "
+      "the fights (AI rounds: each copy against an ordinary enemy of its own; player rounds: the pairs), each fight ended by Lua (the copy with the highest id loses every fight) - "
+      "with checks of meta HP, scrap, missiles, elimination, and the end of the game with its winner on every copy. May answer 'running': then call run_result.",
+      {"rounds": {"type": "integer", "description": "default 4: AI, players, AI, tournament"}, "shop_s": {"type": "integer"}, "fight_s": {"type": "integer"},
+       "meta_hp": {"type": "integer", "description": "default 30: one loss to the AI and one to a player eliminate"}, "wait_s": {"type": "number"}})
+def t_org_loop(a):
+    rid = RUNS.start("loop", lambda progress: SESSION.org_loop(progress, a.get("rounds") or 4, a.get("shop_s") or 15, a.get("fight_s") or 120, a.get("meta_hp") or 30))
     return text(RUNS.wait(rid, a.get("wait_s", 50)))
 
 

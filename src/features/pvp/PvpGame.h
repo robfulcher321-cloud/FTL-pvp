@@ -14,6 +14,10 @@ void PvpArenaTick();
 
 // True once the opponent's copy has spawned and the fight is on.
 bool PvpArenaFighting();
+// An organised round's AI fight is on (an ordinary enemy, on this copy alone).
+bool PvpArenaAiFighting();
+// When this copy's AI fight began (pvp::NowMs; 0 = none).
+uint64_t PvpArenaFightSince();
 
 // Live combat (PvpCombat.cpp).
 void PvpCombatTick();
