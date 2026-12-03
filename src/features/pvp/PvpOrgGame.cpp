@@ -599,7 +599,7 @@ namespace
         }
         CSurface::GL_SetColor(C_DIM);
         freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 170), 350,
-                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the middle one of your three starts the shop with that much less scrap, a cheaper one with more (at most 3/4 of the starting scrap either way)."
+                                         st.set.draft ? "Draft: everybody is offered 3 random ships and takes one. A ship worth more than the typical ship (the median of all of them) starts the shop with that much less scrap, a cheaper one with more - at most 3/4 of the starting scrap either way. The same ship always starts with the same scrap."
                                                       : "No draft: everybody picks any ship in the hangar and starts the shop with the same scrap.");
 
         // The last round.
@@ -656,9 +656,7 @@ namespace
         CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
         Box(x, y, w, h, C_PANEL, C_EDGE);
         Text(13, x + 16, y + 12, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"), C_TEXT);
-        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". Against the middle one of your three: a ship worth more starts with less scrap, a cheaper one with more (at most 3/4 either way).", C_DIM);
-        std::vector<int32_t> values;
-        for (const pvp::OrgOffer &o : me.offers) values.push_back(o.value);
+        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A typical ship is worth " + std::to_string(st.set.draftReference) + ": one worth more starts with that much less scrap, a cheaper one with more (at most 3/4 either way).", C_DIM);
         int hover = -1;
         for (size_t i = 0; i < me.offers.size() && i < 3; ++i)
         {
@@ -674,7 +672,7 @@ namespace
             }
             TextCentre(13, cx + cw / 2, cy + 208, o.name, gone ? C_DIM : C_TEXT);
             TextCentre(10, cx + cw / 2, cy + 232, o.ship, C_DIM);
-            int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
+            int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, st.set.draftReference, st.set.scrapFloor);
             TextCentre(12, cx + cw / 2, cy + 252, "Value " + std::to_string(o.value) + "  ->  start with " + std::to_string(scrap) + " scrap", gone ? C_DIM : (scrap >= st.set.scrap ? C_GOOD : C_TEXT));
             if (me.pick < 0)
             {
@@ -710,7 +708,8 @@ namespace
             Swatch(x + 20, ry, 16, 16, p.colour);
             Text(12, x + 44, ry, p.name, ColourOf(p.colour));
             std::string offered;
-            for (size_t k = 0; k < p.offers.size(); ++k) offered += (k ? ",  " : "") + p.offers[k].name + " (" + std::to_string(p.offers[k].value) + ")";
+            for (size_t k = 0; k < p.offers.size(); ++k)
+                offered += (k ? ",  " : "") + p.offers[k].name + " (" + std::to_string(pvp::OrgDraftScrap(st.set.scrap, p.offers[k].value, st.set.draftReference, st.set.scrapFloor)) + " scrap)";
             Text(10, x + 220, ry + 2, offered, C_DIM);
             Text(12, x + 880, ry, p.pick >= 0 ? "took " + p.offers[p.pick].name + ", " + std::to_string(p.scrap) + " scrap" : "choosing...", p.pick >= 0 ? C_GOOD : C_DIM);
         }
@@ -727,9 +726,7 @@ namespace
         const OrgState &st = g_org.State();
         const OrgPlayer &me = g_org.Me();
         const pvp::OrgOffer &o = me.offers[g_preview];
-        std::vector<int32_t> values;
-        for (const pvp::OrgOffer &k : me.offers) values.push_back(k.value);
-        int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
+        int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, st.set.draftReference, st.set.scrapFloor);
         // Along the top, between the ship's name and the difficulty buttons: the right-hand column is where the
         // hangar puts its info box for whatever the mouse is on (a panel there covered half of it: build daf18ae).
         int x = 452, y = 4, w = 512, h = 58;
@@ -1103,7 +1100,7 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("game").Obj();
         j.K("id").I(st.gameId).K("name").S(st.gameName).K("phase").S(pvp::OrgPhaseName(st.phase)).K("draft_no").I(st.draftNo);
         j.K("settings").Obj();
-        j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft);
+        j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft).K("draft_reference").I(st.set.draftReference);
         j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
         j.EndObj();
         std::string why;

@@ -482,18 +482,17 @@ class Session:
             step("everybody picked: round 1 begins on every copy", self.wait_for(lambda: all((self.org(c).get("game") or {}).get("phase") == "playing" for c in cs), 10.0))
             g = self.org(host).get("game") or {}
             base, floor, bad = g.get("settings", {}).get("scrap", 0), g.get("settings", {}).get("scrap_floor", 0), {}
+            ref = g.get("settings", {}).get("draft_reference", 0)
             for pid, p in (g.get("players") or {}).items():
                 vals = [o["value"] for o in p.get("offers") or []]
                 if not vals or p.get("pick", -1) < 0:
                     bad[pid] = "no pick"
                     continue
-                srt = sorted(vals)
-                median = srt[len(srt) // 2] if len(srt) % 2 else (srt[len(srt) // 2 - 1] + srt[len(srt) // 2] + 1) // 2
                 limit = (base * 3 + 2) // 4
-                want_scrap = max(floor, base - max(-limit, min(limit, vals[p["pick"]] - median)))
+                want_scrap = max(floor, base - max(-limit, min(limit, vals[p["pick"]] - ref)))
                 if p.get("scrap") != want_scrap or p.get("ship") != p["offers"][p["pick"]]["ship"]:
                     bad[pid] = {"scrap": p.get("scrap"), "expected": want_scrap, "values": vals, "pick": p.get("pick")}
-            step("starting scrap = %d - (ship value - median of the three offered, limited to +-3/4 of %d), floor %d, for every player" % (base, base, floor), not bad, bad)
+            step("starting scrap = %d - (ship value - %d, the median of the whole pool; limited to +-3/4 of %d), floor %d, for every player" % (base, ref, base, floor), not bad and ref > 0, bad or {"draft_reference": ref})
             same = [json.dumps((self.org(c).get("game") or {}).get("players"), sort_keys=True) for c in cs]
             step("every copy has the same player table (ships, values, scrap, colours)", len(set(same)) == 1)
         if until == "picked":

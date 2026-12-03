@@ -733,7 +733,7 @@ reached with raw `mouse` / `key`. The tests' `new_game` request goes
 straight into the fight (no shop), so every older scenario runs as before;
 `act lobby op=start` is the way through the shop. Scenario: `lobby_shop`.
 
-## Organised games (0.14, protocol 26, organiser protocol 1)
+## Organised games (0.14, protocol 26, organiser protocol 2)
 
 Stages 1 - 3 of `MULTIPLAYER_PLAN.md`: a game of 2 - 8 players with a lobby,
 player colours and a ship draft. The round loop (AI rounds, meta HP, the
@@ -770,7 +770,7 @@ FTL runs one fight per process, so the organiser cannot run the fights.
 
 * **Organiser link**: every player <-> the host's copy. TCP on the lobby port
   (`port + 1`, 27016; `lobby_port=`). Its own message numbers and its own
-  version, `ORG_PROTOCOL_VERSION` (1), checked in `Join` together with
+  version, `ORG_PROTOCOL_VERSION` (2), checked in `Join` together with
   everything the fight link's handshake checks (PvP version, protocol,
   Hyperspace, game data). A player with other mods is refused at the lobby
   door, with the reason.
@@ -899,12 +899,19 @@ Hyperspace's; a "one of this list" slot: the list's average); (hull - 30) x 3;
 missiles, drone parts and fuel at the item price. A single price above 300 is
 a "never sold" marker in the data and counts as 300.
 
-`starting scrap = host's figure - (ship value - MEDIAN of the three offered)`,
-the difference limited to +- 3/4 of the host's figure, and not below
-`scrap_floor` (30). The median, so that one extreme ship among the three does
-not move the other two; the limit, so that a value far out (forty crew, a
-flagship) can neither empty nor flood a shop: with 150 a player starts with
-37 to 263. (Until build 296a133 it was the average and no limit.) The pick sets the player's scrap account; the
+`starting scrap = host's figure - (ship value - REFERENCE)`, the difference
+limited to +- 3/4 of the host's figure, and not below `scrap_floor` (30).
+The reference is **one number for the whole game: the median value of the
+whole draft pool** (1170 with Multiverse 5.5.1), worked out by the organiser
+at START from its blueprints and sent to everybody in the settings
+(`draftReference`, organiser protocol 2). So a ship's scrap depends on that
+ship alone: the same ship always starts with the same scrap, whatever else
+was offered next to it (Robert, 2026-12-03). The limit keeps a value far out
+(forty crew, a flagship) from emptying or flooding a shop: with 150 a player
+starts with 37 to 263. The draft screen shows every option's scrap, the other
+players' too. (History: first the average of the three offered without a
+limit, then their median with the limit, builds up to df0304e.)
+The pick sets the player's scrap account; the
 shop then starts with it (`LobbySettings` already carried a scrap figure per
 receiver) and the organiser's audit checks every player against **its own**
 budget and against the ship it drafted.
@@ -1031,11 +1038,11 @@ Mean 1247, median 1170, sd 440; 80 % of the ships lie between 993 and 1512.
   aboard was not looked at.
 * **The swing was large next to the host's 150 scrap** with the first formula
   (average, no limit): one player's three ships were worth 789, 962 and 1372,
-  giving 402, 229 or 30 scrap. Since build df0304e it is the median with the
-  +- 3/4 limit (seen in the game: 1572 against a median of 1212, and 1304
-  against 1112, both start with 37). With spreads of 200 - 400 between three
-  random ships the limit is reached often; the exchange rate (a full price
-  difference per scrap) is still a balance question for play.
+  giving 402, 229 or 30 scrap. Now it is the pool's median (1170) with the
+  +- 3/4 limit. Against the table: a quarter of the ships are worth more than
+  1336 and a tenth less than 993, so with 150 scrap roughly a third of all
+  ships sit at one of the two limits (37 or 263). The exchange rate (one scrap
+  per point of value) is still a balance question for play.
 
 ### Open points
 

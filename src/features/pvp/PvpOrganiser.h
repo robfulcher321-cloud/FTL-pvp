@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 1;
+static const uint16_t ORG_PROTOCOL_VERSION = 2; // 2: the draft's reference value in the settings
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 
@@ -84,6 +84,7 @@ struct OrgSettings
     int32_t scrap = 150;      // starting scrap before the ship's value is taken into account
     int32_t scrapFloor = 30;  // nobody starts with less
     uint8_t draft = 3;        // ships offered to each player (0 = no draft: FTL's hangar)
+    int32_t draftReference = 0; // the value a ship's worth is measured against: the median of the whole draft pool, set by the organiser at START
     // Stage 4+ (carried, not used yet):
     int32_t metaHp = 100;     // every player's meta HP at the start
     uint16_t shopSeconds = 50; // the shop phase between rounds
@@ -165,9 +166,12 @@ bool OrgReadState(Reader &r, OrgState &s);
 // pool of `poolSize`. No ship twice in one list; none in two lists when the
 // pool is big enough (poolSize >= players * per).
 std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, uint32_t seed);
-// starting scrap = the host's figure - (the picked ship's value - the MEDIAN value of the ships offered), the difference
-// limited to +- 3/4 of the host's figure, and not below the floor.
-int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offeredValues, int32_t floor);
+// starting scrap = the host's figure - (the ship's value - the reference), the difference limited to +- 3/4 of the
+// host's figure, and not below the floor. The reference is ONE number for the whole game (the median value of the
+// whole draft pool): a ship's scrap depends on that ship alone, never on what else was offered next to it.
+int32_t OrgDraftScrap(int32_t setting, int32_t shipValue, int32_t reference, int32_t floor);
+// The median of the pool's values (0 for an empty pool).
+int32_t OrgDraftReference(const std::vector<OrgOffer> &pool);
 // Pairs for a round: random, the pairs that have met least first; with an odd
 // number one player has no opponent. The fight's host: the organiser (id 0)
 // when it is one of the two, otherwise the lower id.

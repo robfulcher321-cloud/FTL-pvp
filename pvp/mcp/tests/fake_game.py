@@ -1099,6 +1099,7 @@ def org_act(req):
         if len(g["players"]) < 2 or not all(p["ready"] for k, p in g["players"].items() if k != "0"):
             raise ValueError("waiting for players")
         g["draft_no"] += 1
+        g["settings"]["draft_reference"] = 500
         n = 0
         for k in sorted(g["players"]):
             g["players"][k]["offers"] = [{"ship": "FAKE_SHIP_%d" % (n + i), "name": "Fake %d" % (n + i), "value": 400 + 37 * (n + i)} for i in range(3)]
@@ -1112,7 +1113,7 @@ def org_act(req):
         if g["phase"] != "draft" or not 0 <= i < len(p["offers"]) or p["pick"] >= 0:
             raise ValueError("not one of the ships offered")
         vals = [o["value"] for o in p["offers"]]
-        p.update({"pick": i, "ship": p["offers"][i]["ship"], "ship_value": vals[i], "scrap": max(g["settings"]["scrap_floor"], g["settings"]["scrap"] - max(-((g["settings"]["scrap"] * 3 + 2) // 4), min((g["settings"]["scrap"] * 3 + 2) // 4, vals[i] - sorted(vals)[1])))})
+        p.update({"pick": i, "ship": p["offers"][i]["ship"], "ship_value": vals[i], "scrap": max(g["settings"]["scrap_floor"], g["settings"]["scrap"] - max(-((g["settings"]["scrap"] * 3 + 2) // 4), min((g["settings"]["scrap"] * 3 + 2) // 4, vals[i] - g["settings"]["draft_reference"])))})
         if all(q["pick"] >= 0 for q in g["players"].values()):
             ids = sorted(int(k) for k in g["players"])
             g["round"] = {"number": 1, "pairings": [{"a": ids[i], "b": ids[i + 1] if i + 1 < len(ids) else -1, "host": ids[i], "host_addr": "", "host_port": 0, "done": False, "winner": -1} for i in range(0, len(ids), 2)]}

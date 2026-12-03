@@ -3,7 +3,7 @@
 Robert's design, 2026-12-03. Builds on the 1v1 sync, lobby and shop (PvP
 0.13.0, protocol 25).
 
-**Status (PvP 0.14.0, protocol 26, organiser protocol 1):** stages 1 - 3 are
+**Status (PvP 0.14.0, protocol 26, organiser protocol 2):** stages 1 - 3 are
 built - see "Build stages" below for what each has and has not, and
 `DESIGN.md` "Organised games" for how. Stages 4+ are not started; the
 organiser's state already carries what they need (per player: scrap account,
@@ -76,12 +76,12 @@ without hand-tuning:
 - hull above a baseline;
 - the drone parts, missiles and fuel the ship starts with.
 
-`starting scrap = host's setting - (ship value - median value of the three
-offered ships)`, the difference limited to +- 3/4 of the host's setting, with
-a floor so no one starts at 0. (Decided 2026-12-03 after the first table: the
-median and the limit keep one extreme ship from distorting the rest.) Optionally, calibrate a
-few known outliers (very strong or very weak ships) against community tier
-lists, as a small per-ship correction table. The formula stays the default.
+`starting scrap = host's setting - (ship value - REFERENCE)`, where REFERENCE
+is one fixed number for the whole game: the median value of the entire draft
+pool (all selectable layouts), computed once from the blueprints and the same
+on every copy. A ship's scrap depends only on that ship. The difference is
+limited to +- 3/4 of the host's setting, with a floor so no one starts at 0.
+(Decided 2026-12-03 after the first table.)
 
 ## Round structure (decided 2026-12-03)
 
@@ -160,14 +160,16 @@ lists, as a small per-ship correction table. The formula stays the default.
    opens FTL's own hangar on it as a preview (rooms, systems, crew, weapons,
    drones, augments with the hangar's info boxes). The value formula from the
    game's blueprints; a single price above 300 (the data's "never sold"
-   markers) counts as 300. `starting scrap = host's figure - (value - MEDIAN
-   of the three)`, the difference limited to +- 3/4 of the host's figure,
-   floor 30 (first built as the average without a limit; changed after the
-   table showed outliers such as a 40-crew ship worth 7485). Each player's
+   markers) counts as 300. `starting scrap = host's figure - (value - the
+   median of the whole pool)`, the difference limited to +- 3/4 of the host's
+   figure, floor 30: the same ship always gets the same scrap (first built
+   against the three ships offered; changed after the table showed outliers
+   such as a 40-crew ship worth 7485, and on Robert's word that only the
+   chosen ship may count). Each player's
    shop starts with its own scrap and the organiser checks each against its
    own budget. The table: `pvp/ship_values.csv`.
    Not built: a per-ship correction table. Open for play: the exchange rate
-   (the limit is reached often with three random ships).
+   (about a third of the ships sit at one of the two limits with 150 scrap).
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,

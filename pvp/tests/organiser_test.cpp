@@ -81,15 +81,19 @@ static void TestDraftMaths()
     d = OrgDraftDeal(2, 2, 3, 7);
     CHECK(d[0].size() == 2 && d[1].size() == 2, "2 ships: two each (never the same ship twice in an offer)");
 
-    CHECK(OrgDraftScrap(150, 500, { 400, 500, 600 }, 30) == 150, "the middle ship of three: the host's figure");
-    CHECK(OrgDraftScrap(150, 600, { 400, 500, 600 }, 30) == 50, "the strongest (+100 over the middle one): 100 less");
-    CHECK(OrgDraftScrap(150, 400, { 400, 500, 600 }, 30) == 250, "the weakest (-100): 100 more");
-    CHECK(OrgDraftScrap(150, 900, { 400, 500, 900 }, 30) == 37, "a ship worth 400 over the middle one: the difference is limited to 3/4 of the host's figure (113)");
-    CHECK(OrgDraftScrap(150, 400, { 400, 500, 7485 }, 30) == 250 && OrgDraftScrap(150, 500, { 400, 500, 7485 }, 30) == 150, "one extreme ship among the three does not move the other two (median, not average)");
-    CHECK(OrgDraftScrap(150, 100, { 100, 900, 950 }, 30) == 263, "... and a far cheaper one gains at most 3/4 too");
-    CHECK(OrgDraftScrap(40, 900, { 400, 500, 900 }, 30) == 30, "the floor still holds");
-    CHECK(OrgDraftScrap(150, 401, { 400, 401, 401 }, 30) == 150, "the middle value of three is the reference");
-    CHECK(OrgDraftScrap(150, 0, {}, 30) == 150, "no draft: the host's figure");
+    CHECK(OrgDraftScrap(150, 1170, 1170, 30) == 150, "a ship worth the reference: the host's figure");
+    CHECK(OrgDraftScrap(150, 1270, 1170, 30) == 50, "100 over the reference: 100 less");
+    CHECK(OrgDraftScrap(150, 1070, 1170, 30) == 250, "100 under: 100 more");
+    CHECK(OrgDraftScrap(150, 7485, 1170, 30) == 37 && OrgDraftScrap(150, 1400, 1170, 30) == 37, "far over: the difference is limited to 3/4 of the host's figure (113)");
+    CHECK(OrgDraftScrap(150, 700, 1170, 30) == 263, "far under: at most 3/4 more");
+    CHECK(OrgDraftScrap(40, 1400, 1170, 30) == 30, "the floor still holds");
+    {
+        std::vector<OrgOffer> pool;
+        for (int v : { 900, 7485, 1000, 1200, 1100 }) { OrgOffer o; o.value = v; pool.push_back(o); }
+        CHECK(OrgDraftReference(pool) == 1100, "the reference is the median of the whole pool (an extreme ship does not move it)");
+        OrgOffer o; o.value = 1150; pool.push_back(o);
+        CHECK(OrgDraftReference(pool) == 1125 && OrgDraftReference({}) == 0, "an even pool: between the two middle values; an empty pool: 0");
+    }
 
     uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS] = {};
     std::vector<OrgPairing> p = OrgMakePairings({ 0, 1, 2, 3 }, met, 99);
@@ -162,7 +166,7 @@ static void TestStateRoundTrip()
     std::printf("state on the wire\n");
     OrgState s;
     s.gameId = 77; s.gameName = "Rob's game"; s.phase = OrgPhase::Playing; s.draftNo = 2;
-    s.set.slots = 6; s.set.rounds = 12; s.set.scrap = 200; s.set.scrapFloor = 40; s.set.shopSeconds = 50; s.set.rerollCost = 20; s.set.metaHp = 80;
+    s.set.slots = 6; s.set.rounds = 12; s.set.scrap = 200; s.set.scrapFloor = 40; s.set.shopSeconds = 50; s.set.rerollCost = 20; s.set.metaHp = 80; s.set.draftReference = 1170;
     s.round.number = 3; s.round.kind = OrgRoundKind::Tournament; s.round.msLeft = 41000;
     OrgPairing p; p.a = 0; p.b = 5; p.host = 0; p.hostAddr = "10.1.2.3"; p.hostPort = 27015; p.winner = 5; p.done = true;
     s.round.pairings.push_back(p);
@@ -178,7 +182,7 @@ static void TestStateRoundTrip()
     OrgState t;
     CHECK(OrgReadState(r, t) && r.Left() == 0, "a state is read back whole");
     const OrgPlayer &q = t.players[5];
-    CHECK(t.gameId == 77 && t.gameName == "Rob's game" && t.phase == OrgPhase::Playing && t.set.slots == 6 && t.set.rounds == 12 && t.set.scrap == 200 && t.set.scrapFloor == 40, "game and settings");
+    CHECK(t.gameId == 77 && t.gameName == "Rob's game" && t.phase == OrgPhase::Playing && t.set.slots == 6 && t.set.rounds == 12 && t.set.scrap == 200 && t.set.scrapFloor == 40 && t.set.draftReference == 1170, "game and settings");
     CHECK(t.round.number == 3 && t.round.kind == OrgRoundKind::Tournament && t.round.msLeft == 41000 && t.round.pairings.size() == 1 && t.round.pairings[0].hostAddr == "10.1.2.3" && t.round.pairings[0].winner == 5 && t.round.pairings[0].done,
           "round: number, kind, countdown, pairings with fight host and result");
     CHECK(q.present && q.name == "Five" && q.colour == 6 && q.pick == 1 && q.ship == "PLAYER_SHIP_HARD" && q.shipValue == 812 && q.scrap == 133 && q.offers.size() == 1 && q.offers[0].name == "The Kestrel", "player: name, colour, draft, scrap");
@@ -286,7 +290,9 @@ static void TestGame()
     host.PickShip(0); b.PickShip(1); c.PickShip(2);
     Run(all, 1500, [&]() { return d.State().players[c.MyId()].pick == 2; });
     CHECK(d.State().phase == OrgPhase::Draft && d.State().players[0].pick == 0 && d.State().players[b.MyId()].pick == 1, "picks are seen by everybody; the draft waits for the last player");
-    auto expect = [&](const OrgPlayer &p) { std::vector<int32_t> v; for (const OrgOffer &o : p.offers) v.push_back(o.value); return OrgDraftScrap(200, p.offers[p.pick].value, v, 30); };
+    int32_t ref = OrgDraftReference(pool);
+    CHECK(d.State().set.draftReference == ref && ref == 495, "the pool's median value (495) is in the settings on every copy");
+    auto expect = [&](const OrgPlayer &p) { return OrgDraftScrap(200, p.offers[p.pick].value, ref, 30); };
     d.PickShip(1);
     Run(all, 2000, [&]() { return d.State().phase == OrgPhase::Playing && b.State().phase == OrgPhase::Playing && c.State().phase == OrgPhase::Playing; });
     CHECK(d.State().phase == OrgPhase::Playing && d.State().round.number == 1, "the last pick starts round 1");
@@ -297,7 +303,7 @@ static void TestGame()
         if (p.scrap != expect(p) || p.ship != p.offers[p.pick].ship || p.shipValue != p.offers[p.pick].value) scrapOk = false;
         if (p.scrap != 200) different = true;
     }
-    CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the middle one of their three), on every copy");
+    CHECK(scrapOk && different, "everybody's starting scrap = 200 - (their ship's value - the pool's median), on every copy: it depends on the ship alone");
 
     // The pairings and the fight links the organiser asks for.
     const OrgRound &rd = d.State().round;

@@ -70,7 +70,7 @@ static void WriteBytes(Writer &w, const std::vector<uint8_t> &b)
 void OrgWriteState(Writer &w, const OrgState &s)
 {
     w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
-    w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
+    w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
     w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8((uint8_t)s.round.pairings.size());
     for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0);
     uint8_t mask = 0;
@@ -95,7 +95,7 @@ bool OrgReadState(Reader &r, OrgState &s)
 {
     s = OrgState();
     s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
-    s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
+    s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.draftReference = r.I32(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
     s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32();
     int n = r.U8();
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
@@ -172,19 +172,23 @@ std::vector<std::vector<int>> OrgDraftDeal(int poolSize, int players, int per, u
     return out;
 }
 
-int32_t OrgDraftScrap(int32_t setting, int32_t pickedValue, const std::vector<int32_t> &offered, int32_t floor)
+int32_t OrgDraftScrap(int32_t setting, int32_t shipValue, int32_t reference, int32_t floor)
 {
-    if (offered.empty()) return std::max(floor, setting);
-    // Against the MEDIAN of the ships offered (one extreme ship among the three does not move the other two),
-    // and never by more than three quarters of the host's figure either way (a value far out - forty crew, a
-    // flagship - cannot empty or flood the shop).
-    std::vector<int32_t> sorted = offered;
-    std::sort(sorted.begin(), sorted.end());
-    size_t n = sorted.size();
-    long long median = n % 2 ? sorted[n / 2] : ((long long)sorted[n / 2 - 1] + sorted[n / 2] + 1) / 2;
+    // Never by more than three quarters of the host's figure either way: a value far out (forty crew, a
+    // flagship) can neither empty nor flood the shop.
     long long limit = ((long long)setting * 3 + 2) / 4;
-    long long diff = std::max(-limit, std::min(limit, (long long)pickedValue - median));
+    long long diff = std::max(-limit, std::min(limit, (long long)shipValue - reference));
     return (int32_t)std::max<long long>(floor, (long long)setting - diff);
+}
+
+int32_t OrgDraftReference(const std::vector<OrgOffer> &pool)
+{
+    if (pool.empty()) return 0;
+    std::vector<int32_t> v;
+    for (const OrgOffer &o : pool) v.push_back(o.value);
+    std::sort(v.begin(), v.end());
+    size_t n = v.size();
+    return n % 2 ? v[n / 2] : (int32_t)(((long long)v[n / 2 - 1] + v[n / 2] + 1) / 2);
 }
 
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &idsIn, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed)
@@ -558,13 +562,11 @@ bool Organiser::HostPick(int id, uint32_t draftNo, int index, std::string *why)
     pl.pick = (int8_t)index;
     pl.ship = pl.offers[index].ship;
     pl.shipValue = pl.offers[index].value;
-    std::vector<int32_t> values;
-    for (const OrgOffer &o : pl.offers) values.push_back(o.value);
-    pl.scrap = OrgDraftScrap(state.set.scrap, pl.shipValue, values, state.set.scrapFloor);
+    pl.scrap = OrgDraftScrap(state.set.scrap, pl.shipValue, state.set.draftReference, state.set.scrapFloor);
     std::string offered;
     for (const OrgOffer &o : pl.offers) offered += (offered.empty() ? "" : ", ") + o.ship + " " + std::to_string(o.value);
     Log("draft: player " + std::to_string(id) + " '" + pl.name + "' takes " + pl.ship + " (value " + std::to_string(pl.shipValue) + "; offered " + offered + ") -> starting scrap " + std::to_string(pl.scrap) +
-        " (the host's figure is " + std::to_string(state.set.scrap) + ", floor " + std::to_string(state.set.scrapFloor) + ")");
+        " (the host's figure is " + std::to_string(state.set.scrap) + ", the pool's median value " + std::to_string(state.set.draftReference) + ", floor " + std::to_string(state.set.scrapFloor) + ")");
     Changed();
     bool all = true;
     for (const OrgPlayer &q : state.players) if (q.present && q.pick < 0) all = false;
@@ -1005,7 +1007,7 @@ bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
     s.scrapFloor = std::max(0, std::min(s.scrap, s.scrapFloor));
     s.draft = (uint8_t)std::min<int>(3, s.draft);
     const OrgSettings &o = state.set;
-    if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds && s.rerollCost == o.rerollCost) return true;
+    if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds && s.rerollCost == o.rerollCost) return true;
     state.set = s;
     // What everybody said READY to has changed.
     for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
@@ -1067,6 +1069,7 @@ bool Organiser::Start(const std::vector<OrgOffer> &pool, uint32_t startSeed, std
         HostBeginRound();
         return true;
     }
+    state.set.draftReference = OrgDraftReference(pool);
     std::vector<std::vector<int>> deal = OrgDraftDeal((int)pool.size(), (int)ids.size(), per, seed);
     for (size_t k = 0; k < ids.size(); ++k)
     {
@@ -1076,7 +1079,7 @@ bool Organiser::Start(const std::vector<OrgOffer> &pool, uint32_t startSeed, std
         Log("draft: player " + std::to_string(ids[k]) + " '" + pl.name + "' is offered " + text);
     }
     state.phase = OrgPhase::Draft;
-    Log("game started with " + std::to_string(ids.size()) + " players: the draft (" + std::to_string(per) + " ships each out of " + std::to_string(pool.size()) + ", seed " + std::to_string(seed) + ")");
+    Log("game started with " + std::to_string(ids.size()) + " players: the draft (" + std::to_string(per) + " ships each out of " + std::to_string(pool.size()) + ", median value " + std::to_string(state.set.draftReference) + ", seed " + std::to_string(seed) + ")");
     Changed();
     return true;
 }
