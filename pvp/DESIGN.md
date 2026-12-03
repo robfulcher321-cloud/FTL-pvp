@@ -880,8 +880,10 @@ Value (`PvpShipValue.h`, numbers read in `ShipInput`): weapons, drones,
 augments (hidden ones too) at blueprint cost; each starting system at its buy
 price + the levels above the level it is sold at, at the blueprint's upgrade
 costs; every reactor bar at the price the upgrade screen asks on that ship;
-crew at the race's store price (a "one of this list" crew slot: the list's
-average); (hull - 30) x 3; missiles, drone parts and fuel at the item price.
+crew at the race's store price (the blueprint's `crewCount` crew and
+Hyperspace's; a "one of this list" slot: the list's average); (hull - 30) x 3;
+missiles, drone parts and fuel at the item price. A single price above 300 is
+a "never sold" marker in the data and counts as 300.
 
 `starting scrap = host's figure - (ship value - average of the three offered)`,
 not below `scrap_floor` (30). The pick sets the player's scrap account; the
@@ -926,6 +928,73 @@ list, join, name, colour, ready, settings, kick, start, pick, back, leave -
 each through the function its button calls), `cmd ship_values`, `info.org`.
 The MCP: `launch_group`, `org`, `org_game`, `ship_values` (`pvp/mcp/README.md`).
 
+### Status: the test PC, 2026-12-03 (builds 0872714 -> 1f407e1)
+
+Four copies of FTL on one PC (`launch_group 4`, all four up, same build and
+game data), driven by `org_game` through the buttons' own functions:
+
+* **Lobby.** Copy a hosts; b finds "Rob's game" in its list (the question went
+  out from `any`, 192.168.4.31 and 192.168.195.72 - the PC's second network -
+  to 255.255.255.255, x.y.z.255 and 127.0.0.1; the answer came back with the
+  host's address) and joins from the row; c and d join by address. Four
+  players, four colours; asking for a taken colour changes nothing. Shots:
+  `0872714_menu_host_join_buttons_copy_d_half`, `0872714_join_list_copy_d`,
+  `0872714_lobby_host_4players_copy_a`, `1f407e1_lobby_client_copy_b_labels_fixed`.
+* **Draft.** Twelve different ships offered, three each, with pictures
+  (`0872714_draft_copy_b`); every pick gave `150 - (value - average of three)`
+  with the floor, the same table on all four copies.
+* **Shop.** Every copy's run started by itself with the drafted ship and its
+  own scrap (30, 30, 204, 189); both fight links up, hosted by the players the
+  organiser named, on ports 27015 and 27017 (27016 is the lobby's).
+* **Fights.** READY on all four: two fights at once (1 v 3, 0 v 2). Name tags
+  in the players' colours on both screens; crew tint "found", thousands of
+  calls per copy; `0872714_fight_1v3_copy_b_...` and the zoom
+  `0872714_zoom_crew_outlines_...`: Ann's crew outlined green on her own ship,
+  Dee's orange on his.
+* **Result.** Each fight ended by Lua on its host: both results reached the
+  organiser, one win / one loss each, phase `results` on every copy.
+* **1v1 regression** on 1f407e1 (`launch_pair`, the direct mode): see the run's
+  notes for `run_scenario all`.
+
+Seen, from running four copies in one folder (not from this code as far as
+seen): FTL's "unable to save progress" window on one copy (four processes
+write one save folder) and FTL's crash-report question with missing texts on
+the menus of copies started after the first. Our lobby screens draw over that
+question and take the clicks.
+
+Not tested: two PCs (ZeroTier list, firewalls, a fight host that is not on the
+organiser's PC), a dropped organiser line in the real game (offline test
+only), kick and draft-off in the real game (offline + fake-game tests only),
+typing into the name / address fields by keyboard, colourblind mode.
+
+### `pvp/ship_values.csv` (312 ships, build 1f407e1)
+
+Mean 1247, median 1170, sd 440; 80 % of the ships lie between 993 and 1512.
+
+* The first table showed two faults, both fixed: prices that are markers for
+  "never sold" (999, 9999, 2147483647: unique crew, a cloaking level that
+  cannot be bought) put five ships at 8000 - 12700 - a single price now counts
+  for at most 300 (`capped_prices` in the csv: 14 ships); and the crew of
+  `<crewCount>` was not counted at all.
+* Vanilla A layouts, as expected at the low end and close together: Kestrel
+  904 (the second lowest of all), Crystal 972, Zoltan 1003, Slug 1012, Fed
+  1031, Stealth 1037, Mantis 1053, Lanius 1063, Engi 1087, Rock 1125.
+  The Kestrel in parts: weapons 115 (45 + 70), systems 362, reactor 210
+  (8 bars), crew 105 (3 x 35), consumables 62, hull 0.
+* Outliers above mean + 2 sd, all explained by content, none corrected:
+  `CREW_SHIP_WITHER` 7485 (40 crew), `PLAYER_SHIP_PLEASUREFLAG` 3327 (21 crew,
+  16 reactor bars), `PLAYER_SHIP_FLAGSHIP_2` 2481, `PLAYER_SHIP_SYLVAN_3` 2325.
+  Whoever is offered the first would start at the floor; such ships could be
+  left out of the pool or given a table entry (not built).
+* Nine ships have no crew in the blueprint (automated ships, and one
+  crewser): their crew value is 0, which is right for the drones-only ones.
+* Fuel is 0 in every Multiverse ship definition, so it adds nothing.
+* **The swing is large next to the host's 150 scrap.** In the test draft one
+  player's three ships were worth 789, 962 and 1372: 402, 229 or 30 scrap.
+  The formula does what the plan says; whether a full price difference is the
+  right exchange rate (or half of it, or a cap) is a balance question for
+  play.
+
 ### Open points
 
 * Two fighters reporting different winners (both ships destroyed in the same
@@ -937,8 +1006,8 @@ The MCP: `launch_group`, `org`, `org_game`, `ship_values` (`pvp/mcp/README.md`).
 * The organiser trusts a player's `Listening` port and its own view of that
   player's address; a fight host behind another NAT than the organiser sees
   would not be reachable (same-network play is the supported case).
-* Fuel counts in the value though an arena uses none (the plan lists it; it is
-  the same 16 for nearly every ship).
+* A player in green has the outline FTL uses for "selected": his selected crew
+  look like his unselected ones.
 
 ## Pausing
 
@@ -947,7 +1016,7 @@ connection is down or silent (see "When the connection drops"). FTL also pauses 
 windows open; those must keep game time running during PvP (hook FTL's pause
 checks). Milestone 3.
 
-## Status (code as of 0.13.0, protocol 25; test PC sessions of 2026-12-02 and 2026-12-03)
+## Status (code as of 0.14.0, protocol 26; test PC sessions of 2026-12-02 and 2026-12-03; 0.14's results are under "Organised games")
 
 ### After the first real game (0.11.0, Robert host, a friend guest, over ZeroTier): builds 3f4202e -> 846a5a4
 

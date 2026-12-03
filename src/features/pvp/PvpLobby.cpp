@@ -1115,6 +1115,18 @@ bool PvpLobbyRunStarted(const std::string &ship)
 void PvpLobbyArenaLeft()
 {
     if (!g_released || g_shopOpen || g_shopPending) Note("left the run - shop closed");
+    if (g_shopOpen)
+    {
+        // Leaving a run with the store window still open (Esc > hangar in the shop) and starting another crashed the
+        // game within a second of the new run (test PC, 2026-12-03, every time): FTL keeps CommandGui's store screen
+        // "open" across runs, pointing at a store that is gone. The window is closed here, while its store is alive.
+        CApp *app = App();
+        if (app && app->gui && (app->gui->storeScreens.bOpen || app->gui->shipScreens.bOpen))
+        {
+            CloseShopWindows(app->gui);
+            Note("shop: store / ship window closed with the run");
+        }
+    }
     g_released = true;
     g_shopPending = false;
     g_shopOpen = false;

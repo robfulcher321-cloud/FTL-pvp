@@ -147,7 +147,8 @@ lists, as a small per-ship correction table. The formula stays the default.
      untouched.
    - Not built: host migration; a Steam / server list; the game going on
      after one round (stage 4).
-   - Not tested: finding a game across two PCs on ZeroTier (one PC only).
+   - Tested on one PC with four copies (build 1f407e1): list, join, lobby,
+     two fights at once, results. Not tested: two PCs / ZeroTier.
 2. **Player colours in fights** - BUILT (0.14): name tag and crew outline in
    the owner's colour on both screens; a selected crew member keeps FTL's
    green; AI keeps FTL's red (only fights between two players are tinted).
@@ -156,8 +157,10 @@ lists, as a small per-ship correction table. The formula stays the default.
    `starting scrap = host's figure - (value - average of the three)`, floor
    30; each player's shop starts with its own scrap and the organiser checks
    each against its own budget. The table of every ship: `pvp/ship_values.csv`.
+   A single price above 300 (the data's "never sold" markers) counts as 300.
    Not built: the per-ship correction table for outliers (see the csv's notes
-   in `DESIGN.md`).
+   in `DESIGN.md`). Open for play: the scrap swing is large next to 150
+   starting scrap (a test draft gave 30 / 229 / 402 for one player's three).
 4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
    → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
    its players); results reported; ship reset between fights; meta HP,
