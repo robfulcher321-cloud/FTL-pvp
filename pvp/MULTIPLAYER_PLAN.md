@@ -207,9 +207,9 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    - no time limit: sudden death (4c);
    - after every fight: scrap 40, +20 a win, +10 / +20 / +30 for a streak of
      2 / 3 / 4+ (win or loss streak); a loss costs meta HP (AI: 8 + 2 x round,
-     players: 15 + 3 x round, the tournament: 0; a loss to the AI - an AI
-     round or a ghost - can't deal the final blow: it leaves at least 1, only
-     a real player eliminates: Robert, 2026-12-03); at 0 a player is out and
+     players: 15 + 3 x round, the tournament: 0; a loss to an AI ship
+     can't deal the final blow: it leaves at least 1; a player - or a ghost,
+     as in TFT - eliminates: Robert, 2026-12-03); at 0 a player is out and
      watches; the game ends when one player is left or the rounds are played:
      the winner and everybody's place on every copy, BACK TO LOBBY for a rematch;
    - a strip at the top of the screen in a fight (round, clock, fights done),

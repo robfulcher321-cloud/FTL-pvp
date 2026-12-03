@@ -891,9 +891,10 @@ void Organiser::HostEndRound()
             if (!won)
             {
                 int32_t dmg = OrgScaledDamage(OrgLossDamage(rd.number, rd.kind), p.stomp);
-                // A loss to the AI (an AI round, or the ghost a left-over player fights) hurts the same, but can't
-                // deal the final blow: it leaves at least 1 meta HP. Only a real player eliminates (Robert, 2026-12-03).
-                bool toAi = p.b == ORG_NOBODY && who == p.a;
+                // A loss to an AI ship (an AI round, or a left-over player's AI fight with no ghost to copy) hurts the
+                // same, but can't deal the final blow: it leaves at least 1 meta HP. A GHOST counts as a player and
+                // can eliminate, as in TFT / Battlegrounds (Robert, 2026-12-03).
+                bool toAi = p.b == ORG_NOBODY && who == p.a && p.ghost == ORG_NOBODY;
                 int32_t hp = pl.metaHp - dmg;
                 if (toAi && hp < 1) hp = std::min(pl.metaHp, (int32_t)1);
                 pl.lastDamage = pl.metaHp - hp;
