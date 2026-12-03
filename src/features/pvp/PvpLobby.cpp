@@ -1088,11 +1088,8 @@ namespace
     struct Btn { int x = 0, y = 0, w = 0, h = 0; bool shown = false; bool Hit(int px, int py) const { return shown && px >= x && px < x + w && py >= y && py < y + h; } };
     Btn g_btnName, g_btnMinus, g_btnPlus, g_btnMinus10, g_btnPlus10, g_btnReady, g_btnShop, g_btnReroll, g_btnInspect, g_btnInsPrev, g_btnInsNext, g_btnInsClose;
 
-    void Box(int x, int y, int w, int h, GL_Color fill, GL_Color edge)
-    {
-        CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, fill);
-        CSurface::GL_DrawRectOutline(x, y, w, h, edge, 2.f);
-    }
+    // Drawn with FTL's own look (PvpUi.h): FTL's window frame for the panel and the OTHER SHIPS window, FTL's
+    // button colours and button font, its off-white / grey / green / red for the text.
     void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit);
 
     // INSPECT (organised games): another player's ship as the organiser last accepted it (at its last GO) - its
@@ -1124,23 +1121,24 @@ namespace
         const pvp::OrgState &st = Org().State();
         if (g_inspect >= MAX_PLAYERS || !st.players[g_inspect].present) { g_inspect = -1; return; }
         const pvp::OrgPlayer &p = st.players[g_inspect];
-        GL_Color text(0.85f, 0.95f, 1.f, 1.f), dim(0.6f, 0.7f, 0.8f, 1.f);
+        GL_Color text = pvpui::White(), dim = pvpui::Dim();
         int x = 336, y = 96, w = 580, h = 520;
-        Box(x, y, w, h, GL_Color(0.03f, 0.05f, 0.09f, 0.97f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+        pvpui::Window(x, y, w, h);
         ShipBlueprint *sb = G_->GetBlueprints()->GetShipBlueprint(p.ship, -1);
         std::string shipName = sb && sb->blueprintName == p.ship ? sb->name.GetText() : p.ship;
         CSurface::GL_SetColor(text);
-        freetype::easy_print(14, (float)(x + 14), (float)(y + 10), p.name + "  -  " + shipName);
+        freetype::easy_print(pvpui::F_HEAD, (float)(x + 18), (float)(y + 16), p.name + "  -  " + shipName);
         CSurface::GL_SetColor(dim);
-        freetype::easy_print(10, (float)(x + 14), (float)(y + 34), "Meta HP " + std::to_string(p.metaHp) + "   Wins " + std::to_string(p.wins) + "   Losses " + std::to_string(p.losses) + "   Scrap " + std::to_string(p.scrap) +
+        freetype::easy_print(10, (float)(x + 18), (float)(y + 38), "Meta HP " + std::to_string(p.metaHp) + "   Wins " + std::to_string(p.wins) + "   Losses " + std::to_string(p.losses) + "   Scrap " + std::to_string(p.scrap) +
                                                                      (p.eliminated ? "   ELIMINATED" : ""));
-        DrawButton(g_btnInsPrev, x + w - 250, y + 8, 70, 24, "< PREV", false);
-        DrawButton(g_btnInsNext, x + w - 176, y + 8, 70, 24, "NEXT >", false);
-        DrawButton(g_btnInsClose, x + w - 102, y + 8, 90, 24, "CLOSE", false);
+        DrawButton(g_btnInsPrev, x + w - 264, y + 12, 74, 26, "< PREV", false);
+        DrawButton(g_btnInsNext, x + w - 186, y + 12, 74, 26, "NEXT >", false);
+        DrawButton(g_btnInsClose, x + w - 108, y + 12, 90, 26, "CLOSE", false);
+        pvpui::Divider(x + 16, y + 56, w - 32);
         if (p.loadout.empty())
         {
             CSurface::GL_SetColor(dim);
-            freetype::easy_printAutoNewlines(11, (float)(x + 14), (float)(y + 70), w - 28, "No finished shop yet: this is shown from the first fight on, as the ship was when its fights began.");
+            freetype::easy_printAutoNewlines(11, (float)(x + 18), (float)(y + 72), w - 36, "No finished shop yet: this is shown from the first fight on, as the ship was when its fights began.");
             CSurface::GL_SetColor(COLOR_WHITE);
             return;
         }
@@ -1150,7 +1148,7 @@ namespace
         Snapshot sn;
         sn.Read(r);
         if (!r.Ok()) { g_inspect = -1; return; }
-        int col1 = x + 14, col2 = x + 300, ly = y + 62;
+        int col1 = x + 18, col2 = x + 300, ly = y + 68;
         auto head = [&](int cx, int &cy, const std::string &t) { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)cx, (float)cy, t); cy += 16; };
         auto line = [&](int cx, int &cy, const std::string &t) { CSurface::GL_SetColor(text); freetype::easy_print(11, (float)cx, (float)cy, t); cy += 15; };
         int y1 = ly, y2 = ly;
@@ -1174,17 +1172,14 @@ namespace
         y2 += 8;
         head(col2, y2, "MISSILES " + std::to_string(sn.missiles) + "   DRONE PARTS " + std::to_string(sn.droneParts));
         CSurface::GL_SetColor(dim);
-        freetype::easy_print(9, (float)(x + 14), (float)(y + h - 18), "As the organiser accepted it when its last fights began.");
+        freetype::easy_print(9, (float)(x + 18), (float)(y + h - 24), "As the organiser accepted it when its last fights began.");
         CSurface::GL_SetColor(COLOR_WHITE);
     }
+    // A button as FTL's TextButton looks: yellow under the mouse, pressed in on the click; `lit` = it is on (green).
     void DrawButton(Btn &b, int x, int y, int w, int h, const std::string &label, bool lit)
     {
         b.x = x; b.y = y; b.w = w; b.h = h; b.shown = true;
-        GL_Color fill = lit ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f);
-        int dy = PvpUiButtonState(x, y, w, h, fill);
-        Box(x, y + dy, w, h, fill, GL_Color(0.75f, 0.9f, 1.f, 1.f));
-        CSurface::GL_SetColor(GL_Color(1.f, 1.f, 1.f, 1.f));
-        freetype::easy_printCenter(12, (float)(x + w / 2), (float)(y + dy + (h - 14) / 2), label);
+        pvpui::Button(x, y, w, h, label, lit ? 1 : 0);
     }
 
     std::string PlayerLine(int id, bool brief)
@@ -1206,7 +1201,7 @@ namespace
         CApp *app = App();
         if (!app) return;
         const Player &me = g_players[MyId()];
-        GL_Color text(0.85f, 0.95f, 1.f, 1.f), dim(0.6f, 0.7f, 0.8f, 1.f), good(0.45f, 1.f, 0.45f, 1.f), bad(1.f, 0.5f, 0.4f, 1.f);
+        GL_Color text = pvpui::White(), dim = pvpui::Dim(), good = pvpui::Green(), bad = pvpui::Red();
         bool noteOn = !g_note.empty() && pvp::NowMs() - g_noteAt < 12000;
 
         if (app->menu.bOpen)
@@ -1216,38 +1211,41 @@ namespace
             if (OrgMode()) return; // an organised game has its own screens in the menu (PvpOrgGame.cpp)
             bool hangar = app->menu.shipBuilder.bOpen;
             if (hangar && app->menu.shipBuilder.shipSelect.bOpen) return; // FTL's ship list fills the screen
-            int x = hangar ? 838 : 12, y = hangar ? 296 : 60, w = 432, h = 152;
-            Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+            // One of FTL's windows. In the menu: at the left, level with the menu's column (HANGAR / OPTIONS / QUIT
+            // at the right: PvpOrgGame.cpp MenuLayout).
+            int x = hangar ? 834 : 40, y = hangar ? 290 : 250, w = 440, h = 168;
+            pvpui::Window(x, y, w, h);
             CSurface::GL_SetColor(text);
-            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), "PVP LOBBY  -  round " + std::to_string(g_set.round));
+            freetype::easy_print(pvpui::F_HEAD, (float)(x + 16), (float)(y + 14), "PVP LOBBY  -  round " + std::to_string(g_set.round));
             CSurface::GL_SetColor(dim);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 36), "YOUR NAME");
-            std::string shown = g_editingName ? g_myName + "_" : ShownName(MyId());
-            DrawButton(g_btnName, x + 90, y + 30, 190, 22, shown, g_editingName);
+            freetype::easy_print(10, (float)(x + 16), (float)(y + 46), "YOUR NAME");
+            // (a text box: FTL's yellow edge and a blinking cursor while it is typed in)
+            g_btnName.x = x + 96; g_btnName.y = y + 38; g_btnName.w = 190; g_btnName.h = 24; g_btnName.shown = true;
+            pvpui::Field(g_btnName.x, g_btnName.y, g_btnName.w, g_btnName.h, g_editingName ? g_myName : ShownName(MyId()), "click to type", g_editingName);
             CSurface::GL_SetColor(dim);
-            freetype::easy_print(10, (float)(x + 288), (float)(y + 36), g_editingName ? "Enter = done" : "click to change");
+            freetype::easy_print(10, (float)(x + 294), (float)(y + 46), g_editingName ? "Enter = done" : "click to change");
             CSurface::GL_SetColor(text);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 60), "You:  " + PlayerLine(MyId(), false));
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 76), "Opponent:  " + (OtherId() < 0 ? std::string("-") : PlayerLine(OtherId(), false)));
+            freetype::easy_print(10, (float)(x + 16), (float)(y + 70), "You:  " + PlayerLine(MyId(), false));
+            freetype::easy_print(10, (float)(x + 16), (float)(y + 86), "Opponent:  " + (OtherId() < 0 ? std::string("-") : PlayerLine(OtherId(), false)));
             CSurface::GL_SetColor(dim);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "STARTING SCRAP");
+            freetype::easy_print(10, (float)(x + 16), (float)(y + 114), "STARTING SCRAP");
             CSurface::GL_SetColor(text);
-            freetype::easy_printCenter(13, (float)(x + 236), (float)(y + 99), std::to_string(g_set.scrap));
+            freetype::easy_printCenter(pvpui::F_HEAD, (float)(x + 242), (float)(y + 112), std::to_string(g_set.scrap));
             if (IsHost())
             {
-                DrawButton(g_btnMinus10, x + 126, y + 98, 38, 22, "-50", false);
-                DrawButton(g_btnMinus, x + 168, y + 98, 38, 22, "-10", false);
-                DrawButton(g_btnPlus, x + 266, y + 98, 38, 22, "+10", false);
-                DrawButton(g_btnPlus10, x + 308, y + 98, 38, 22, "+50", false);
+                DrawButton(g_btnMinus10, x + 130, y + 107, 40, 24, "-50", false);
+                DrawButton(g_btnMinus, x + 174, y + 107, 40, 24, "-10", false);
+                DrawButton(g_btnPlus, x + 272, y + 107, 40, 24, "+10", false);
+                DrawButton(g_btnPlus10, x + 316, y + 107, 40, 24, "+50", false);
             }
             else
             {
                 CSurface::GL_SetColor(dim);
-                freetype::easy_print(10, (float)(x + 270), (float)(y + 104), "(the host sets it)");
+                freetype::easy_print(10, (float)(x + 276), (float)(y + 114), "(the host sets it)");
             }
             CSurface::GL_SetColor(noteOn ? bad : dim);
-            freetype::easy_print(10, (float)(x + 10), (float)(y + 130),
-                                 noteOn ? g_note : (me.stage == ST_HANGAR ? "Pick your ship and press START to go to the shop." : "NEW GAME opens the hangar: pick your ship there."));
+            freetype::easy_print(10, (float)(x + 16), (float)(y + 142),
+                                 noteOn ? g_note : (me.stage == ST_HANGAR ? "Pick your ship and press START to go to the shop." : "HANGAR opens the hangar: pick your ship there."));
             CSurface::GL_SetColor(COLOR_WHITE);
             return;
         }
@@ -1262,8 +1260,10 @@ namespace
         // y 96) and covered the top of every info box (Robert). Everything is
         // drawn in FTL's own 1280 x 720 frame, which FTL scales to the window
         // as a whole, so the two can't meet at another resolution either.
-        int x = 8, y = 296, w = 316, h = OrgMode() ? 262 : 226;
-        Box(x, y, w, h, GL_Color(0.03f, 0.06f, 0.1f, 0.9f), GL_Color(0.45f, 0.7f, 0.95f, 1.f));
+        // One of FTL's windows (its glow reaches 7 px outside these numbers; the text keeps 14 px inside them).
+        int x = 10, y = 296, w = 316, h = OrgMode() ? 272 : 234;
+        pvpui::Window(x, y, w, h);
+        y += 4; // (the frame's edge is thicker than the old box's: everything inside sits a little lower)
         CSurface::GL_SetColor(text);
         const bool upgradeOnly = UpgradeOnly(g_shopRound);
         if (OrgMode())
@@ -1272,41 +1272,41 @@ namespace
             const pvp::OrgState &os = Org().State();
             const pvp::OrgPlayer &om = Org().Me();
             std::string title = (upgradeOnly ? "UPGRADES  -  round " : "SHOP  -  round ") + std::to_string(os.round.number) + " of " + std::to_string(os.set.rounds);
-            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), title);
+            freetype::easy_print(pvpui::F_HEAD, (float)(x + 14), (float)(y + 8), title);
             if (os.round.msLeft >= 0 && !os.round.fighting)
             {
                 int secs = (os.round.msLeft + 999) / 1000;
                 CSurface::GL_SetColor(secs <= 10 ? bad : text);
-                freetype::easy_print(13, (float)(x + w - 60), (float)(y + 8), std::to_string(secs) + " s");
+                freetype::easy_printRightAlign(pvpui::F_HEAD, (float)(x + w - 14), (float)(y + 8), std::to_string(secs) + " s");
                 CSurface::GL_SetColor(text);
             }
             std::string next = os.round.kind == pvp::OrgRoundKind::Tournament ? "Next: the tournament (no meta HP lost)"
                              : OtherId() < 0 ? "Next: a fight against an AI ship"
                              : "Next: you against " + ShownName(OtherId());
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, next);
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, "Meta HP " + std::to_string(om.metaHp) + "   Wins " + std::to_string(om.wins) + "   Losses " + std::to_string(om.losses) +
+            freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 34), w - 28, next);
+            freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 68), w - 28, "Meta HP " + std::to_string(om.metaHp) + "   Wins " + std::to_string(om.wins) + "   Losses " + std::to_string(om.losses) +
                                              (om.lastIncome > 0 ? "   (+" + std::to_string(om.lastIncome) + " scrap last round)" : std::string()));
         }
         else
         {
-            freetype::easy_print(13, (float)(x + 10), (float)(y + 8), (upgradeOnly ? "UPGRADES  -  round " : "PVP SHOP  -  round ") + std::to_string(g_shopRound % 1000u));
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 34), w - 20, "You:  " + PlayerLine(MyId(), true));
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 68), w - 20, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
+            freetype::easy_print(pvpui::F_HEAD, (float)(x + 14), (float)(y + 8), (upgradeOnly ? "UPGRADES  -  round " : "PVP SHOP  -  round ") + std::to_string(g_shopRound % 1000u));
+            freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 34), w - 28, "You:  " + PlayerLine(MyId(), true));
+            freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 68), w - 28, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
         }
-        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "The host refused this ship: " + me.auditWhy); }
-        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 104), w - 20, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
-        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 10), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
+        if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 104), w - 28, "The host refused this ship: " + me.auditWhy); }
+        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 104), w - 28, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
+        else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 14), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
         CSurface::GL_SetColor(dim);
         if (me.audit != 2)
-            freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 126), w - 20, noteOn ? g_note : upgradeOnly
+            freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 126), w - 28, noteOn ? g_note : upgradeOnly
                 ? "No shop before the first fight: upgrade system levels and the reactor. The shop opens after every fight."
                 : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
-        DrawButton(g_btnShop, x + 10, y + 188, 112, 28, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
-        DrawButton(g_btnReady, x + 128, y + 188, 178, 28, g_ready ? "READY  (click to undo)" : g_readyPending ? "READY..." : "READY", g_ready || g_readyPending);
+        DrawButton(g_btnShop, x + 14, y + 190, 118, 30, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
+        DrawButton(g_btnReady, x + 138, y + 190, 164, 30, g_ready ? "READY (UNDO)" : g_readyPending ? "READY..." : "READY", g_ready || g_readyPending);
         if (OrgMode())
         {
             // A look at the other players' ships. (REROLL is in the store window itself: DrawStoreReroll.)
-            DrawButton(g_btnInspect, x + 10, y + 224, 140, 28, "OTHER SHIPS", g_inspect >= 0);
+            DrawButton(g_btnInspect, x + 14, y + 228, 150, 28, "OTHER SHIPS", g_inspect >= 0);
         }
         DrawInspect();
         CSurface::GL_SetColor(COLOR_WHITE);
@@ -1345,11 +1345,12 @@ namespace
         for (const NameTag &t : NameTags())
         {
             int tw = freetype::easy_measureWidth(13, t.name);
-            CSurface::GL_DrawRect((float)(t.x - tw / 2 - 8), (float)(t.y - 3), (float)(tw + 16), 22.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-            // An organised game: each player's own colour, the same on every screen. A direct 1v1: green / red as before.
-            GL_Color c = t.ship ? GL_Color(1.f, 0.6f, 0.55f, 1.f) : GL_Color(0.55f, 1.f, 0.6f, 1.f);
+            // An organised game: each player's own colour, the same on every screen. A direct 1v1: FTL's green / red.
+            GL_Color c = t.ship ? pvpui::Red() : pvpui::Green();
             float r = 0.f, g = 0.f, b = 0.f;
             if (PvpOrgShipColour(t.ship, r, g, b)) c = GL_Color(r, g, b, 1.f);
+            // (a see-through tag with a thin edge in the player's colour: the ship under it stays visible)
+            pvpui::Slot(t.x - tw / 2 - 9, t.y - 4, tw + 18, 24, GL_Color(c.r, c.g, c.b, 0.7f), 0.55f);
             CSurface::GL_SetColor(c);
             freetype::easy_printCenter(13, (float)t.x, (float)t.y, t.name);
         }

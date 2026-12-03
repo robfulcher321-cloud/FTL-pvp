@@ -13,6 +13,7 @@
 #include "CustomBackgroundObject.h"
 #include <algorithm>
 #include <cmath>
+#include "features/pvp/PvpUi.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
@@ -527,7 +528,9 @@ static void BeginFight(const char *what)
 unsigned PvpArenaFightNo() { return g_fightNo; }
 bool PvpArenaCountingDown() { return (g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && CountingDown(); }
 
-// The 3-2-1, big in the middle of the screen (drawn over everything, from MouseControl::OnRender).
+// The 3-2-1, big in the middle of the screen (drawn over everything, from MouseControl::OnRender): one of FTL's
+// windows (pvpui::Window = FTL's WindowFrame), GET READY in FTL's button font and the number in FTL's title
+// lettering, in the yellow FTL gives what is selected.
 void PvpArenaRenderCountdown()
 {
     if (!PvpArenaCountingDown()) return;
@@ -535,16 +538,12 @@ void PvpArenaRenderCountdown()
     int n = 3 - (int)(gone / 1000);
     if (n < 1) return;
     float t = (float)(gone % 1000) / 1000.f; // (each number shrinks a little and fades in its second)
-    float scale = 4.5f - 1.5f * t;
-    CSurface::GL_DrawRect(500.f, 250.f, 280.f, 170.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-    CSurface::GL_SetColor(GL_Color(0.85f, 0.95f, 1.f, 1.f));
-    freetype::easy_printCenter(14, 640.f, 262.f, "GET READY");
-    CSurface::GL_PushMatrix();
-    CSurface::GL_Translate(640.f, 330.f);
-    CSurface::GL_Scale(scale, scale, 1.f);
-    CSurface::GL_SetColor(GL_Color(1.f, 0.85f, 0.3f, 1.f - 0.4f * t));
-    freetype::easy_printCenter(24, 0.f, -14.f, std::to_string(n));
-    CSurface::GL_PopMatrix();
+    float scale = 3.4f - 0.9f * t;
+    pvpui::Window(520, 240, 240, 184);
+    pvpui::PrintCentre(pvpui::F_BTN, 640, 256, "GET READY", pvpui::White());
+    GL_Color c = pvpui::Yellow();
+    c.a = 1.f - 0.4f * t;
+    pvpui::PrintTitle(640, (int)(352.f - 16.f * scale), scale, std::to_string(n), c); // (the number stays centred on y 352 as it shrinks)
     CSurface::GL_SetColor(COLOR_WHITE);
 }
 
@@ -1197,6 +1196,39 @@ HOOK_METHOD_PRIORITY(StarMap, Open, -10000, () -> void)
     LOG_HOOK("HOOK_METHOD_PRIORITY -> StarMap::Open -> Begin (PvpArena.cpp)\n")
     if (g_state != ArenaState::Inactive || PvpLobbyShopping()) return; // (nor from the shop: nobody ever jumps - Robert, 2026-12-04)
     super();
+}
+
+// No JUMP button where nobody may jump (Robert, 2026-12-04: "we don't need JUMP, remove JUMP"): wherever the jump
+// map is locked (the hook above), FTL's FTL-drive button (CommandGui::ftlButton: the JUMP button with its
+// pilot / engines pull-out, img/buttons/FTL/*) is not drawn, has no mouse on it and takes no click. Highest
+// priority = innermost hook: only FTL's own button goes; what other hooks draw around it stays (Hyperspace
+// draws a mod's event buttons from its FTLButton::OnRender hook - EventButtons.cpp).
+static bool PvpNoJump() { return g_state != ArenaState::Inactive || PvpLobbyShopping(); }
+
+HOOK_METHOD_PRIORITY(FTLButton, OnRender, 9999, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> FTLButton::OnRender -> Begin (PvpArena.cpp)\n")
+    if (PvpNoJump()) return;
+    super();
+}
+
+HOOK_METHOD_PRIORITY(FTLButton, MouseMove, 9999, (int mX, int mY, bool silent) -> void)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> FTLButton::MouseMove -> Begin (PvpArena.cpp)\n")
+    if (PvpNoJump())
+    {
+        bHover = false;
+        bHoverRaw = bHoverPilot = bHoverEngine = false; // (no tooltip for a button that is not there)
+        return;
+    }
+    super(mX, mY, silent);
+}
+
+HOOK_METHOD_PRIORITY(FTLButton, MouseClick, 9999, (int mX, int mY) -> bool)
+{
+    LOG_HOOK("HOOK_METHOD_PRIORITY -> FTLButton::MouseClick -> Begin (PvpArena.cpp)\n")
+    if (PvpNoJump()) return false;
+    return super(mX, mY);
 }
 
 // ---- The opponent's rooms look like a player ship's rooms.

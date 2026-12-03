@@ -2,7 +2,8 @@
 //
 // What the player sees, all in FTL's main menu:
 //
-//   HOST GAME / JOIN GAME   two buttons at the top left, in a PvP run
+//   HOST GAME / JOIN GAME   FTL's own menu, which in a PvP run reads HOST GAME, JOIN
+//                           GAME, OPTIONS, QUIT (MenuLayout, near the end of this file)
 //   join                    the games found on the local network (ZeroTier /
 //                           Radmin count as one), click one; or an address
 //   lobby                   the slots with every player's name, colour and
@@ -24,13 +25,15 @@
 // hook at the end), and works out what a ship is worth from the game's
 // blueprints (PvpShipValue.h).
 //
-// Everything drawn is in FTL's own 1280 x 720 frame.
+// Everything drawn is in FTL's own 1280 x 720 frame, with FTL's own look:
+// its window frame, button colours and fonts (PvpUi.h, pvp/UI_REDESIGN.md).
 
 #include "Global.h"
 #include "Colors.h"
 #include "CustomShipSelect.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpUi.h"
+#include "CustomColors.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpSpectate.h"
@@ -708,7 +711,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -718,42 +721,40 @@ namespace
         return m ? m->position : Point(-1, -1);
     }
 
-    void Box(int x, int y, int w, int h, GL_Color fill, GL_Color edge)
+    // ---- Everything below is drawn with FTL's own look (PvpUi.h): FTL's window frame for a screen, FTL's button
+    // ---- colours and fonts, its off-white / grey / yellow for text.
+    const GL_Color &C_TEXT = g_defaultTextButtonColors[1]; // FTL's off-white (a mod's <colors> change it with FTL's buttons)
+    const GL_Color C_DIM(150.f / 255.f, 165.f / 255.f, 160.f / 255.f, 1.f), C_GOOD(120.f / 255.f, 1.f, 120.f / 255.f, 1.f), C_BAD(1.f, 80.f / 255.f, 70.f / 255.f, 1.f);
+    const int F_SMALL = pvpui::F_SMALL, F_TEXT = pvpui::F_TEXT, F_HEAD = pvpui::F_HEAD, F_BIG = pvpui::F_BIG;
+
+    void Text(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::Print(size, x, y, t, c); }
+    void TextCentre(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::PrintCentre(size, x, y, t, c); }
+    void TextRight(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::PrintRight(size, x, y, t, c); }
+    // A button (FTL's TextButton look, lit under the mouse, pressed in on a click): drawn now, remembered for the
+    // next click. `lit`: 1 = on (green), 2 = cannot be pressed (grey).
+    void UiButton(int x, int y, int w, int h, const std::string &label, int act, int arg = 0, int lit = 0)
     {
-        CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, fill);
-        CSurface::GL_DrawRectOutline(x, y, w, h, edge, 2.f);
-    }
-    void Text(int size, int x, int y, const std::string &t, GL_Color c)
-    {
-        CSurface::GL_SetColor(c);
-        freetype::easy_print(size, (float)x, (float)y, t);
-    }
-    void TextCentre(int size, int x, int y, const std::string &t, GL_Color c)
-    {
-        CSurface::GL_SetColor(c);
-        freetype::easy_printCenter(size, (float)x, (float)y, t);
-    }
-    void TextRight(int size, int x, int y, const std::string &t, GL_Color c)
-    {
-        CSurface::GL_SetColor(c);
-        freetype::easy_printRightAlign(size, (float)x, (float)y, t);
-    }
-    // A button: drawn now, remembered for the next click. `lit`: 1 = on (green), 2 = cannot be pressed (dim).
-    void Button(int x, int y, int w, int h, const std::string &label, int act, int arg = 0, int lit = 0)
-    {
-        GL_Color fill = lit == 1 ? GL_Color(0.15f, 0.45f, 0.2f, 0.95f) : (lit == 2 ? GL_Color(0.1f, 0.11f, 0.13f, 0.95f) : GL_Color(0.12f, 0.16f, 0.22f, 0.95f));
-        int dy = PvpUiButtonState(x, y, w, h, fill, lit != 2);
-        Box(x, y + dy, w, h, fill, lit == 2 ? GL_Color(0.35f, 0.4f, 0.45f, 1.f) : GL_Color(0.75f, 0.9f, 1.f, 1.f));
-        TextCentre(12, x + w / 2, y + dy + (h - 14) / 2, label, lit == 2 ? GL_Color(0.5f, 0.55f, 0.6f, 1.f) : GL_Color(1.f, 1.f, 1.f, 1.f));
+        pvpui::Button(x, y, w, h, label, lit);
         if (lit != 2) { Btn b = { x, y, w, h, act, arg, label }; g_btns.push_back(b); }
     }
     void Swatch(int x, int y, int w, int h, int colour)
     {
         CSurface::GL_DrawRect((float)x, (float)y, (float)w, (float)h, ColourOf(colour));
-        CSurface::GL_DrawRectOutline(x, y, w, h, GL_Color(0.f, 0.f, 0.f, 1.f), 1.f);
+        CSurface::GL_DrawRectOutline(x, y, w, h, pvpui::Ink(), 1.f);
     }
-
-    const GL_Color C_TEXT(0.85f, 0.95f, 1.f, 1.f), C_DIM(0.6f, 0.7f, 0.8f, 1.f), C_GOOD(0.45f, 1.f, 0.45f, 1.f), C_BAD(1.f, 0.5f, 0.4f, 1.f), C_PANEL(0.03f, 0.06f, 0.1f, 0.94f), C_EDGE(0.45f, 0.7f, 0.95f, 1.f);
+    // A screen of ours: FTL's window frame with its title across the top.
+    void Frame(int x, int y, int w, int h, const std::string &title)
+    {
+        pvpui::Window(x, y, w, h);
+        TextCentre(F_BIG, x + w / 2, y + 16, title, C_TEXT);
+        pvpui::Divider(x + 18, y + 50, w - 36);
+    }
+    // A strip of one line at the top of the screen, in the style of FTL's small boxes.
+    void Strip(int x, int y, int w, const std::string &t)
+    {
+        pvpui::Plate(x, y, w, 26, C_TEXT);
+        TextCentre(F_SMALL, x + w / 2, y + 7, t, C_TEXT);
+    }
 
     std::string NoteNow()
     {
@@ -761,37 +762,67 @@ namespace
         return !g_note.empty() && pvp::NowMs() - g_noteAt < 12000 ? g_note : std::string();
     }
 
+    // FTL's main menu in a PvP run (MenuLayout, at the end of this file): which of its entries are ours.
+    enum { MB_HOST, MB_JOIN, MB_HANGAR, MB_COUNT };
+    const char *const MENU_WORD[MB_COUNT] = { "HOST GAME", "JOIN GAME", "HANGAR" };
+    const int MENU_ACT[MB_COUNT] = { A_HOST, A_JOIN_OPEN, A_HANGAR };
+    struct Button *g_menuBtn[MB_COUNT] = {};
+    // The title screen itself, with none of FTL's own screens over it (options, stats, credits, the hangar ...).
+    bool TitleLevel()
+    {
+        CApp *app = App();
+        if (!app || !app->menu.bOpen) return false;
+        MainMenu &m = app->menu;
+        return !m.shipBuilder.bOpen && !m.optionScreen.bOpen && !m.bScoreScreen && !m.bCreditScreen && !m.bSelectSave && !m.changelog.bOpen;
+    }
+    // Our entries of the menu, as buttons for a click (and for the test interface's list of buttons).
+    void MenuButtons()
+    {
+        if (!TitleLevel()) return;
+        const std::vector<struct Button*> &shown = App()->menu.buttons;
+        for (int i = 0; i < MB_COUNT; ++i)
+        {
+            struct Button *mb = g_menuBtn[i];
+            if (!mb || std::find(shown.begin(), shown.end(), mb) == shown.end()) continue;
+            Btn b = { mb->hitbox.x, mb->hitbox.y, mb->hitbox.w, mb->hitbox.h, MENU_ACT[i], 0, MENU_WORD[i] };
+            g_btns.push_back(b);
+        }
+    }
+
+    // Nothing of ours is connected yet: FTL's own menu, as HOST GAME / JOIN GAME / OPTIONS / QUIT (MenuLayout).
+    // Here only what the menu has no place for: which build this is, and why HOST or JOIN did not work.
     void DrawChoice()
     {
+        if (!TitleLevel()) return;
+        TextRight(F_SMALL, 1196, 380, std::string("FTL PVP ") + pvp::PVP_MOD_VERSION, C_DIM);
         std::string note = NoteNow();
-        int x = 12, y = 60, w = 330, h = note.empty() ? 84 : 124;
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 10, y + 8, std::string("FTL PVP ") + pvp::PVP_MOD_VERSION, C_TEXT);
-        Button(x + 10, y + 40, 150, 32, "HOST GAME", A_HOST);
-        Button(x + 170, y + 40, 150, 32, "JOIN GAME", A_JOIN_OPEN);
-        if (!note.empty()) { CSurface::GL_SetColor(C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 10), (float)(y + 82), w - 20, note); }
+        if (note.empty()) return;
+        // (under the menu's last entry, as wide as the column)
+        pvpui::Plate(760, 634, 444, 54, C_BAD);
+        pvpui::PrintWrapped(F_SMALL, 772, 642, 420, note, C_BAD);
     }
 
     void NameField(int x, int y)
     {
-        Text(10, x, y + 6, "YOUR NAME", C_DIM);
-        Button(x + 84, y, 190, 24, g_edit == 1 ? g_name + "_" : (g_name.empty() ? std::string("(click to type)") : g_name), A_EDIT_NAME, 0, g_edit == 1 ? 1 : 0);
+        Text(F_SMALL, x, y + 8, "YOUR NAME", C_DIM);
+        pvpui::Field(x + 84, y, 190, 26, g_name, "click to type", g_edit == 1);
+        Btn b = { x + 84, y, 190, 26, A_EDIT_NAME, 0, g_name };
+        g_btns.push_back(b);
     }
 
     void DrawJoin()
     {
-        int x = 240, y = 90, w = 800, h = 540;
-        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 16, y + 12, "JOIN GAME", C_TEXT);
-        NameField(x + w - 300, y + 10);
+        int x = 240, y = 66, w = 800, h = 588;
+        pvpui::Shade();
+        Frame(x, y, w, h, "JOIN GAME");
+        NameField(x + 20, y + 64);
         if (g_org.Joining())
         {
-            TextCentre(13, x + w / 2, y + 220, "Joining " + g_org.HostAddress() + " ...", C_TEXT);
-            Button(x + w / 2 - 70, y + h - 50, 140, 32, "CANCEL", A_LEAVE);
+            TextCentre(F_HEAD, x + w / 2, y + 240, "Joining " + g_org.HostAddress() + " ...", C_TEXT);
+            UiButton(x + w / 2 - 75, y + h - 54, 150, 34, "CANCEL", A_LEAVE);
             return;
         }
-        Text(10, x + 16, y + 50, "GAMES ON YOUR NETWORK (LAN, ZeroTier, Radmin) - click one to join", C_DIM);
+        Text(F_SMALL, x + 20, y + 104, "GAMES ON YOUR NETWORK (LAN, ZeroTier, Radmin) - click one to join", C_DIM);
         const std::vector<pvp::GameAd> none;
         const std::vector<pvp::GameAd> &games = g_list ? g_list->Games() : none;
         for (size_t i = 0; i < games.size() && i < 8; ++i)
@@ -801,15 +832,20 @@ namespace
             bool open = g.phase == OrgPhase::Lobby && g.players < g.slots && same;
             std::string line = g.name + "   -   host " + g.hostName + "   -   " + std::to_string(g.players) + " / " + std::to_string(g.slots) + " players   -   " + g.address +
                                (same ? (g.phase != OrgPhase::Lobby ? "   (started)" : (g.players >= g.slots ? "   (full)" : "")) : "   (PvP " + g.pvpVersion + ": another build)");
-            Button(x + 16, y + 74 + (int)i * 40, w - 32, 32, line, A_JOIN_GAME, (int)i, open ? 0 : 2);
+            // A row of the list: lit under the mouse, pressed in on the click, grey when it cannot be joined.
+            int rx = x + 20, ry = y + 126 + (int)i * 40, rw = w - 40, rh = 34;
+            pvpui::Row(rx, ry, rw, rh, open);
+            Text(F_TEXT, rx + 12, ry + 10 + (open && pvpui::Hot(rx, ry, rw, rh) == 2 ? 1 : 0), line, open ? C_TEXT : C_DIM);
+            if (open) { Btn b = { rx, ry, rw, rh, A_JOIN_GAME, (int)i, line }; g_btns.push_back(b); }
         }
-        if (games.empty()) Text(10, x + 30, y + 86, "No games found yet. The host presses HOST GAME; everybody has to be on the same network.", C_DIM);
-        Text(10, x + 16, y + h - 118, "OR JOIN BY ADDRESS (the host's IP, e.g. its ZeroTier address)", C_DIM);
-        Button(x + 16, y + h - 96, 300, 28, g_edit == 2 ? g_address + "_" : (g_address.empty() ? std::string("(click to type an address)") : g_address), A_EDIT_ADDR, 0, g_edit == 2 ? 1 : 0);
-        Button(x + 326, y + h - 96, 100, 28, "JOIN", A_JOIN_ADDR);
-        Button(x + w - 156, y + h - 50, 140, 32, "BACK", A_JOIN_BACK);
+        if (games.empty()) Text(F_SMALL, x + 34, y + 138, "No games found yet. The host presses HOST GAME; everybody has to be on the same network.", C_DIM);
+        Text(F_SMALL, x + 20, y + h - 122, "OR JOIN BY ADDRESS (the host's IP, e.g. its ZeroTier address)", C_DIM);
+        pvpui::Field(x + 20, y + h - 100, 300, 30, g_address, "click to type an address", g_edit == 2);
+        { Btn b = { x + 20, y + h - 100, 300, 30, A_EDIT_ADDR, 0, g_address }; g_btns.push_back(b); }
+        UiButton(x + 330, y + h - 100, 110, 30, "JOIN", A_JOIN_ADDR);
+        UiButton(x + w - 170, y + h - 54, 150, 34, "BACK", A_JOIN_BACK);
         std::string note = NoteNow();
-        if (!note.empty()) { CSurface::GL_SetColor(C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + h - 54), w - 200, note); }
+        if (!note.empty()) pvpui::PrintWrapped(F_SMALL, x + 20, y + h - 56, w - 220, note, C_BAD);
     }
 
     std::string ResultLine(const OrgState &st, const pvp::OrgPairing &p)
@@ -826,51 +862,54 @@ namespace
         const OrgState &st = g_org.State();
         const OrgPlayer &me = g_org.Me();
         bool host = g_org.IsHost(), results = st.phase == OrgPhase::Results;
-        int x = 170, y = 56, w = 940, h = 610;
-        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.55f));
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 16, y + 12, "PVP LOBBY  -  " + st.gameName, C_TEXT);
-        Text(10, x + 16, y + 40, std::to_string(st.Count()) + " of " + std::to_string((int)st.set.slots) + " players" + (host ? "   -   you are the host" : "   -   host: " + st.players[0].name), C_DIM);
+        int x = 170, y = 40, w = 940, h = 640;
+        pvpui::Shade();
+        Frame(x, y, w, h, "PVP LOBBY  -  " + st.gameName);
+        Text(F_SMALL, x + 20, y + 60, std::to_string(st.Count()) + " of " + std::to_string((int)st.set.slots) + " players" + (host ? "   -   you are the host" : "   -   host: " + st.players[0].name), C_DIM);
 
         // The slots.
+        const int top = y + 82;
         for (int i = 0; i < st.set.slots && i < pvp::ORG_MAX_PLAYERS; ++i)
         {
             const OrgPlayer &p = st.players[i];
-            int ry = y + 66 + i * 46;
-            Box(x + 16, ry, 520, 40, GL_Color(0.06f, 0.09f, 0.14f, 0.95f), i == g_org.MyId() ? C_EDGE : GL_Color(0.25f, 0.35f, 0.45f, 1.f));
-            if (!p.present) { Text(12, x + 60, ry + 12, "open", C_DIM); continue; }
-            Swatch(x + 24, ry + 8, 24, 24, p.colour);
-            Text(12, x + 60, ry + 12, p.name, ColourOf(p.colour));
+            int ry = top + i * 46;
+            pvpui::Slot(x + 20, ry, 516, 40, i == g_org.MyId() ? C_TEXT : GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.6f));
+            if (!p.present) { Text(F_TEXT, x + 64, ry + 13, "open", C_DIM); continue; }
+            Swatch(x + 28, ry + 8, 24, 24, p.colour);
+            Text(F_TEXT, x + 64, ry + 13, p.name, ColourOf(p.colour));
             std::string status = i == 0 ? "HOST" : (p.ready ? "READY" : "not ready");
             if (!p.connected) status = "connection lost";
             if (results) status = std::to_string(p.wins) + " won, " + std::to_string(p.losses) + " lost";
-            Text(12, x + 300, ry + 12, status, (i == 0 || p.ready) && p.connected ? C_GOOD : C_DIM);
-            if (host && i != 0 && !results) Button(x + 456, ry + 6, 70, 28, "KICK", A_KICK, i);
+            Text(F_TEXT, x + 304, ry + 13, status, (i == 0 || p.ready) && p.connected ? C_GOOD : C_DIM);
+            if (host && i != 0 && !results) UiButton(x + 458, ry + 7, 70, 26, "KICK", A_KICK, i);
         }
 
         // You.
-        int cx = x + 560, cy = y + 66;
+        int cx = x + 560, cy = top;
         NameField(cx, cy);
-        Text(10, cx, cy + 42, "COLOUR", C_DIM);
+        Text(F_SMALL, cx, cy + 44, "COLOUR", C_DIM);
         uint8_t used = 0;
         for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i) if (st.players[i].present && i != g_org.MyId()) used |= (uint8_t)(1u << st.players[i].colour);
         for (int c = 0; c < pvp::ORG_MAX_PLAYERS; ++c)
         {
-            int sx = cx + 84 + c * 34, sy = cy + 34;
+            int sx = cx + 84 + c * 34, sy = cy + 36;
             bool taken = (used & (1u << c)) != 0;
-            CSurface::GL_DrawRect((float)sx, (float)sy, 28.f, 28.f, ColourOf(c, taken ? 0.25f : 1.f));
-            CSurface::GL_DrawRectOutline(sx, sy, 28, 28, me.colour == c ? GL_Color(1.f, 1.f, 1.f, 1.f) : GL_Color(0.f, 0.f, 0.f, 1.f), me.colour == c ? 3.f : 1.f);
-            if (taken) { CSurface::GL_DrawLine((float)sx + 4, (float)sy + 4, (float)sx + 24, (float)sy + 24, 2.f, GL_Color(0.f, 0.f, 0.f, 1.f)); }
+            // (a colour that can be taken: FTL's yellow edge under the mouse, a pixel down on the click)
+            int hot = taken || results ? 0 : pvpui::Hot(sx, sy, 28, 28);
+            int dy = hot == 2 ? 1 : 0;
+            CSurface::GL_DrawRect((float)sx, (float)(sy + dy), 28.f, 28.f, ColourOf(c, taken ? 0.25f : 1.f));
+            CSurface::GL_DrawRectOutline(sx, sy + dy, 28, 28, me.colour == c ? C_TEXT : hot ? pvpui::Yellow() : pvpui::Ink(), me.colour == c ? 3.f : hot ? 2.f : 1.f);
+            if (taken) { CSurface::GL_DrawLine((float)sx + 4, (float)sy + 4, (float)sx + 24, (float)sy + 24, 2.f, pvpui::Ink()); }
             else if (!results) { Btn b = { sx, sy, 28, 28, A_COLOUR, c, pvp::ORG_PALETTE[c].name }; g_btns.push_back(b); }
         }
-        Text(10, cx + 84, cy + 68, std::string(pvp::ORG_PALETTE[me.colour].name) + ": your name tag and crew outline", ColourOf(me.colour));
+        Text(F_SMALL, cx + 84, cy + 70, std::string(pvp::ORG_PALETTE[me.colour].name) + ": your name tag and crew outline", ColourOf(me.colour));
 
         // The host's settings.
         int sy = cy + 104;
-        Text(10, cx, sy, host ? "GAME SETTINGS" : "GAME SETTINGS (the host's)", C_DIM);
+        Text(F_SMALL, cx, sy, host ? "GAME SETTINGS" : "GAME SETTINGS (the host's)", C_DIM);
         auto row = [&](int n, const char *label, const std::string &value) {
-            Text(12, cx, sy + 26 + n * 36, label, C_TEXT);
-            TextCentre(13, cx + 236, sy + 24 + n * 36, value, C_TEXT);
+            Text(F_TEXT, cx, sy + 27 + n * 36, label, C_TEXT);
+            TextCentre(F_HEAD, cx + 236, sy + 27 + n * 36, value, C_TEXT);
         };
         row(0, "PLAYERS", std::to_string((int)st.set.slots));
         row(1, "ROUNDS", std::to_string((int)st.set.rounds));
@@ -881,51 +920,50 @@ namespace
         row(6, "SUDDEN DEATH", "after " + std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min");
         if (host && !results)
         {
-            Button(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); Button(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
-            Button(cx + 160, sy + 56, 34, 26, "-", A_ROUNDS, -1); Button(cx + 278, sy + 56, 34, 26, "+", A_ROUNDS, 1);
-            Button(cx + 126, sy + 92, 34, 26, "-50", A_SCRAP, -50); Button(cx + 162, sy + 92, 34, 26, "-10", A_SCRAP, -10);
-            Button(cx + 278, sy + 92, 34, 26, "+10", A_SCRAP, 10); Button(cx + 314, sy + 92, 34, 26, "+50", A_SCRAP, 50);
-            Button(cx + 300, sy + 128, 60, 26, st.set.draft ? "OFF" : "ON", A_DRAFT, 0);
-            Button(cx + 162, sy + 164, 34, 26, "-10", A_META, -10); Button(cx + 278, sy + 164, 34, 26, "+10", A_META, 10);
-            Button(cx + 162, sy + 200, 34, 26, "-10", A_SHOPTIME, -10); Button(cx + 278, sy + 200, 34, 26, "+10", A_SHOPTIME, 10);
-            Button(cx + 162, sy + 236, 34, 26, "-1", A_SUDDEN, -60); Button(cx + 278, sy + 236, 34, 26, "+1", A_SUDDEN, 60);
+            UiButton(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); UiButton(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
+            UiButton(cx + 160, sy + 56, 34, 26, "-", A_ROUNDS, -1); UiButton(cx + 278, sy + 56, 34, 26, "+", A_ROUNDS, 1);
+            UiButton(cx + 124, sy + 92, 36, 26, "-50", A_SCRAP, -50); UiButton(cx + 162, sy + 92, 36, 26, "-10", A_SCRAP, -10);
+            UiButton(cx + 276, sy + 92, 36, 26, "+10", A_SCRAP, 10); UiButton(cx + 314, sy + 92, 36, 26, "+50", A_SCRAP, 50);
+            UiButton(cx + 300, sy + 128, 60, 26, st.set.draft ? "OFF" : "ON", A_DRAFT, 0);
+            UiButton(cx + 162, sy + 164, 36, 26, "-10", A_META, -10); UiButton(cx + 276, sy + 164, 36, 26, "+10", A_META, 10);
+            UiButton(cx + 162, sy + 200, 36, 26, "-10", A_SHOPTIME, -10); UiButton(cx + 276, sy + 200, 36, 26, "+10", A_SHOPTIME, 10);
+            UiButton(cx + 162, sy + 236, 36, 26, "-1", A_SUDDEN, -60); UiButton(cx + 276, sy + 236, 36, 26, "+1", A_SUDDEN, 60);
         }
-        CSurface::GL_SetColor(C_DIM);
-        freetype::easy_printAutoNewlines(10, (float)cx, (float)(sy + 278), 350,
-                                         st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
-                                                      : "No draft: everybody picks any ship in the hangar and starts with the same scrap.");
+        pvpui::PrintWrapped(F_SMALL, cx, sy + 278, 350,
+                            st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
+                                         : "No draft: everybody picks any ship in the hangar and starts with the same scrap.", C_DIM);
 
         // The last round.
         if (results)
         {
             int ry = y + h - 190;
-            Text(12, x + 16, ry, "ROUND " + std::to_string(st.round.number) + " IS OVER", C_GOOD);
+            Text(F_TEXT, x + 20, ry, "ROUND " + std::to_string(st.round.number) + " IS OVER", C_GOOD);
             int n = 0;
-            for (const pvp::OrgPairing &p : st.round.pairings) Text(12, x + 30, ry + 24 + 20 * n++, ResultLine(st, p), C_TEXT);
+            for (const pvp::OrgPairing &p : st.round.pairings) Text(F_TEXT, x + 34, ry + 24 + 20 * n++, ResultLine(st, p), C_TEXT);
         }
 
         // Ready / start / leave.
-        int by = y + h - 52;
+        int by = y + h - 56;
         std::string note = NoteNow(), why;
         if (results)
         {
-            if (host) Button(x + w - 400, by, 220, 36, "BACK TO LOBBY", A_BACK_LOBBY, 0, 1);
+            if (host) UiButton(x + w - 410, by, 224, 38, "BACK TO LOBBY", A_BACK_LOBBY, 0);
             else if (note.empty()) note = "Waiting for the host to open the lobby again.";
         }
         else if (host)
         {
             bool can = g_org.CanStart(&why);
-            Button(x + w - 400, by, 220, 36, "START GAME", A_START, 0, can ? 1 : 2);
-            if (!can && note.empty()) note = why == "waiting for players" ? "Waiting for players to join (others see this game under JOIN GAME; your address is in the status line)." : why;
+            UiButton(x + w - 410, by, 224, 38, "START GAME", A_START, 0, can ? 0 : 2);
+            if (!can && note.empty()) note = why == "waiting for players" ? "Waiting for players to join (others see this game under JOIN GAME; your address is in the line above)." : why;
         }
-        else Button(x + w - 400, by, 220, 36, me.ready ? "READY  (click to undo)" : "READY", A_READY, 0, me.ready ? 1 : 0);
-        Button(x + w - 164, by, 148, 36, host ? "CLOSE GAME" : "LEAVE", A_LEAVE);
-        if (!note.empty()) { CSurface::GL_SetColor(g_org.Problem().empty() && (g_note.empty() || pvp::NowMs() - g_noteAt >= 12000) ? C_DIM : C_BAD); freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(by + 4), w - 440, note); }
+        else UiButton(x + w - 410, by, 224, 38, me.ready ? "READY (UNDO)" : "READY", A_READY, 0, me.ready ? 1 : 0);
+        UiButton(x + w - 176, by, 156, 38, host ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+        if (!note.empty()) pvpui::PrintWrapped(F_SMALL, x + 20, by + 4, w - 450, note, g_org.Problem().empty() && (g_note.empty() || pvp::NowMs() - g_noteAt >= 12000) ? C_DIM : C_BAD);
         if (host)
         {
             std::string at;
             for (const std::string &a : pvp::UdpSocket::LocalAddresses()) at += (at.empty() ? "" : ", ") + a;
-            Text(10, x + 16, y + h - 74, "Your address for JOIN BY ADDRESS: " + (at.empty() ? std::string("(no network found)") : at) + "   port " + std::to_string(g_org.Port()), C_DIM);
+            Text(F_SMALL, x + 20, y + h - 78, "Your address for JOIN BY ADDRESS: " + (at.empty() ? std::string("(no network found)") : at) + "   port " + std::to_string(g_org.Port()), C_DIM);
         }
     }
 
@@ -945,36 +983,36 @@ namespace
     {
         const OrgState &st = g_org.State();
         const OrgPlayer &me = g_org.Me();
-        int x = 50, y = 40, w = 1180, h = 640;
-        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 16, y + 12, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"), C_TEXT);
-        Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A typical ship is worth " + std::to_string(st.set.draftReference) + ": one worth more starts with 1 scrap less per 2 points, a cheaper one with more (at most 3/4 either way).", C_DIM);
+        int x = 50, y = 30, w = 1180, h = 660;
+        pvpui::Shade(0.6f);
+        Frame(x, y, w, h, "SHIP DRAFT  -  " + std::string(me.pick < 0 ? "take one of your three ships" : "waiting for the others"));
+        pvpui::PrintWrapped(F_SMALL, x + 22, y + 60, w - 44, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A typical ship is worth " + std::to_string(st.set.draftReference) + ": one worth more starts with 1 scrap less per 2 points, a cheaper one with more (at most 3/4 either way).", C_DIM);
         int hover = -1;
         for (size_t i = 0; i < me.offers.size() && i < 3; ++i)
         {
             const pvp::OrgOffer &o = me.offers[i];
-            int cx = x + 20 + (int)i * 384, cy = y + 66, cw = 372, ch = 330;
+            int cx = x + 22 + (int)i * 383, cy = y + 84, cw = 370, ch = 330;
             bool mine = me.pick == (int)i, gone = me.pick >= 0 && !mine;
-            Box(cx, cy, cw, ch, GL_Color(0.06f, 0.09f, 0.14f, 0.95f), mine ? ColourOf(me.colour) : GL_Color(0.25f, 0.35f, 0.45f, 1.f));
+            Point m = Mouse();
+            bool over = m.x >= cx && m.x < cx + cw && m.y >= cy && m.y < cy + ch;
+            pvpui::Slot(cx, cy, cw, ch, mine ? ColourOf(me.colour) : over && me.pick < 0 ? pvpui::Yellow() : gone ? GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.5f) : C_TEXT);
             if (GL_Texture *tex = ShipPicture(o.ship))
             {
                 float sc = std::min(1.f, std::min((cw - 20) / (float)std::max(1, tex->width_), 190.f / (float)std::max(1, tex->height_)));
                 float tw = tex->width_ * sc, th = tex->height_ * sc;
                 CSurface::GL_BlitImage(tex, cx + (cw - tw) / 2.f, cy + 10 + (190.f - th) / 2.f, tw, th, 0.f, GL_Color(1.f, 1.f, 1.f, gone ? 0.3f : 1.f), false);
             }
-            TextCentre(13, cx + cw / 2, cy + 208, o.name, gone ? C_DIM : C_TEXT);
-            TextCentre(10, cx + cw / 2, cy + 232, o.ship, C_DIM);
+            TextCentre(F_HEAD, cx + cw / 2, cy + 208, o.name, gone ? C_DIM : C_TEXT);
+            TextCentre(F_SMALL, cx + cw / 2, cy + 232, o.ship, C_DIM);
             int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, st.set.draftReference, st.set.scrapFloor);
-            TextCentre(12, cx + cw / 2, cy + 252, "Value " + std::to_string(o.value) + "  ->  start with " + std::to_string(scrap) + " scrap", gone ? C_DIM : (scrap >= st.set.scrap ? C_GOOD : C_TEXT));
+            TextCentre(F_TEXT, cx + cw / 2, cy + 252, "Value " + std::to_string(o.value) + "  ->  start with " + std::to_string(scrap) + " scrap", gone ? C_DIM : (scrap >= st.set.scrap ? C_GOOD : C_TEXT));
             if (me.pick < 0)
             {
-                Button(cx + 16, cy + 282, 110, 36, "INFO", A_INFO, (int)i);
-                Button(cx + 136, cy + 282, cw - 152, 36, "TAKE THIS SHIP", A_PICK, (int)i, 1);
+                UiButton(cx + 14, cy + 282, 110, 36, "INFO", A_INFO, (int)i);
+                UiButton(cx + 134, cy + 282, cw - 148, 36, "TAKE THIS SHIP", A_PICK, (int)i);
             }
-            else if (mine) TextCentre(13, cx + cw / 2, cy + 290, "YOUR SHIP", ColourOf(me.colour));
-            Point m = Mouse();
-            if (m.x >= cx && m.x < cx + cw && m.y >= cy && m.y < cy + ch) hover = (int)i;
+            else if (mine) TextCentre(F_HEAD, cx + cw / 2, cy + 292, "YOUR SHIP", ColourOf(me.colour));
+            if (over) hover = (int)i;
         }
         if (hover >= 0)
         {
@@ -983,32 +1021,31 @@ namespace
             ShipBlueprint *sb = G_->GetBlueprints()->GetShipBlueprint(o.ship, -1);
             std::string text = sb && sb->blueprintName == o.ship ? sb->desc.description.GetText() : std::string();
             if (text.empty()) text = "(this ship has no description)";
-            Box(x + 16, y + 402, w - 32, 168, GL_Color(0.02f, 0.04f, 0.07f, 0.98f), C_EDGE);
-            Text(12, x + 28, y + 410, o.name + "  -  " + (sb ? sb->name.GetText() : std::string()), C_TEXT);
-            CSurface::GL_SetColor(C_TEXT);
-            freetype::easy_printAutoNewlines(10, (float)(x + 28), (float)(y + 434), w - 56, text);
-            Button(x + w - 164, y + h - 48, 148, 34, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+            pvpui::Slot(x + 22, y + 424, w - 44, 168, C_TEXT, 0.8f);
+            Text(F_TEXT, x + 34, y + 434, o.name + "  -  " + (sb ? sb->name.GetText() : std::string()), C_TEXT);
+            pvpui::PrintWrapped(F_SMALL, x + 34, y + 458, w - 68, text, C_TEXT);
+            UiButton(x + w - 176, y + h - 54, 156, 36, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
             return;
         }
         // Everybody.
-        int ly = y + 412, n = 0;
-        Text(10, x + 20, ly, "EVERYBODY'S DRAFT", C_DIM);
+        int ly = y + 428, n = 0;
+        Text(F_SMALL, x + 22, ly, "EVERYBODY'S DRAFT", C_DIM);
         for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
         {
             const OrgPlayer &p = st.players[i];
             if (!p.present) continue;
             int ry = ly + 22 + n++ * 24;
-            Swatch(x + 20, ry, 16, 16, p.colour);
-            Text(12, x + 44, ry, p.name, ColourOf(p.colour));
+            Swatch(x + 22, ry, 16, 16, p.colour);
+            Text(F_TEXT, x + 46, ry, p.name, ColourOf(p.colour));
             std::string offered;
             for (size_t k = 0; k < p.offers.size(); ++k)
                 offered += (k ? ",  " : "") + p.offers[k].name + " (" + std::to_string(pvp::OrgDraftScrap(st.set.scrap, p.offers[k].value, st.set.draftReference, st.set.scrapFloor)) + " scrap)";
-            Text(10, x + 220, ry + 2, offered, C_DIM);
-            Text(12, x + 880, ry, p.pick >= 0 ? "took " + p.offers[p.pick].name + ", " + std::to_string(p.scrap) + " scrap" : "choosing...", p.pick >= 0 ? C_GOOD : C_DIM);
+            Text(F_SMALL, x + 222, ry + 2, offered, C_DIM);
+            Text(F_TEXT, x + 880, ry, p.pick >= 0 ? "took " + p.offers[p.pick].name + ", " + std::to_string(p.scrap) + " scrap" : "choosing...", p.pick >= 0 ? C_GOOD : C_DIM);
         }
-        Button(x + w - 164, y + h - 48, 148, 34, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+        UiButton(x + w - 176, y + h - 54, 156, 36, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
         std::string note = NoteNow();
-        if (!note.empty()) Text(10, x + 16, y + h - 40, note, C_BAD);
+        if (!note.empty()) Text(F_SMALL, x + 22, y + h - 44, note, C_BAD);
     }
 
     // INFO in the draft: FTL's own hangar on that ship - its rooms and systems, crew, weapons, drones and augments,
@@ -1022,12 +1059,13 @@ namespace
         int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, st.set.draftReference, st.set.scrapFloor);
         // Along the top, between the ship's name and the difficulty buttons: the right-hand column is where the
         // hangar puts its info box for whatever the mouse is on (a panel there covered half of it: build daf18ae).
+        // (A plate, not a window frame: FTL's frame with its glow is too tall for this gap.)
         int x = 452, y = 4, w = 512, h = 58;
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(12, x + 10, y + 8, "DRAFT " + std::to_string(g_preview + 1) + "/" + std::to_string(me.offers.size()) + ": " + o.name, C_TEXT);
-        Text(10, x + 10, y + 34, "value " + std::to_string(o.value) + " -> start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
-        Button(x + w - 232, y + 6, 106, 46, "BACK", A_INFO_BACK);
-        if (me.pick < 0) Button(x + w - 120, y + 6, 114, 46, "TAKE SHIP", A_PICK, g_preview, 1);
+        pvpui::Plate(x, y, w, h, C_TEXT);
+        Text(F_TEXT, x + 12, y + 10, "DRAFT " + std::to_string(g_preview + 1) + "/" + std::to_string(me.offers.size()) + ": " + o.name, C_TEXT);
+        Text(F_SMALL, x + 12, y + 35, "value " + std::to_string(o.value) + " -> start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
+        UiButton(x + w - 232, y + 8, 106, 42, "BACK", A_INFO_BACK);
+        if (me.pick < 0) UiButton(x + w - 120, y + 8, 112, 42, "TAKE SHIP", A_PICK, g_preview);
     }
 
     void EndPreview(bool closeHangar)
@@ -1096,26 +1134,28 @@ namespace
     {
         const OrgState &st = g_org.State();
         std::vector<int> order = pvp::OrgStandings(st);
-        Text(10, x, y, "#", C_DIM); Text(10, x + 30, y, "PLAYER", C_DIM); Text(10, x + 200, y, "SHIP", C_DIM);
-        Text(10, x + 400, y, "META HP", C_DIM); Text(10, x + 480, y, "W / L", C_DIM); Text(10, x + 540, y, "SCRAP", C_DIM);
-        if (!final) Text(10, x + 600, y, "THIS ROUND", C_DIM);
+        Text(F_SMALL, x, y, "#", C_DIM); Text(F_SMALL, x + 30, y, "PLAYER", C_DIM); Text(F_SMALL, x + 200, y, "SHIP", C_DIM);
+        Text(F_SMALL, x + 400, y, "META HP", C_DIM); Text(F_SMALL, x + 480, y, "W / L", C_DIM); Text(F_SMALL, x + 540, y, "SCRAP", C_DIM);
+        if (!final) Text(F_SMALL, x + 600, y, "THIS ROUND", C_DIM);
+        pvpui::Divider(x - 6, y + 15, w);
         int row = 0;
         for (int id : order)
         {
             const OrgPlayer &p = st.players[id];
-            int ry = y + 20 + row * 26;
+            int ry = y + 24 + row * 26;
             ++row;
-            if (id == g_org.MyId()) CSurface::GL_DrawRect((float)(x - 6), (float)(ry - 4), (float)w, 24.f, GL_Color(0.12f, 0.2f, 0.3f, 0.7f));
-            Text(12, x, ry, std::to_string(p.place ? p.place : row), p.eliminated ? C_DIM : C_TEXT);
+            // (this copy's own line: FTL's yellow, faint)
+            if (id == g_org.MyId()) CSurface::GL_DrawRect((float)(x - 6), (float)(ry - 5), (float)w, 24.f, GL_Color(pvpui::Yellow().r, pvpui::Yellow().g, pvpui::Yellow().b, 0.14f));
+            Text(F_TEXT, x, ry, std::to_string(p.place ? p.place : row), p.eliminated ? C_DIM : C_TEXT);
             Swatch(x + 30, ry, 14, 14, p.colour);
-            Text(12, x + 52, ry, p.name + (p.connected ? "" : "  (line down)"), p.eliminated ? C_DIM : ColourOf(p.colour));
+            Text(F_TEXT, x + 52, ry, p.name + (p.connected ? "" : "  (line down)"), p.eliminated ? C_DIM : ColourOf(p.colour));
             std::string ship = p.ship;
             for (const pvp::OrgOffer &o : p.offers) if (o.ship == p.ship) ship = o.name;
             if (ship.size() > 26) ship = ship.substr(0, 24) + "..";  // (the next column starts 200 px on)
-            Text(10, x + 200, ry + 2, ship, C_DIM);
-            Text(12, x + 400, ry, p.eliminated ? std::string("OUT") : std::to_string(p.metaHp) + (p.lastDamage ? "  (-" + std::to_string(p.lastDamage) + ")" : std::string()), p.eliminated ? C_BAD : C_TEXT);
-            Text(12, x + 480, ry, std::to_string(p.wins) + " / " + std::to_string(p.losses), C_TEXT);
-            Text(12, x + 540, ry, std::to_string(p.scrap), C_TEXT);
+            Text(F_SMALL, x + 200, ry + 2, ship, C_DIM);
+            Text(F_TEXT, x + 400, ry, p.eliminated ? std::string("OUT") : std::to_string(p.metaHp) + (p.lastDamage ? "  (-" + std::to_string(p.lastDamage) + ")" : std::string()), p.eliminated ? C_BAD : C_TEXT);
+            Text(F_TEXT, x + 480, ry, std::to_string(p.wins) + " / " + std::to_string(p.losses), C_TEXT);
+            Text(F_TEXT, x + 540, ry, std::to_string(p.scrap), C_TEXT);
             if (final || p.eliminated) continue;
             const pvp::OrgPairing *pr = st.PairingOf(id);
             std::string what = "-";
@@ -1134,8 +1174,8 @@ namespace
                 else if (pr->winner == pvp::ORG_NOBODY) what = vs + ": no winner";
                 else { what = vs + ": lost"; c = C_BAD; }
             }
-            Text(10, x + 600, ry + 2, what, c);
-            if (st.round.fighting && pr && !pr->done && PvpSpectateCanWatch(id) && (pr->b == pvp::ORG_NOBODY || pr->a == id)) Button(x + w - 86, ry - 3, 70, 20, "WATCH", A_WATCH, id);
+            Text(F_SMALL, x + 600, ry + 2, what, c);
+            if (st.round.fighting && pr && !pr->done && PvpSpectateCanWatch(id) && (pr->b == pvp::ORG_NOBODY || pr->a == id)) UiButton(x + w - 86, ry - 4, 72, 22, "WATCH", A_WATCH, id);
         }
     }
 
@@ -1144,43 +1184,44 @@ namespace
     {
         const OrgState &st = g_org.State();
         const OrgPlayer &me = g_org.Me();
-        // (left of the main menu's buttons: NEW GAME still takes a player back into its run)
-        int x = 24, y = 56, w = 800, h = 420;
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        Text(13, x + 16, y + 12, st.gameName + "  -  round " + std::to_string(st.round.number) + " of " + std::to_string(st.set.rounds) + ": " + KindName(st.round.kind), C_TEXT);
+        // (left of the main menu's column: its HANGAR entry takes a player back into its run)
+        int x = 24, y = 56, w = 800, h = 430;
+        pvpui::Window(x, y, w, h);
+        Text(F_HEAD, x + 20, y + 16, st.gameName + "  -  round " + std::to_string(st.round.number) + " of " + std::to_string(st.set.rounds) + ": " + KindName(st.round.kind), C_TEXT);
         if (st.round.msLeft >= 0)
-            Text(13, x + w - 230, y + 12, (st.round.fighting ? (st.round.msLeft > 0 ? "sudden death in " : "SUDDEN DEATH") : "shop closes ") + (st.round.fighting && st.round.msLeft <= 0 ? std::string() : Clock(st.round.msLeft)), C_TEXT);
+            TextRight(F_HEAD, x + w - 20, y + 16, (st.round.fighting ? (st.round.msLeft > 0 ? "sudden death in " : "SUDDEN DEATH") : "shop closes ") + (st.round.fighting && st.round.msLeft <= 0 ? std::string() : Clock(st.round.msLeft)), C_TEXT);
+        pvpui::Divider(x + 18, y + 38, w - 36);
         std::string line = me.eliminated ? "You are out of meta HP: you watch the rest of the game. (Watching a fight live comes in the next build.)"
-                         : !me.ship.empty() ? (g_runRound == RoundKey() ? "Your run was started. NEW GAME takes you back into it with the same ship." : "Starting your ship...")
-                         : "NEW GAME opens the hangar: pick your ship and press START to go to the shop (" + std::to_string(me.scrap) + " scrap).";
-        CSurface::GL_SetColor(me.eliminated ? C_BAD : C_DIM);
-        freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + 40), w - 32, line);
-        DrawStandings(x + 22, y + 76, w - 32, false);
-        Button(x + w - 140, y + h - 40, 128, 28, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
+                         : !me.ship.empty() ? (g_runRound == RoundKey() ? "Your run was started. HANGAR takes you back into it with the same ship." : "Starting your ship...")
+                         : "HANGAR opens the hangar: pick your ship and press START to go to the shop (" + std::to_string(me.scrap) + " scrap).";
+        pvpui::PrintWrapped(F_SMALL, x + 20, y + 48, w - 40, line, me.eliminated ? C_BAD : C_DIM);
+        DrawStandings(x + 26, y + 84, w - 40, false);
+        UiButton(x + w - 156, y + h - 46, 138, 30, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
     }
 
     // The end of the game: the winner, everybody's place; the host takes everybody back to the lobby.
     void DrawOver()
     {
         const OrgState &st = g_org.State();
-        int x = 170, y = 56, w = 940, h = 470;
-        CSurface::GL_DrawRect(0.f, 0.f, 1280.f, 720.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        TextCentre(13, x + w / 2, y + 14, "GAME OVER  -  " + st.gameName + "  -  " + std::to_string(st.round.number) + " rounds played", C_DIM);
+        int x = 170, y = 56, w = 940, h = 480;
+        pvpui::Shade(0.6f);
+        pvpui::Window(x, y, w, h);
+        TextCentre(F_SMALL, x + w / 2, y + 16, "GAME OVER  -  " + st.gameName + "  -  " + std::to_string(st.round.number) + " rounds played", C_DIM);
         if (st.winner != pvp::ORG_NOBODY && st.players[st.winner].present)
         {
+            // (the winner in FTL's title lettering, in the winner's colour)
             const OrgPlayer &wp = st.players[st.winner];
-            TextCentre(24, x + w / 2, y + 44, wp.name + " WINS", ColourOf(wp.colour));
+            pvpui::PrintTitle(x + w / 2, y + 38, 1.f, wp.name + " WINS", ColourOf(wp.colour));
             int standing = 0;
             for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i) if (st.players[i].present && !st.players[i].eliminated) ++standing;
             std::string how = standing <= 1 ? "Last one standing" : "Top of the table after the last round";
-            TextCentre(12, x + w / 2, y + 84, st.winner == g_org.MyId() ? how + ": that's you." : how + " - meta HP left: " + std::to_string(wp.metaHp), C_TEXT);
+            TextCentre(F_TEXT, x + w / 2, y + 88, st.winner == g_org.MyId() ? how + ": that's you." : how + " - meta HP left: " + std::to_string(wp.metaHp), C_TEXT);
         }
-        else TextCentre(24, x + w / 2, y + 44, "NO WINNER", C_TEXT);
-        DrawStandings(x + 22, y + 124, w - 32, true);
-        if (g_org.IsHost()) Button(x + 16, y + h - 40, 180, 28, "BACK TO LOBBY", A_BACK_LOBBY);
-        else Text(10, x + 16, y + h - 32, "The host can take everybody back to the lobby for a rematch.", C_DIM);
-        Button(x + w - 140, y + h - 40, 128, 28, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
+        else pvpui::PrintTitle(x + w / 2, y + 38, 1.f, "NO WINNER", C_TEXT);
+        DrawStandings(x + 26, y + 126, w - 40, true);
+        if (g_org.IsHost()) UiButton(x + 20, y + h - 48, 190, 32, "BACK TO LOBBY", A_BACK_LOBBY);
+        else Text(F_SMALL, x + 20, y + h - 38, "The host can take everybody back to the lobby for a rematch.", C_DIM);
+        UiButton(x + w - 158, y + h - 48, 138, 32, g_org.IsHost() ? "CLOSE GAME" : "LEAVE GAME", A_LEAVE);
     }
 
     // The tournament's betting: before each fight everybody else has betSeconds to put scrap on one of the two.
@@ -1198,12 +1239,13 @@ namespace
         int number = 0;
         for (size_t i = 0; i <= st.round.current && i < st.round.pairings.size(); ++i) if (st.round.pairings[i].b != pvp::ORG_NOBODY || st.round.pairings[i].ghost != pvp::ORG_NOBODY) ++number;
         if (!st.round.betting) return;
-        int w = 560, h = 236, x = 640 - w / 2, y = 150;
-        Box(x, y, w, h, C_PANEL, C_EDGE);
-        TextCentre(13, 640, y + 10, "TOURNAMENT  -  fight " + std::to_string(number) + " of " + std::to_string(total) + "  -  bets close in " + Clock(st.round.msLeft), C_TEXT);
+        int w = 580, h = 262, x = 640 - w / 2, y = 140;
+        pvpui::Window(x, y, w, h);
+        TextCentre(F_HEAD, 640, y + 16, "TOURNAMENT  -  fight " + std::to_string(number) + " of " + std::to_string(total) + "  -  bets close in " + Clock(st.round.msLeft), C_TEXT);
+        pvpui::Divider(x + 18, y + 38, w - 36);
         int sideB = f.b != pvp::ORG_NOBODY ? (int)f.b : (int)f.ghost;
         std::string nameB = f.b != pvp::ORG_NOBODY ? st.players[f.b].name : f.ghost != pvp::ORG_NOBODY ? "GHOST of " + st.players[f.ghost].name : std::string("?");
-        TextCentre(16, 640, y + 38, st.players[f.a].name + "   v   " + nameB, C_TEXT);
+        TextCentre(F_BIG, 640, y + 48, st.players[f.a].name + "   v   " + nameB, C_TEXT);
         // Who bet what.
         std::string bets;
         long long pool = 0;
@@ -1214,20 +1256,19 @@ namespace
             pool += p.betAmount;
             bets += (bets.empty() ? "" : ",  ") + p.name + " " + std::to_string(p.betAmount) + " on " + (p.betOn == f.ghost && f.b == pvp::ORG_NOBODY ? "the ghost" : st.players[p.betOn].name);
         }
-        CSurface::GL_SetColor(C_DIM);
-        freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + 66), w - 32, bets.empty() ? std::string("No bets yet.") : "Pool " + std::to_string(pool) + " scrap:  " + bets);
-        if (fighter) { TextCentre(12, 640, y + h - 40, "It's your fight: no betting on it. Get ready!", C_GOOD); return; }
-        if (me.eliminated) { TextCentre(12, 640, y + h - 40, "You are out of the game: you watch.", C_DIM); return; }
+        pvpui::PrintWrapped(F_SMALL, x + 20, y + 84, w - 40, bets.empty() ? std::string("No bets yet.") : "Pool " + std::to_string(pool) + " scrap:  " + bets, C_DIM);
+        if (fighter) { TextCentre(F_TEXT, 640, y + h - 46, "It's your fight: no betting on it. Get ready!", C_GOOD); return; }
+        if (me.eliminated) { TextCentre(F_TEXT, 640, y + h - 46, "You are out of the game: you watch.", C_DIM); return; }
         g_betAmount = std::max(0, std::min(g_betAmount, std::max(0, me.scrap)));
-        Text(12, x + 16, y + 126, "Your bet: " + std::to_string(g_betAmount) + " scrap  (you have " + std::to_string(me.scrap) + ")", C_TEXT);
-        Button(x + 300, y + 120, 44, 26, "-10", A_BET_AMOUNT, -10);
-        Button(x + 348, y + 120, 44, 26, "+10", A_BET_AMOUNT, 10);
-        Button(x + 396, y + 120, 44, 26, "+50", A_BET_AMOUNT, 50);
-        Button(x + 444, y + 120, 100, 26, "ALL IN", A_BET_AMOUNT, 100000);
-        Button(x + 16, y + 160, 260, 30, "BET ON " + st.players[f.a].name, A_BET, f.a, me.betOn == f.a ? 1 : 0);
-        if (sideB >= 0 && sideB < pvp::ORG_MAX_PLAYERS) Button(x + w - 276, y + 160, 260, 30, "BET ON " + nameB, A_BET, sideB, me.betOn == sideB ? 1 : 0);
-        if (me.betOn != pvp::ORG_NOBODY) Button(x + w / 2 - 70, y + 198, 140, 26, "TAKE BET BACK", A_BET, -1);
-        else TextCentre(10, 640, y + 204, "Winning bets share the pool. If nobody backed the winner, every bet comes back.", C_DIM);
+        Text(F_TEXT, x + 20, y + 142, "Your bet: " + std::to_string(g_betAmount) + " scrap  (you have " + std::to_string(me.scrap) + ")", C_TEXT);
+        UiButton(x + 306, y + 136, 46, 26, "-10", A_BET_AMOUNT, -10);
+        UiButton(x + 356, y + 136, 46, 26, "+10", A_BET_AMOUNT, 10);
+        UiButton(x + 406, y + 136, 46, 26, "+50", A_BET_AMOUNT, 50);
+        UiButton(x + 456, y + 136, 104, 26, "ALL IN", A_BET_AMOUNT, 100000);
+        UiButton(x + 20, y + 176, 264, 32, "BET ON " + st.players[f.a].name, A_BET, f.a, me.betOn == f.a ? 1 : 0);
+        if (sideB >= 0 && sideB < pvp::ORG_MAX_PLAYERS) UiButton(x + w - 284, y + 176, 264, 32, "BET ON " + nameB, A_BET, sideB, me.betOn == sideB ? 1 : 0);
+        if (me.betOn != pvp::ORG_NOBODY) UiButton(x + w / 2 - 80, y + 218, 160, 28, "TAKE BET BACK", A_BET, -1);
+        else TextCentre(F_SMALL, 640, y + 226, "Winning bets share the pool. If nobody backed the winner, every bet comes back.", C_DIM);
     }
 
     std::string SuddenDeathText()
@@ -1250,8 +1291,9 @@ namespace
         else if (t >= start && t < start + 4.0) text = "SUDDEN DEATH - the battery fires at both ships, faster every minute";
         else if (t >= start + 60.0 && fmod(t - start, 60.0) < 3.0) text = "SUDDEN DEATH x" + std::to_string(1 << std::min(SuddenDeathLevel() - 1, 5));
         if (text.empty()) return;
-        Box(240, 300, 800, 44, GL_Color(0.25f, 0.03f, 0.03f, 0.85f), GL_Color(1.f, 0.35f, 0.3f, 1.f));
-        TextCentre(16, 640, 312, text, GL_Color(1.f, 0.85f, 0.8f, 1.f));
+        // (a plate with FTL's warning red for its edge)
+        pvpui::Plate(240, 298, 800, 46, C_BAD);
+        TextCentre(F_HEAD, 640, 314, text, C_BAD);
     }
 
     // A ghost fight: the enemy is a player's ship flown by the AI - its name, and that it is a ghost.
@@ -1264,9 +1306,9 @@ namespace
         const OrgPlayer &g = st.players[p->ghost];
         std::string sub = p->ghostStands ? "GHOST - fighting for them (their line is down)" : g.eliminated ? "GHOST - eliminated" : "GHOST - a copy of their ship";
         int w = 300, x = 1280 - w - 8, y = 30;
-        Box(x, y, w, 44, GL_Color(0.05f, 0.05f, 0.08f, 0.85f), ColourOf(g.colour, 0.9f));
-        TextCentre(13, x + w / 2, y + 5, g.name, ColourOf(g.colour));
-        TextCentre(10, x + w / 2, y + 26, sub, GL_Color(0.75f, 0.75f, 0.8f, 1.f));
+        pvpui::Plate(x, y, w, 46, ColourOf(g.colour));
+        TextCentre(F_HEAD, x + w / 2, y + 7, g.name, ColourOf(g.colour));
+        TextCentre(F_SMALL, x + w / 2, y + 27, sub, C_DIM);
     }
 
     // In a run: a strip at the top of the screen with the round, the clock and how the other fights stand.
@@ -1275,6 +1317,7 @@ namespace
         DrawGhostTag();
         DrawSuddenDeathBanner();
         const OrgState &st = g_org.State();
+        const int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
         if (st.phase == OrgPhase::Playing && !st.round.fighting && st.round.msLeft >= 0)
         {
             // Between rounds (the shop): the time left at the top; everybody READY starts the round sooner.
@@ -1283,9 +1326,7 @@ namespace
                 if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
             std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP   " + Clock(st.round.msLeft) +
                             "   -   ready " + std::to_string(ready) + " of " + std::to_string(all) + " (all ready: it starts now)";
-            int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
-            Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
-            TextCentre(10, 640, y + 6, t, C_TEXT);
+            Strip(x, y, w, t);
             return;
         }
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
@@ -1297,9 +1338,7 @@ namespace
                 const pvp::OrgPairing &f = st.round.pairings[st.round.current];
                 t += st.players[f.a].name + " v " + OpponentLabel(st, f, f.a) + "   " + (st.round.betting ? "betting: " + Clock(st.round.msLeft) : SuddenDeathText());
             }
-            int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
-            Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
-            TextCentre(10, 640, y + 6, t, C_TEXT);
+            Strip(x, y, w, t);
             return;
         }
         int done = 0, all = 0;
@@ -1308,13 +1347,11 @@ namespace
         std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   " + SuddenDeathText();
         if (mine && mine->done) t += "   -   your fight is over: waiting for " + std::to_string(all - done) + " more";
         else t += "   -   fights done " + std::to_string(done) + " of " + std::to_string(all);
-        int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
-        Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
-        TextCentre(10, 640, y + 6, t, C_TEXT);
+        Strip(x, y, w, t);
         // Our fight is over: the others can be watched.
         if (mine && mine->done && !PvpSpectateWatching())
             for (const pvp::OrgPairing &p : st.round.pairings)
-                if (!p.done && PvpSpectateCanWatch(p.a)) { Button(x + w + 6, y, 120, 24, "WATCH A FIGHT", A_WATCH, p.a); break; }
+                if (!p.done && PvpSpectateCanWatch(p.a)) { UiButton(x + w + 6, y, 136, 26, "WATCH A FIGHT", A_WATCH, p.a); break; }
     }
 
     // ------------------------------------------------------------ what the buttons do
@@ -1385,6 +1422,16 @@ namespace
             if (!PvpSpectateCanWatch(arg)) { err = "that fight isn't on (or it's yours)"; return false; }
             PvpSpectateWatch(arg);
             return true;
+        case A_HANGAR:
+        {
+            // The menu's HANGAR entry (it stands where FTL's NEW GAME did, which a PvP run does not show): FTL's
+            // hangar, opened as NEW GAME opens it when there is no saved run (MainMenu::MouseClick 0x4c688a ->
+            // ShipBuilder::Open) - the call StepRunStart makes for a drafted ship.
+            CApp *app = App();
+            if (!app || !app->menu.bOpen || app->menu.shipBuilder.bOpen) { err = "not in the main menu"; return false; }
+            app->menu.OpenShipBuilder();
+            return true;
+        }
         }
         return false;
     }
@@ -1432,9 +1479,12 @@ void PvpOrgTick()
 namespace
 {
     // Every player's meta HP, stacked down the left side under the crew list (Robert, 2026-12-04: "like all the
-    // auto chess games - names, the health bar below"): you in your colour, the player you are facing now outlined
-    // in red, the eliminated greyed. Clicking a player whose fight is on watches it. In the shop, in fights and
+    // auto chess games - names, the health bar below"): each player's name above its bar; you in your colour, the
+    // player you are facing now in red, the eliminated greyed. No title. Clicking a player whose fight is on (and
+    // may be watched) watches it: such a row lights up under the mouse like a button. In the shop, in fights and
     // while watching; the AI has no meta HP, so no bar.
+    // Drawn as one of FTL's small boxes (a plate with cut corners), the bars as FTL's hull bar is: a dark slot
+    // with a light edge, green, then yellow, then red as it empties.
     void DrawMetaStack()
     {
         const OrgState &st = g_org.State();
@@ -1450,13 +1500,13 @@ namespace
             if (st.players[a].eliminated != st.players[b].eliminated) return !st.players[a].eliminated;
             return st.players[a].metaHp > st.players[b].metaHp;
         });
-        const int W = 150, ROW = 24;
+        const int W = 150, ROW = 28;
         int h = (int)ids.size() * ROW + 8;
-        int x = 6, y = std::max(crewBottom + 54, 300);
+        int x = 8, y = std::max(crewBottom + 54, 300);
         if (y + h > 588) y = std::max(120, 588 - h);
         // In the shop the left is the shop panel's: the stack goes to the right edge (the store window is in the middle).
-        if (PvpLobbyShopping()) { x = 1280 - W - 8; y = 104; }
-        Box(x - 2, y, W + 4, h, GL_Color(0.03f, 0.06f, 0.1f, 0.8f), C_EDGE);
+        if (PvpLobbyShopping()) { x = 1280 - W - 10; y = 104; }
+        pvpui::Plate(x - 4, y, W + 8, h, GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 1.f));
         int me = g_org.MyId(), opp = st.OpponentOf(me);
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int ghost = pair && pair->b == pvp::ORG_NOBODY ? pair->ghost : -1;
@@ -1465,45 +1515,45 @@ namespace
         {
             int id = ids[k];
             const OrgPlayer &p = st.players[id];
-            int ry = y + 6 + (int)k * ROW;
+            int ry = y + 5 + (int)k * ROW;
             bool facing = st.round.fighting && (id == opp || id == ghost);
-            if (id == me) CSurface::GL_DrawRect((float)x, (float)ry - 1.f, (float)W, (float)ROW - 2.f, ColourOf(p.colour, 0.28f));
-            if (facing) CSurface::GL_DrawRectOutline(x, ry - 1, W, ROW - 2, GL_Color(1.f, 0.2f, 0.15f, 1.f), 2.f);
-            GL_Color nameCol = p.eliminated ? C_DIM : (id == me ? ColourOf(p.colour) : C_TEXT);
-            std::string name = p.name.size() > 14 ? p.name.substr(0, 13) + "." : p.name;
-            Text(10, x + 4, ry, name + (facing && id == ghost ? "  (ghost)" : ""), nameCol);
-            TextRight(10, x + W - 4, ry, p.eliminated ? std::string("OUT") : std::to_string(std::max(0, (int)p.metaHp)), p.eliminated ? C_BAD : C_TEXT);
-            float frac = p.eliminated ? 0.f : std::max(0.f, std::min(1.f, (float)p.metaHp / (float)metaMax));
-            CSurface::GL_DrawRect((float)x + 4.f, (float)ry + 13.f, (float)(W - 8), 5.f, GL_Color(0.15f, 0.15f, 0.18f, 1.f));
-            GL_Color bar = frac > 0.5f ? GL_Color(0.35f, 0.9f, 0.35f, 1.f) : frac > 0.25f ? GL_Color(0.95f, 0.8f, 0.25f, 1.f) : GL_Color(0.95f, 0.3f, 0.25f, 1.f);
-            if (frac > 0.f) CSurface::GL_DrawRect((float)x + 4.f, (float)ry + 13.f, (float)(W - 8) * frac, 5.f, bar);
             // (a click on a player whose fight is on, not ours: watch it)
-            if (id != me && !p.eliminated && PvpSpectateCanWatch(id)) { Btn b = { x, ry - 1, W, ROW - 2, A_WATCH, id, "" }; g_btns.push_back(b); }
+            bool canWatch = id != me && !p.eliminated && PvpSpectateCanWatch(id);
+            int hot = canWatch ? pvpui::Hot(x, ry - 1, W, ROW - 2) : 0;
+            int dy = hot == 2 ? 1 : 0;
+            if (hot) CSurface::GL_DrawRect((float)x, (float)(ry - 1 + dy), (float)W, (float)(ROW - 2), GL_Color(pvpui::Yellow().r, pvpui::Yellow().g, pvpui::Yellow().b, hot == 2 ? 0.32f : 0.2f));
+            else if (id == me) CSurface::GL_DrawRect((float)x, (float)ry - 1.f, (float)W, (float)ROW - 2.f, ColourOf(p.colour, 0.22f));
+            GL_Color mark = facing ? C_BAD : id == me ? ColourOf(p.colour) : C_TEXT;
+            if (facing) CSurface::GL_DrawRectOutline(x, ry - 1, W, ROW - 2, C_BAD, 2.f);
+            GL_Color nameCol = p.eliminated ? C_DIM : mark;
+            std::string name = p.name.size() > 14 ? p.name.substr(0, 13) + "." : p.name;
+            Text(F_SMALL, x + 5, ry + 1 + dy, name + (facing && id == ghost ? "  (ghost)" : ""), nameCol);
+            TextRight(F_SMALL, x + W - 5, ry + 1 + dy, p.eliminated ? std::string("OUT") : std::to_string(std::max(0, (int)p.metaHp)), p.eliminated ? C_BAD : C_TEXT);
+            float frac = p.eliminated ? 0.f : std::max(0.f, std::min(1.f, (float)p.metaHp / (float)metaMax));
+            GL_Color bar = frac > 0.5f ? C_GOOD : frac > 0.25f ? pvpui::Yellow() : C_BAD;
+            pvpui::Bar(x + 4, ry + 15 + dy, W - 8, 8, frac, bar, p.eliminated ? GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.6f) : hot ? pvpui::Yellow() : id == me || facing ? mark : C_TEXT);
+            if (canWatch) { Btn b = { x, ry - 1, W, ROW - 2, A_WATCH, id, "" }; g_btns.push_back(b); }
         }
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
-    // VICTORY / DEFEAT over the fight that has ended, and how many fights are still on.
+    // VICTORY / DEFEAT over the fight that has ended, and how many fights are still on: one of FTL's windows with
+    // the word in FTL's title lettering (the outlined font of its buttons), green or red.
     void DrawFightEnd()
     {
         if (!g_org.InGame() || !g_overAt || !InArenaFight() || App()->menu.bOpen) return;
         if (g_overKey != PvpArenaFightNo()) return;
         const OrgState &st = g_org.State();
         std::string big = g_overResult == 1 ? "VICTORY" : g_overResult == 2 ? "BOTH SHIPS LOST" : "DEFEAT";
-        GL_Color col = g_overResult == 1 ? GL_Color(0.45f, 1.f, 0.45f, 1.f) : GL_Color(1.f, 0.45f, 0.35f, 1.f);
-        CSurface::GL_DrawRect(440.f, 120.f, 400.f, 96.f, GL_Color(0.f, 0.f, 0.f, 0.6f));
-        CSurface::GL_PushMatrix();
-        CSurface::GL_Translate(640.f, 150.f);
-        CSurface::GL_Scale(2.f, 2.f, 1.f);
-        CSurface::GL_SetColor(col);
-        freetype::easy_printCenter(24, 0.f, -12.f, big);
-        CSurface::GL_PopMatrix();
+        GL_Color col = g_overResult == 1 ? C_GOOD : C_BAD;
+        pvpui::Window(420, 108, 440, 128);
+        if (g_overResult == 2) pvpui::PrintTitle(640, 138, 1.f, big, col); // (too long for twice the size)
+        else pvpui::PrintTitle(640, 120, 2.f, big, col);
         int left = 0;
         if (st.phase == OrgPhase::Playing && st.round.fighting)
             for (const pvp::OrgPairing &p : st.round.pairings) if (!p.done) ++left;
         std::string small = left > 0 ? "waiting for " + std::to_string(left) + (left == 1 ? " more fight" : " more fights") : std::string("the round is over");
-        CSurface::GL_SetColor(GL_Color(0.85f, 0.95f, 1.f, 1.f));
-        freetype::easy_printCenter(12, 640.f, 192.f, small);
+        TextCentre(F_TEXT, 640, 204, small, C_TEXT);
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 }
@@ -1529,6 +1579,8 @@ void PvpOrgRender()
         DrawFightEnd();
         break;
     }
+    // FTL's main menu in a PvP run: our entries of it (HOST GAME, JOIN GAME, HANGAR) are clicked like our buttons.
+    if (s == S_CHOICE || s == S_ROUND || s == S_NONE) MenuButtons();
     CSurface::GL_SetColor(COLOR_WHITE);
     PvpSpectateRender(); // (over all of it)
     if (s == S_NONE || s == S_ROUND) DrawBetting(); // (over the picture too: betting happens while the last fight's end is shown)
@@ -1693,6 +1745,121 @@ HOOK_METHOD_PRIORITY(CrewAnimation, OnRender, -900, (float scale, int selectedSt
     ++g_tintCalls;
     super(scale, selectedState, outlineOnly);
     for (int i = 0; i < 3; ++i) std::memcpy(cols[i], keep + i * 3, 3 * sizeof(float));
+}
+
+// ============================================================ FTL's main menu in a PvP run
+//
+// Robert, 2026-12-04: "the menu should be redone and look like it should be there" - HOST GAME, JOIN GAME, OPTIONS,
+// QUIT, "only relevant things", in place of FTL's whole menu with a box of ours in the corner.
+//
+// FTL's menu is a list of Button objects (MainMenu::buttons, filled once by MainMenu's constructor): OnRender
+// (FTLGame.exe 0x4bfff8) draws the list, MouseMove (0x4c4e3c) moves the mouse over the list, and MouseClick
+// (0x4c65e9 ...) acts on a button that is active and has the mouse on it. So an entry that is not in the list is
+// neither drawn nor ever under the mouse: it cannot be clicked. In a PvP run the list is made, every frame, of
+//
+//   nothing of ours connected     HOST GAME, JOIN GAME, OPTIONS, QUIT
+//   a round, between runs         HANGAR, OPTIONS, QUIT    (HANGAR: FTL's hangar, where NEW GAME led)
+//   a direct 1v1 link is up       HANGAR, OPTIONS, QUIT    (the older modes: mode=auto / host / join)
+//   a screen of ours is up        nothing (the join list, the lobby, the draft, the end, an eliminated player's
+//                                 round screen: they take every click, as before)
+//
+// OPTIONS and QUIT are FTL's own buttons, untouched but for where they stand. HOST GAME, JOIN GAME and HANGAR are
+// FTL Button objects too, so FTL's own loop puts the mouse on them (the same hover, the same cursor), but FTL
+// has no picture for them: Button::OnRender is ours for these three and draws the word in FTL's menu lettering
+// (pvpui::MenuWord). A click on one goes the way of all our buttons (PvpOrgRender lists them, PvpOrgMouseDown
+// acts): what HOST / JOIN did in the corner box.
+//
+// The entries stand in FTL's own column: right-aligned at x 1200 (MainMenu::UpdateButtonLanguage, 0x4be5c7:
+// x = 1200 - the picture's width), 58 px apart (MainMenu::Open: y 275, 333 ... 623), the hit box 2 px inside
+// the picture top and bottom (0x4be5f8). OPTIONS keeps FTL's own place (y 507); QUIT moves up one, under it.
+
+namespace
+{
+    void MenuLayout(MainMenu &menu)
+    {
+        for (int i = 0; i < MB_COUNT; ++i)
+            if (!g_menuBtn[i])
+            {
+                g_menuBtn[i] = new struct Button(); // (kept for the life of the game, as the menu's own)
+                g_menuBtn[i]->bActive = true;
+            }
+        std::vector<struct Button*> want;
+        if (!menu.shipBuilder.bOpen)
+        {
+            switch (Screen())
+            {
+            case S_CHOICE: want = { g_menuBtn[MB_HOST], g_menuBtn[MB_JOIN], &menu.optionsButton, &menu.quitButton }; break;
+            case S_ROUND: if (!g_org.Me().eliminated) want = { g_menuBtn[MB_HANGAR], &menu.optionsButton, &menu.quitButton }; break;
+            case S_NONE: want = { g_menuBtn[MB_HANGAR], &menu.optionsButton, &menu.quitButton }; break;
+            default: break;
+            }
+        }
+        else want = menu.buttons; // (the hangar is drawn instead of the menu: nothing to arrange)
+        int y = 565 - 58 * ((int)want.size() - 1);
+        if (!menu.shipBuilder.bOpen)
+            for (struct Button *b : want)
+            {
+                int ours = -1;
+                for (int i = 0; i < MB_COUNT; ++i) if (b == g_menuBtn[i]) ours = i;
+                if (ours >= 0)
+                {
+                    int w = pvpui::MenuWordWidth(MENU_WORD[ours]);
+                    b->position = Point(1200 - w, y);
+                    b->hitbox.x = 1200 - w; b->hitbox.y = y + 2; b->hitbox.w = w; b->hitbox.h = 58;
+                }
+                else if (b->position.y != y) b->SetLocation(Point(b->position.x, y)); // (GenericButton::SetLocation moves the hit box with it)
+                y += 58;
+            }
+        // An entry that is not shown has no mouse on it (MainMenu::MouseClick looks at bHover alone).
+        struct Button *all[] = { &menu.continueButton, &menu.startButton, &menu.helpButton, &menu.statButton, &menu.optionsButton, &menu.creditsButton, &menu.quitButton,
+                                 &menu.itbButton, g_menuBtn[MB_HOST], g_menuBtn[MB_JOIN], g_menuBtn[MB_HANGAR] };
+        for (struct Button *b : all)
+            if (std::find(want.begin(), want.end(), b) == want.end()) b->bHover = false;
+        if (menu.buttons != want)
+        {
+            // (never more entries than FTL's own list held: the list's memory stays the game's)
+            menu.buttons.clear();
+            for (struct Button *b : want) menu.buttons.push_back(b);
+        }
+    }
+}
+
+HOOK_METHOD(MainMenu, OnRender, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> MainMenu::OnRender -> Begin (PvpOrgGame.cpp)\n")
+    if (g_on && bOpen) MenuLayout(*this);
+    super();
+}
+
+// (the mouse moves between frames: the list is right before FTL's own handlers use it)
+HOOK_METHOD(MainMenu, MouseMove, (int x, int y) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> MainMenu::MouseMove -> Begin (PvpOrgGame.cpp)\n")
+    if (g_on && bOpen) MenuLayout(*this);
+    super(x, y);
+}
+
+HOOK_METHOD(MainMenu, MouseClick, (int x, int y) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> MainMenu::MouseClick -> Begin (PvpOrgGame.cpp)\n")
+    if (g_on && bOpen) MenuLayout(*this);
+    super(x, y);
+}
+
+HOOK_METHOD(Button, OnRender, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> Button::OnRender -> Begin (PvpOrgGame.cpp)\n")
+    for (int i = 0; i < MB_COUNT; ++i)
+        if (this == g_menuBtn[i])
+        {
+            // FTL's three pictures of a menu button: off, on, under the mouse (Button::OnRender, 0x573cf1). Pressed
+            // in for the moment of the click, as all our buttons.
+            // (bHover is FTL's own: MainMenu::MouseMove, which stops while one of FTL's screens is over the menu)
+            int d = bActive && bHover && pvpui::Hot(hitbox.x, hitbox.y, hitbox.w, hitbox.h) == 2 ? 1 : 0;
+            pvpui::MenuWord(MENU_WORD[i], position.x + d, position.y + d, !bActive ? 0 : bHover ? 2 : 1);
+            return;
+        }
+    super();
 }
 
 // ============================================================ test interface
