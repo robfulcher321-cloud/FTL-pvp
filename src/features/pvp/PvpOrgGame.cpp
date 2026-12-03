@@ -702,6 +702,11 @@ namespace
         CSurface::GL_SetColor(c);
         freetype::easy_printCenter(size, (float)x, (float)y, t);
     }
+    void TextRight(int size, int x, int y, const std::string &t, GL_Color c)
+    {
+        CSurface::GL_SetColor(c);
+        freetype::easy_printRightAlign(size, (float)x, (float)y, t);
+    }
     // A button: drawn now, remembered for the next click. `lit`: 1 = on (green), 2 = cannot be pressed (dim).
     void Button(int x, int y, int w, int h, const std::string &label, int act, int arg = 0, int lit = 0)
     {
@@ -1395,6 +1400,57 @@ void PvpOrgTick()
 
 namespace
 {
+    // Every player's meta HP, stacked down the left side under the crew list (Robert, 2026-12-04: "like all the
+    // auto chess games - names, the health bar below"): you in your colour, the player you are facing now outlined
+    // in red, the eliminated greyed. Clicking a player whose fight is on watches it. In the shop, in fights and
+    // while watching; the AI has no meta HP, so no bar.
+    void DrawMetaStack()
+    {
+        const OrgState &st = g_org.State();
+        if (!g_org.InGame() || st.phase != OrgPhase::Playing) return;
+        CApp *app = App();
+        if (!app || app->menu.bOpen || !app->gui) return;
+        // Below the crew list (and its two buttons), whatever its length; never into the bottom bar.
+        int crewBottom = 0;
+        for (CrewBox *cb : app->gui->crewControl.crewBoxes) if (cb) crewBottom = std::max(crewBottom, cb->box.y + cb->box.h);
+        std::vector<int> ids;
+        for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i) if (st.players[i].present) ids.push_back(i);
+        std::stable_sort(ids.begin(), ids.end(), [&st](int a, int b) {
+            if (st.players[a].eliminated != st.players[b].eliminated) return !st.players[a].eliminated;
+            return st.players[a].metaHp > st.players[b].metaHp;
+        });
+        const int W = 150, ROW = 24;
+        int x = 6, y = std::max(crewBottom + 54, 300);
+        int h = (int)ids.size() * ROW + 18;
+        if (y + h > 588) y = std::max(120, 588 - h);
+        Box(x - 2, y, W + 4, h, GL_Color(0.03f, 0.06f, 0.1f, 0.8f), C_EDGE);
+        Text(9, x + 4, y + 3, "META HP", C_DIM);
+        int me = g_org.MyId(), opp = st.OpponentOf(me);
+        const pvp::OrgPairing *pair = st.PairingOf(me);
+        int ghost = pair && pair->b == pvp::ORG_NOBODY ? pair->ghost : -1;
+        int metaMax = std::max(1, (int)st.set.metaHp);
+        for (size_t k = 0; k < ids.size(); ++k)
+        {
+            int id = ids[k];
+            const OrgPlayer &p = st.players[id];
+            int ry = y + 16 + (int)k * ROW;
+            bool facing = st.round.fighting && (id == opp || id == ghost);
+            if (id == me) CSurface::GL_DrawRect((float)x, (float)ry - 1.f, (float)W, (float)ROW - 2.f, ColourOf(p.colour, 0.28f));
+            if (facing) CSurface::GL_DrawRectOutline(x, ry - 1, W, ROW - 2, GL_Color(1.f, 0.2f, 0.15f, 1.f), 2.f);
+            GL_Color nameCol = p.eliminated ? C_DIM : (id == me ? ColourOf(p.colour) : C_TEXT);
+            std::string name = p.name.size() > 14 ? p.name.substr(0, 13) + "." : p.name;
+            Text(10, x + 4, ry, name + (facing && id == ghost ? "  (ghost)" : ""), nameCol);
+            TextRight(10, x + W - 4, ry, p.eliminated ? std::string("OUT") : std::to_string(std::max(0, (int)p.metaHp)), p.eliminated ? C_BAD : C_TEXT);
+            float frac = p.eliminated ? 0.f : std::max(0.f, std::min(1.f, (float)p.metaHp / (float)metaMax));
+            CSurface::GL_DrawRect((float)x + 4.f, (float)ry + 13.f, (float)(W - 8), 5.f, GL_Color(0.15f, 0.15f, 0.18f, 1.f));
+            GL_Color bar = frac > 0.5f ? GL_Color(0.35f, 0.9f, 0.35f, 1.f) : frac > 0.25f ? GL_Color(0.95f, 0.8f, 0.25f, 1.f) : GL_Color(0.95f, 0.3f, 0.25f, 1.f);
+            if (frac > 0.f) CSurface::GL_DrawRect((float)x + 4.f, (float)ry + 13.f, (float)(W - 8) * frac, 5.f, bar);
+            // (a click on a player whose fight is on, not ours: watch it)
+            if (id != me && !p.eliminated && PvpSpectateCanWatch(id)) { Btn b = { x, ry - 1, W, ROW - 2, A_WATCH, id, "" }; g_btns.push_back(b); }
+        }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
     // VICTORY / DEFEAT over the fight that has ended, and how many fights are still on.
     void DrawFightEnd()
     {
@@ -1437,6 +1493,7 @@ void PvpOrgRender()
     case S_OVER: DrawOver(); break;
     default:
         if (g_org.InGame() && !App()->menu.bOpen) DrawRunStrip();
+        DrawMetaStack();
         DrawFightEnd();
         break;
     }
