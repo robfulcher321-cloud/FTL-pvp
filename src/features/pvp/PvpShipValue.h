@@ -29,6 +29,10 @@ namespace pvp
 
 static const int SHIP_VALUE_HULL_BASE = 30;
 static const int SHIP_VALUE_HULL_POINT = 3; // scrap per hull point (a store's repair price in the middle sectors)
+// No single thing counts for more than this. Game data marks what a store never sells with a price like 999,
+// 9999 or 2147483647 (Multiverse: unique crew, a cloaking level that cannot be bought, ...): such a thing is
+// counted as "one very expensive item", not at the marker's face value.
+static const int SHIP_VALUE_PRICE_CAP = 300;
 
 struct ShipValueSystem
 {
@@ -52,22 +56,30 @@ struct ShipValueInput
 struct ShipValue
 {
     int weapons = 0, drones = 0, augments = 0, systems = 0, reactor = 0, crew = 0, hull = 0, consumables = 0;
+    int capped = 0; // how many prices were over SHIP_VALUE_PRICE_CAP (and counted as the cap)
     int Total() const { return weapons + drones + augments + systems + reactor + crew + hull + consumables; }
 };
+
+inline int ShipValuePrice(int cost, int &capped)
+{
+    if (cost <= 0) return 0;
+    if (cost > SHIP_VALUE_PRICE_CAP) { ++capped; return SHIP_VALUE_PRICE_CAP; }
+    return cost;
+}
 
 inline ShipValue ComputeShipValue(const ShipValueInput &in)
 {
     ShipValue v;
-    for (int c : in.weaponCosts) v.weapons += c > 0 ? c : 0;
-    for (int c : in.droneCosts) v.drones += c > 0 ? c : 0;
-    for (int c : in.augmentCosts) v.augments += c > 0 ? c : 0;
-    for (int c : in.crewCosts) v.crew += c > 0 ? c : 0;
+    for (int c : in.weaponCosts) v.weapons += ShipValuePrice(c, v.capped);
+    for (int c : in.droneCosts) v.drones += ShipValuePrice(c, v.capped);
+    for (int c : in.augmentCosts) v.augments += ShipValuePrice(c, v.capped);
+    for (int c : in.crewCosts) v.crew += ShipValuePrice(c, v.capped);
     for (const ShipValueSystem &s : in.systems)
     {
         if (s.level <= 0) continue;
-        v.systems += s.buyCost > 0 ? s.buyCost : 0;
+        v.systems += ShipValuePrice(s.buyCost, v.capped);
         for (int l = s.soldAtLevel < 1 ? 1 : s.soldAtLevel; l < s.level; ++l)
-            if (l - 1 < (int)s.upgradeCosts.size() && s.upgradeCosts[l - 1] > 0) v.systems += s.upgradeCosts[l - 1];
+            if (l - 1 < (int)s.upgradeCosts.size()) v.systems += ShipValuePrice(s.upgradeCosts[l - 1], v.capped);
     }
     for (int c : in.reactorBarCosts) v.reactor += c > 0 ? c : 0;
     v.hull = (in.hull - SHIP_VALUE_HULL_BASE) * SHIP_VALUE_HULL_POINT;

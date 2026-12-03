@@ -138,6 +138,12 @@ static void TestShipValue()
     CHECK(ComputeShipValue(in).hull == 10 * SHIP_VALUE_HULL_POINT, "ten hull above the baseline counts");
     in.hull = 20;
     CHECK(ComputeShipValue(in).hull == -10 * SHIP_VALUE_HULL_POINT, "ten below takes off");
+    // What a store never sells carries a marker price (999, 9999, 2147483647): counted as one very expensive item.
+    ShipValueInput m;
+    m.crewCosts = { 45, 999, 2147483647 };
+    m.systems = { sys("cloaking", 170, 1, 3, { 30, 9999 }) };
+    ShipValue mv = ComputeShipValue(m);
+    CHECK(mv.crew == 45 + 2 * SHIP_VALUE_PRICE_CAP && mv.systems == 170 + 30 + SHIP_VALUE_PRICE_CAP && mv.capped == 3, "marker prices are capped (and counted)");
 }
 
 static HelloInfo MakeHello(uint64_t data = 0xABCDEF)
