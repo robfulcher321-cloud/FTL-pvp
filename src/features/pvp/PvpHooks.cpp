@@ -15,6 +15,7 @@
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpModeDialog.h"
 #include "features/pvp/PvpOrgGame.h"
+#include "overrides/FileHelper.h"
 
 namespace
 {
@@ -52,6 +53,18 @@ HOOK_METHOD_PRIORITY(CApp, OnInit, -9000, () -> bool)
     PvpLobbyStart(cfg);
     PvpOrgStart(cfg);   // Host game / Join game in the main menu (an organised game of 2 - 8 players)
     PvpTestApiStart(cfg); // does nothing unless pvp_config.txt has test_api=1 and test_api_port=
+
+    // A PvP copy keeps its run in a save of its own: starting a PvP run must not
+    // overwrite the player's single-player Multiverse run (continue.sav), and
+    // test copies on one PC each get their own file - several copies writing
+    // one continue.sav at once make FTL stop with "unable to save progress".
+    if (cfg.mode != pvp::Config::Mode::Off)
+    {
+        std::string name = SaveFileHandler::instance->savePrefix + "_pvp";
+        if (int port = PvpTestApiPort()) name += "_test" + std::to_string(port);
+        FileHelperExtension::setContinueFile(name + "_continue.sav");
+        hs_log_file("PvP: this copy's run is saved in %s (the single-player save is left alone)\n", (name + "_continue.sav").c_str());
+    }
 
     return ret;
 }

@@ -634,6 +634,7 @@ class Session:
         by_id = {self.org(c).get("my_id"): c for c in cs}
         loser = max(by_id)
         upgraded = None
+        upgraded_name = None
         seen_rounds = []
         for guard in range(rounds + 2):
             g = game()
@@ -650,14 +651,25 @@ class Session:
                  {i: (by_id[i].state().get("lobby") or {}).get("status") for i in alive})
             me0 = lambda: ((by_id[0].state().get("lobby") or {}).get("players") or {}).get("0") or {}
             if n == 1 and upgraded is None:
-                was = (me0().get("base") or {}).get("systems", {}).get("shields", 0)
-                try:
-                    by_id[0].act("lobby", op="upgrade", system="shields")
-                except GameError as e:
-                    step("round 1: copy a upgrades its shields (upgrades only)", False, str(e))
-                time.sleep(1.0)
-                upgraded = (me0().get("now") or {}).get("systems", {}).get("shields", 0)
-                step("round 1: copy a upgrades its shields (%s -> %s)" % (was, upgraded), upgraded > was, me0().get("now"))
+                # a system this ship has (not every ship has shields): the first one an upgrade raises
+                base_sys = (me0().get("base") or {}).get("systems", {}) or {}
+                order = ["shields", "engines", "weapons", "oxygen", "piloting", "sensors", "doors", "medbay", "clonebay", "drones"]
+                tried = []
+                was = upgraded = 0
+                for name in [x for x in order if x in base_sys] + [x for x in base_sys if x not in order]:
+                    was = ((me0().get("now") or {}).get("systems", {}) or {}).get(name, 0)
+                    try:
+                        by_id[0].act("lobby", op="upgrade", system=name)
+                    except GameError as e:
+                        tried.append("%s: %s" % (name, e))
+                        continue
+                    time.sleep(1.0)
+                    upgraded = ((me0().get("now") or {}).get("systems", {}) or {}).get(name, 0)
+                    tried.append("%s %s -> %s" % (name, was, upgraded))
+                    if upgraded > was:
+                        upgraded_name = name
+                        break
+                step("round 1: copy a upgrades a system (%s)" % "; ".join(tried), upgraded > was, me0().get("now"))
             if n == 2:
                 # the reroll (20 scrap, doubling) and the mixed stock; a look at another player's ship
                 lob0 = lambda: by_id[0].state().get("lobby") or {}
@@ -683,10 +695,10 @@ class Session:
                 r = by_id[0].act("lobby", op="inspect")
                 step("OTHER SHIPS shows another player's ship", (r or {}).get("inspecting", -1) >= 1, r)
                 by_id[0].act("lobby", op="inspect", player=-1)
-            if n == 3 and upgraded:
+            if n == 3 and upgraded_name:
                 base = me0().get("base") or {}
-                step("round 3: the shield level bought in round 1 (%s) is still on copy a's ship (the loadout is put back every round)" % upgraded,
-                     base.get("systems", {}).get("shields", 0) >= upgraded, base)
+                step("round 3: the %s level bought in round 1 (%s) is still on copy a's ship (the loadout is put back every round)" % (upgraded_name, upgraded),
+                     base.get("systems", {}).get(upgraded_name, 0) >= upgraded, base)
             for i in alive:
                 by_id[i].act("lobby", op="ready", on=True)
             step("round %d: everybody READY: GO" % n, self.wait_for(lambda: (game().get("round") or {}).get("fighting"), 40.0, 0.5), game().get("round"))

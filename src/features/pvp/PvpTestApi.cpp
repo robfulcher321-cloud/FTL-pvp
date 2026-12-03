@@ -1966,6 +1966,8 @@ namespace
 
 // ============================================================ entry points (PvpHooks.cpp)
 
+int PvpTestApiPort() { return g_on ? (int)g_server.Port() : 0; }
+
 void PvpTestApiStart(const pvp::Config &cfg)
 {
     // Both lines, or nothing happens.

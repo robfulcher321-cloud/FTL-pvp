@@ -19,6 +19,7 @@ void PvpTestApiStart(const pvp::Config &cfg); // CApp::OnInit
 void PvpTestApiTick();                        // CApp::GenInputEvents: after input, before FTL's update
 void PvpTestApiStop();                        // CApp::OnExit
 std::string PvpTestApiStatus();               // for the overlay; empty when off
+int PvpTestApiPort();                         // the port this copy's test interface listens on; 0 when off
 
 // What PvpCombat.cpp tells the test interface about the fight (read-only).
 struct PvpTestInfo
