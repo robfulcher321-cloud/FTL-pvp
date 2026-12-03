@@ -227,8 +227,14 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
      where the winner's units left add damage): x (0.6 + 0.8 x the winner's
      condition), 0.6x a narrow loss, 1.4x a stomp. Condition, 0 - 100 %: hull
      35 %, crew alive 20 %, crew health 20 % (dead = 0), systems' health 15 %,
-     free of fires and breaches 10 %;
-   - at the time limit the better condition wins (not hull alone).
+     free of fires and breaches 10 %. The winner's LOWEST condition during the
+     fight counts, not its condition at the end: stalling to repair, heal or
+     clone before finishing a beaten opponent gains nothing;
+   - at the time limit the better condition wins (not hull alone);
+   - AI fights draw from every hostile ship list of a Multiverse run (39
+     lists: factions, pirates, slavers, ghosts, hackers, knights ...; from
+     level 5 half are elite lists, at 7 elite and super-elite); an AI crew is
+     only beaten once none are left in its clone bay either.
 4b. **Ghosts** - BUILT (0.15, organiser protocol 4), like TFT / Battlegrounds:
    only when the number of players still in is odd, the one left over fights
    a GHOST - a copy of another player's ship as the organiser last accepted

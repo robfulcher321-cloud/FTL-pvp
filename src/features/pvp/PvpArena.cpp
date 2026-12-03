@@ -167,22 +167,36 @@ namespace
     // lists from level 5. No surrender, no escape: it fights to the end.
     bool SpawnAi(WorldManager *world, int level, uint32_t seed)
     {
+        // Every hostile ship list a Multiverse run meets: the factions' fight lists, pirates, slavers, ghosts,
+        // hackers, knights ...; from level 5 half of them are the factions' elite lists, at level 7 the elite and
+        // super-elite ones. FTL's generator scales each ship to the level (systems, weapons, crew).
         static const char *const normal[] = {
-            "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_REBEL_FIGHT", "LIST_SHIPS_AUTO_FIGHT", "LIST_SHIPS_MANTIS_FIGHT", "LIST_SHIPS_SLUG_FIGHT",
-            "LIST_SHIPS_ZOLTAN_FIGHT", "LIST_SHIPS_LANIUS_FIGHT", "LIST_SHIPS_ENGI_FIGHT", "LIST_SHIPS_ROCK_FIGHT", "LIST_SHIPS_CRYSTAL_FIGHT",
+            "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_SLAVER_ALL", "LIST_SHIPS_REBEL_FIGHT", "LIST_SHIPS_AUTO_FIGHT", "LIST_SHIPS_MANTIS_FIGHT",
+            "LIST_SHIPS_FREEMANTIS_FIGHT", "LIST_SHIPS_SLUG_FIGHT", "LIST_SHIPS_ZOLTAN_FIGHT", "LIST_SHIPS_LANIUS_FIGHT", "LIST_SHIPS_ENGI_FIGHT",
+            "LIST_SHIPS_ROCK_FIGHT", "LIST_SHIPS_CRYSTAL_FIGHT", "LIST_SHIPS_FED_FIGHT", "LIST_SHIPS_LOSTSUN_FIGHT", "LIST_SHIPS_COALITION_FIGHT",
+            "LIST_SHIPS_DUSKBRINGER_FIGHT", "LIST_SHIPS_ORCHID_FIGHT", "LIST_SHIPS_VAMPWEED_FIGHT", "LIST_SHIPS_DYNASTY_FIGHT", "LIST_SHIPS_SUZERAIN_FIGHT",
+            "LIST_SHIPS_MILITIA_FIGHT", "LIST_SHIPS_CULTIST_FIGHT", "LIST_SHIPS_CLAN_FIGHT", "LIST_SHIPS_SEPARATIST_FIGHT", "LIST_SHIPS_LEECH_FIGHT",
+            "LIST_SHIPS_SHELL_FIGHT", "LIST_SHIPS_SIREN_FIGHT", "LIST_SHIPS_MORPH_FIGHT", "LIST_SHIPS_OUTCAST_FIGHT", "LIST_SHIPS_UNION_FIGHT",
+            "LIST_SHIPS_HEKTAR_FIGHT", "LIST_SHIPS_SSLG_FIGHT", "LIST_SHIPS_BISHOP_FIGHT", "LIST_SHIPS_ALKRAM_FIGHT", "LIST_SHIPS_CARETAKER_FIGHT",
+            "LIST_SHIPS_INFERNUM_FIGHT", "LIST_SHIPS_GHOST", "LIST_SHIPS_HACKER", "LIST_SHIPS_KNIGHT",
         };
         static const char *const elite[] = {
             "LIST_SHIPS_REBEL_ELITE_FIGHT", "LIST_SHIPS_ZOLTAN_ELITE_FIGHT", "LIST_SHIPS_ENGI_ELITE_FIGHT", "LIST_SHIPS_SLUG_ELITE_FIGHT",
-            "LIST_SHIPS_LANIUS_ELITE_FIGHT", "LIST_SHIPS_ROCK_ELITE_FIGHT", "LIST_SHIPS_PIRATE_ALL", "LIST_SHIPS_MANTIS_FIGHT",
+            "LIST_SHIPS_LANIUS_ELITE_FIGHT", "LIST_SHIPS_ROCK_ELITE_FIGHT", "LIST_SHIPS_CRYSTAL_ELITE_FIGHT", "LIST_SHIPS_FED_ELITE_FIGHT",
+            "LIST_SHIPS_COALITION_ELITE_FIGHT", "LIST_SHIPS_DUSKBRINGER_ELITE_FIGHT", "LIST_SHIPS_DYNASTY_ELITE_FIGHT", "LIST_SHIPS_FREEMANTIS_ELITE_FIGHT",
+            "LIST_SHIPS_LEECH_ELITE_FIGHT", "LIST_SHIPS_MILITIA_ELITE_FIGHT", "LIST_SHIPS_ORCHID_ELITE_FIGHT", "LIST_SHIPS_SHELL_ELITE_FIGHT",
+            "LIST_SHIPS_VAMPWEED_ELITE_FIGHT",
         };
+        static const char *const superElite[] = { "LIST_SHIPS_REBEL_SELITE_FIGHT", "LIST_SHIPS_ROCK_SELITE_FIGHT" };
         level = std::max(0, std::min(7, level));
         BlueprintManager *bm = G_->GetBlueprints();
-        std::vector<std::string> lists;
-        for (const char *n : normal) if (!bm->GetBlueprintList(n).empty()) lists.push_back(n);
-        if (level >= 5)
+        auto have = [bm](const char *const *names, size_t n) { std::vector<std::string> v; for (size_t i = 0; i < n; ++i) if (!bm->GetBlueprintList(names[i]).empty()) v.push_back(names[i]); return v; };
+        std::vector<std::string> lists = have(normal, sizeof(normal) / sizeof(normal[0]));
+        bool eliteRound = level >= 7 || (level >= 5 && (seed >> 7) % 2 == 0);
+        if (eliteRound)
         {
-            std::vector<std::string> e;
-            for (const char *n : elite) if (!bm->GetBlueprintList(n).empty()) e.push_back(n);
+            std::vector<std::string> e = have(elite, sizeof(elite) / sizeof(elite[0]));
+            if (level >= 7) { std::vector<std::string> se = have(superElite, sizeof(superElite) / sizeof(superElite[0])); e.insert(e.end(), se.begin(), se.end()); }
             if (!e.empty()) lists = e;
         }
         ShipEvent evt = G_->GetEventGenerator()->GetShipEvent("PVP_ARENA_OPPONENT");

@@ -416,6 +416,22 @@ namespace
         double score = 0.35 * hull + 0.20 * crewAlive + 0.20 * crewHp + 0.15 * sys + 0.10 * clean;
         return std::max(0, std::min(1000, (int)(score * 1000.0 + 0.5)));
     }
+    // How close a ship came to losing: its LOWEST condition during the fight. The stomp is measured with this,
+    // not with the condition at the end - so a winner who has the other side beaten gains nothing by stalling to
+    // repair, put out fires, heal or clone before finishing it (Robert, 2026-12-03).
+    int g_lowest[2] = { 1000, 1000 };
+    uint32_t g_lowestRound = 0;
+    uint64_t g_lowestAt = 0, g_fightSeenAt = 0;
+    void SampleLowest()
+    {
+        uint64_t now = pvp::NowMs();
+        if (g_lowestRound != RoundKey()) { g_lowestRound = RoundKey(); g_lowest[0] = g_lowest[1] = 1000; g_fightSeenAt = now; }
+        if (now - g_fightSeenAt < 2000 || now - g_lowestAt < 250) return; // (the ships settle first; four looks a second)
+        g_lowestAt = now;
+        for (int s = 0; s < 2; ++s) if (G_->GetShipManager(s)) g_lowest[s] = std::min(g_lowest[s], Condition(s));
+    }
+    int Lowest(int ship) { SampleLowest(); return std::min(g_lowest[ship & 1], Condition(ship)); }
+
     // FTL's own verdict on this copy's ship: destroyed, or game over - its whole crew dead with nobody left to clone
     // (CommandGui::CheckGameover: the same rule as a normal run, clone bay and Backup DNA included).
     bool WeLost()
@@ -494,16 +510,17 @@ namespace
             if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting())
             {
                 NoteCrewStart();
+                SampleLowest();
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
                 // (a crew wiped out: the loser's own copy says so - FTL's game over there, clones and all)
-                if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Condition(1));
-                else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed", Condition(0));
-                else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight", Condition(0));
+                if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Lowest(1));
+                else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed", Lowest(0));
+                else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight", Lowest(0));
                 else if (timeUp)
                 {
                     int a = Condition(0), b = Condition(1);
                     ReportOnce(st, a > b ? (uint8_t)me : b > a ? (uint8_t)opp : pvp::ORG_NOBODY,
-                               "time is up: our condition " + std::to_string(a / 10) + "%, theirs " + std::to_string(b / 10) + "%", std::max(a, b) - std::min(a, b) + 300);
+                               "time is up: our condition " + std::to_string(a / 10) + "%, theirs " + std::to_string(b / 10) + "%", std::min(Lowest(a > b ? 0 : 1), std::max(a, b) - std::min(a, b) + 300));
                 }
             }
         }
@@ -514,18 +531,26 @@ namespace
             if (g_resultRound != RoundKey() && !pair->done && PvpArenaAiFighting())
             {
                 NoteCrewStart();
+                SampleLowest();
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
                 static int crewAtStart = -1;
                 static uint32_t crewRound = 0;
                 if (crewRound != RoundKey() && theirs) { crewRound = RoundKey(); crewAtStart = theirs->CountCrew(false); }
-                bool crewDead = theirs && crewAtStart > 0 && theirs->CountCrew(false) == 0 && pvp::NowMs() - PvpArenaFightSince() > 3000;
-                if (WeLost()) ReportOnce(st, pvp::ORG_AI, std::string(mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)") + (pair->ghost != pvp::ORG_NOBODY ? " - the ghost wins" : " - the AI wins"), Condition(1));
-                else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the enemy ship is destroyed", Condition(0));
-                else if (crewDead) ReportOnce(st, (uint8_t)me, "the enemy's crew is dead", Condition(0));
+                // The enemy's crew dead, and none of them waiting in its clone bay (an AI ship clones too, as in a
+                // run): held for 2 s, so a clone that is about to come back does.
+                std::vector<CrewMember*> clones;
+                if (theirs) G_->GetCrewFactory()->GetCloneReadyList(clones, false);
+                static uint64_t deadSince = 0;
+                bool deadNow = theirs && crewAtStart > 0 && theirs->CountCrew(false) == 0 && clones.empty() && pvp::NowMs() - PvpArenaFightSince() > 3000;
+                if (!deadNow) deadSince = 0; else if (!deadSince) deadSince = pvp::NowMs();
+                bool crewDead = deadNow && pvp::NowMs() - deadSince > 2000;
+                if (WeLost()) ReportOnce(st, pvp::ORG_AI, std::string(mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)") + (pair->ghost != pvp::ORG_NOBODY ? " - the ghost wins" : " - the AI wins"), Lowest(1));
+                else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the enemy ship is destroyed", Lowest(0));
+                else if (crewDead) ReportOnce(st, (uint8_t)me, "the enemy's crew is dead", Lowest(0));
                 else if (timeUp)
                 {
                     int a = Condition(0), b = Condition(1);
-                    ReportOnce(st, a >= b ? (uint8_t)me : pvp::ORG_AI, "time is up: our condition " + std::to_string(a / 10) + "%, the enemy's " + std::to_string(b / 10) + "%", std::max(a, b) - std::min(a, b) + 300);
+                    ReportOnce(st, a >= b ? (uint8_t)me : pvp::ORG_AI, "time is up: our condition " + std::to_string(a / 10) + "%, the enemy's " + std::to_string(b / 10) + "%", std::min(Lowest(a >= b ? 0 : 1), std::max(a, b) - std::min(a, b) + 300));
                 }
             }
         }
