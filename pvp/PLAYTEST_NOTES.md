@@ -196,3 +196,21 @@ look (no cause yet); 21 battery shots don't show their impact on the guest (hull
   Skipped when: Solo, test copies, pvp_channel.txt = latest, FTL_PVP_NO_UPDATE set. Note: on Robert's own PC (test
   builds) it will offer the stable build every PvP start - say No, or put "latest" in pvp_channel.txt.
 - UI redesign - Fable is working on it on a separate branch (pvp-ui); not merged or tested yet.
+
+### Spectating redraw - plan (not started; needs Robert's OK on two points)
+What exists to build on: a fight's guest already redraws the host's fight natively from the host's frames (60 a
+second, a whole frame every second, so someone can join mid-fight; projectiles, impacts, crew, systems, drones all
+replayed through FTL's own code). A spectator would be a third, read-only guest of that fight:
+1. Transport: while anybody watches a fight, its host also sends its frames to the organiser, which passes them on
+   to the watchers (the picture stream's path, in place of the pictures). ~20-40 KB/s per watcher.
+2. Spectator: its link is switched to a "spectate feed" (frames come from the organiser, nothing is ever sent back,
+   every control blocked; hover tooltips still work because it is FTL drawing real ships).
+3. The ships: FTL can only show its own two ships (left = the player's, right = the enemy). So while watching,
+   the spectator's left ship is rebuilt as the watched player's ship (its accepted loadout from the organiser) and
+   the right one as the opponent's; when watching stops or the round ends, the player's own ship is rebuilt from
+   ITS accepted loadout (the same thing the next shop does anyway).
+Points for Robert: (a) while you watch, your own ship is off the screen (it's put back when you stop / the shop
+opens) - OK? (b) a watched fight is shown from the watched player's side (their ship on the left) - OK, or always
+the fight's host on the left?
+Size: large (the combat code assumes one link and one opponent; the player-ship rebuild between blueprints is new).
+Expect several build/test rounds with 4 copies. Until it works, the picture stream stays as the fallback.
