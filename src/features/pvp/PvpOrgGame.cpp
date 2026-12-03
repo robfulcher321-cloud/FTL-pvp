@@ -66,6 +66,8 @@ namespace
     uint64_t g_runStepAt = 0;
     bool g_linkStarted = false;
     uint32_t g_seenRevision = 0;
+    // The draft's INFO: FTL's own hangar, opened on one of the ships offered, as a preview (-1 = not previewing).
+    int g_preview = -1;
 
     pvp::Session &Net() { return PvpGetSession(); }
     CApp *App() { return G_ ? G_->GetCApp() : nullptr; }
@@ -396,11 +398,16 @@ namespace
 
     // ------------------------------------------------------------ the screens
 
-    enum Scr { S_NONE, S_CHOICE, S_JOIN, S_LOBBY, S_DRAFT, S_ROUND };
+    enum Scr { S_NONE, S_CHOICE, S_JOIN, S_LOBBY, S_DRAFT, S_ROUND, S_PREVIEW };
+    bool Previewing()
+    {
+        return g_preview >= 0 && g_org.InGame() && g_org.State().phase == OrgPhase::Draft && g_preview < (int)g_org.Me().offers.size();
+    }
     Scr Screen()
     {
         CApp *app = App();
-        if (!g_on || !app || !app->menu.bOpen || app->menu.shipBuilder.bOpen) return S_NONE;
+        if (!g_on || !app || !app->menu.bOpen) return S_NONE;
+        if (app->menu.shipBuilder.bOpen) return Previewing() && !app->menu.shipBuilder.shipSelect.bOpen ? S_PREVIEW : S_NONE;
         if (g_org.InGame())
         {
             switch (g_org.State().phase)
@@ -415,9 +422,9 @@ namespace
         if (Net().IsReady()) return S_NONE; // a direct 1v1 link is up: its own lobby panel (PvpLobby.cpp)
         return S_CHOICE;
     }
-    const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round" }; return n[s]; }
+    const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview" }; return n[s]; }
 
-    enum Act { A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -652,6 +659,7 @@ namespace
         Text(10, x + 16, y + 40, "The host's starting scrap is " + std::to_string(st.set.scrap) + ". A ship worth more than the average of your three starts with less, a cheaper one with more.", C_DIM);
         std::vector<int32_t> values;
         for (const pvp::OrgOffer &o : me.offers) values.push_back(o.value);
+        int hover = -1;
         for (size_t i = 0; i < me.offers.size() && i < 3; ++i)
         {
             const pvp::OrgOffer &o = me.offers[i];
@@ -668,8 +676,28 @@ namespace
             TextCentre(10, cx + cw / 2, cy + 232, o.ship, C_DIM);
             int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
             TextCentre(12, cx + cw / 2, cy + 252, "Value " + std::to_string(o.value) + "  ->  start with " + std::to_string(scrap) + " scrap", gone ? C_DIM : (scrap >= st.set.scrap ? C_GOOD : C_TEXT));
-            if (me.pick < 0) Button(cx + cw / 2 - 90, cy + 282, 180, 36, "TAKE THIS SHIP", A_PICK, (int)i, 1);
+            if (me.pick < 0)
+            {
+                Button(cx + 16, cy + 282, 110, 36, "INFO", A_INFO, (int)i);
+                Button(cx + 136, cy + 282, cw - 152, 36, "TAKE THIS SHIP", A_PICK, (int)i, 1);
+            }
             else if (mine) TextCentre(13, cx + cw / 2, cy + 290, "YOUR SHIP", ColourOf(me.colour));
+            Point m = Mouse();
+            if (m.x >= cx && m.x < cx + cw && m.y >= cy && m.y < cy + ch) hover = (int)i;
+        }
+        if (hover >= 0)
+        {
+            // The ship's description, as the hangar's ship list shows it (the blueprint's own text).
+            const pvp::OrgOffer &o = me.offers[hover];
+            ShipBlueprint *sb = G_->GetBlueprints()->GetShipBlueprint(o.ship, -1);
+            std::string text = sb && sb->blueprintName == o.ship ? sb->desc.description.GetText() : std::string();
+            if (text.empty()) text = "(this ship has no description)";
+            Box(x + 16, y + 402, w - 32, 168, GL_Color(0.02f, 0.04f, 0.07f, 0.98f), C_EDGE);
+            Text(12, x + 28, y + 410, o.name + "  -  " + (sb ? sb->name.GetText() : std::string()), C_TEXT);
+            CSurface::GL_SetColor(C_TEXT);
+            freetype::easy_printAutoNewlines(10, (float)(x + 28), (float)(y + 434), w - 56, text);
+            Button(x + w - 164, y + h - 48, 148, 34, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
+            return;
         }
         // Everybody.
         int ly = y + 412, n = 0;
@@ -689,6 +717,62 @@ namespace
         Button(x + w - 164, y + h - 48, 148, 34, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
         std::string note = NoteNow();
         if (!note.empty()) Text(10, x + 16, y + h - 40, note, C_BAD);
+    }
+
+    // INFO in the draft: FTL's own hangar on that ship - its rooms and systems, crew, weapons, drones and augments,
+    // with the hangar's own tooltips. This panel (where the direct 1v1 lobby panel sits in the hangar) takes the
+    // player back or takes the ship. START and switching ship are undone in TickPreview.
+    void DrawPreview()
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        const pvp::OrgOffer &o = me.offers[g_preview];
+        std::vector<int32_t> values;
+        for (const pvp::OrgOffer &k : me.offers) values.push_back(k.value);
+        int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, values, st.set.scrapFloor);
+        int x = 838, y = 296, w = 432, h = 152;
+        Box(x, y, w, h, C_PANEL, C_EDGE);
+        Text(13, x + 10, y + 8, "SHIP DRAFT  -  looking at ship " + std::to_string(g_preview + 1) + " of " + std::to_string(me.offers.size()), C_TEXT);
+        Text(12, x + 10, y + 36, o.name, C_TEXT);
+        Text(10, x + 10, y + 58, "Value " + std::to_string(o.value) + "  ->  you would start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
+        Text(10, x + 10, y + 76, "Point at a weapon, drone, augment, system or crew member for what it does.", C_DIM);
+        Button(x + 10, y + h - 44, 170, 34, "BACK TO DRAFT", A_INFO_BACK);
+        if (me.pick < 0) Button(x + 190, y + h - 44, w - 200, 34, "TAKE THIS SHIP", A_PICK, g_preview, 1);
+    }
+
+    void EndPreview(bool closeHangar)
+    {
+        if (g_preview < 0) return;
+        g_preview = -1;
+        CApp *app = App();
+        if (closeHangar && app && app->menu.bOpen && app->menu.shipBuilder.bOpen) app->menu.shipBuilder.Close();
+    }
+
+    void TickPreview()
+    {
+        if (g_preview < 0) return;
+        CApp *app = App();
+        if (!Previewing() || !app || !app->menu.bOpen) { g_preview = -1; return; } // (the draft is over: StepRunStart takes the hangar from here)
+        ShipBuilder &hangar = app->menu.shipBuilder;
+        static uint64_t openedAt = 0;
+        uint64_t now = pvp::NowMs();
+        if (!hangar.bOpen)
+        {
+            // Not open yet (just asked for) or closed by the player (Esc): the second ends the preview.
+            if (openedAt && now - openedAt > 400) { g_preview = -1; openedAt = 0; }
+            else if (!openedAt) { openedAt = now; app->menu.OpenShipBuilder(); }
+            return;
+        }
+        openedAt = now;
+        // It is a look, not a choice: START does nothing, and the ship stays the one asked for.
+        if (hangar.bDone) hangar.bDone = false;
+        const std::string &want = g_org.Me().offers[g_preview].ship;
+        if (hangar.currentShip && hangar.currentShip->myBlueprint.blueprintName != want && !hangar.shipSelect.bOpen)
+        {
+            int id = -1, variant = 0;
+            if (ResolveShip(want, id, variant)) hangar.SwitchShip(id, variant);
+            else { Say("This copy has no ship '" + want + "'."); EndPreview(true); }
+        }
     }
 
     void DrawRound()
@@ -755,7 +839,13 @@ namespace
             g_hostSet = g_org.State().set;
             return true;
         }
-        case A_PICK: return g_org.PickShip(arg, &err);
+        case A_PICK: if (!g_org.PickShip(arg, &err)) return false; EndPreview(true); return true;
+        case A_INFO:
+            if (st.phase != OrgPhase::Draft || arg < 0 || arg >= (int)g_org.Me().offers.size()) { err = "not one of the ships offered"; return false; }
+            g_preview = arg;
+            Note("org: draft: looking at " + g_org.Me().offers[arg].ship + " in the hangar");
+            return true;
+        case A_INFO_BACK: EndPreview(true); return true;
         case A_BACK_LOBBY: if (!g_org.BackToLobby()) { err = "only the host, after a round"; return false; } return true;
         }
         return false;
@@ -796,6 +886,7 @@ void PvpOrgTick()
     if (g_list && (g_joinOpen && !g_org.InGame())) g_list->Poll();
     if (g_org.InGame() && g_joinOpen) { g_joinOpen = false; StopList(); }
     if (g_org.InGame() && g_name.empty() && g_edit != 1) g_name = g_org.Me().name; // (the name the organiser gave us)
+    TickPreview();
     TickRound();
 }
 
@@ -812,6 +903,7 @@ void PvpOrgRender()
     case S_LOBBY: DrawLobby(); break;
     case S_DRAFT: DrawDraft(); break;
     case S_ROUND: DrawRound(); break;
+    case S_PREVIEW: DrawPreview(); break;
     default: break;
     }
     CSurface::GL_SetColor(COLOR_WHITE);
@@ -955,6 +1047,7 @@ void PvpOrgTestState(pvp::JOut &j)
     j.K("on").B(g_on).K("role").S(g_org.IsHost() ? "host" : (g_org.GetRole() == pvp::Organiser::Role::Client ? "client" : "none"));
     j.K("in_game").B(g_org.InGame()).K("joining").B(g_org.Joining()).K("my_id").I(g_org.MyId()).K("screen").S(ScreenName(Screen()));
     j.K("problem").S(g_org.Problem()).K("note").S(g_note).K("name_field").S(g_name).K("address_field").S(g_address).K("editing").I(g_edit);
+    j.K("preview").I(g_preview).K("draft_pool").I(g_org.IsHost() || g_preview >= 0 ? (long long)AllShips().size() : -1);
     j.K("lobby_port").I(g_cfg.LobbyPort()).K("org_protocol").I(pvp::ORG_PROTOCOL_VERSION).K("ping_ms").I(g_org.PingMs());
     j.K("fight_link").Obj();
     j.K("started").B(g_linkStarted).K("listen_port").I(Net().ListenPort()).K("ready").B(Net().IsReady()).K("host").B(Net().IsReady() && Net().IsHost()).K("peer").S(Net().PeerAddress());
@@ -1069,6 +1162,8 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
     }
     else if (op == "start") DoAct(A_START, 0, err);
     else if (op == "pick") DoAct(A_PICK, req.IntOr("index", 0), err);
+    else if (op == "info") DoAct(A_INFO, req.IntOr("index", 0), err);
+    else if (op == "info_back") DoAct(A_INFO_BACK, 0, err);
     else if (op == "back") DoAct(A_BACK_LOBBY, 0, err);
     else if (op == "cut") g_org.DebugCutLine();
     else if (op == "ship_values") { PvpOrgTestShipValues(req, j, err); return; } // (the same as cmd ship_values, for a test MCP that only has `act`)
