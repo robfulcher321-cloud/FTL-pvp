@@ -37,6 +37,7 @@
 #include "features/pvp/net/PvpTestJson.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <cstdio>
 #include <cstring>
@@ -385,6 +386,11 @@ namespace
             for (CrewMember *c : m->vCrewList)
                 if (c && c->iShipId == ship && !c->bDead && !c->IsDrone() && seen.insert(c).second) { ++alive; hp += std::max(0.f, c->health.first); }
         }
+        // Crew waiting in their clone bay are not lost yet: alive, at 0 health. Only a clone the bay loses (off
+        // for 3 s without Backup DNA: FTL takes it out of the queue) is a crew death (Robert, 2026-12-03).
+        std::vector<CrewMember*> queue;
+        G_->GetCrewFactory()->GetCloneReadyList(queue, ship == 0);
+        for (CrewMember *c : queue) if (c && c->iShipId == ship && seen.insert(c).second) ++alive;
     }
     void NoteCrewStart()
     {
@@ -442,6 +448,55 @@ namespace
         return app && app->gui && app->gui->gameover;
     }
 
+    // ---- sudden death (Robert, 2026-12-03, instead of a time limit): after the settings' fightSeconds (5 min) of
+    // a fight an anti-ship battery fires at BOTH ships - FTL's own ASB shot (PDS_SHOT, from the planet), through
+    // shields - one shot at each every 8 s, twice as often every minute after (4 s, 2 s, 1 s ...) until a ship is
+    // down. Counted in fight time (an AI fight's pause stops it). In a player fight the fight's host fires; the
+    // shots reach the guest like any projectile no weapon fired (PvpCombat.cpp EV_SPAWN). The stomp counts the
+    // battery's damage like any other: it is part of the fight.
+    struct FightClock { uint64_t key = 0, lastTick = 0; double secs = 0.0, next[2] = { 0.0, 0.0 }; int shots = 0; };
+    FightClock g_clock;
+    uint64_t FightKey()
+    {
+        const OrgState &st = g_org.State();
+        return (uint64_t)RoundKey() * 16u + (st.round.kind == pvp::OrgRoundKind::Tournament ? (st.round.current & 15u) : 0u);
+    }
+    int SuddenDeathStart() { return std::max(10, (int)g_org.State().set.fightSeconds); }
+    // 0 before sudden death, then 1, 2, 3 ... (each a minute; the battery's rate doubles with each).
+    int SuddenDeathLevel() { return g_clock.secs < SuddenDeathStart() ? 0 : 1 + (int)((g_clock.secs - SuddenDeathStart()) / 60.0); }
+    void FireBattery(int ship)
+    {
+        WorldManager *world = G_->GetWorld();
+        ShipManager *t = G_->GetShipManager(ship);
+        WeaponBlueprint *bp = G_->GetBlueprints()->GetWeaponBlueprint("PDS_SHOT");
+        if (!world || !t || t->bDestroyed || !bp) return;
+        SpaceManager &sm = world->space;
+        // From the planet, as FTL's own battery (SpaceManager::UpdatePDS).
+        Point from(sm.currentPlanet.x + sm.currentPlanet.w / 2 - sm.shipPosition.x, sm.currentPlanet.y + sm.currentPlanet.h / 2 - sm.shipPosition.y);
+        PDSFire *p = sm.CreatePDSFire(bp, from, t->GetRandomRoomCenter(), ship, true);
+        if (p) p->damage.iShieldPiercing = 10; // (through shields, as the battery in a run)
+        if (++g_clock.shots == 1 || g_clock.shots % 50 == 0) Note("org: sudden death - the battery fires at both ships (" + std::to_string(g_clock.shots) + " shots so far, level " + std::to_string(SuddenDeathLevel()) + ")");
+    }
+    void TickSuddenDeath(bool fires)
+    {
+        uint64_t now = pvp::NowMs();
+        if (g_clock.key != FightKey()) { g_clock = FightClock(); g_clock.key = FightKey(); g_clock.lastTick = now; }
+        double dt = std::min(0.25, (now - g_clock.lastTick) / 1000.0);
+        g_clock.lastTick = now;
+        CApp *app = App();
+        bool paused = app && app->gui && app->gui->IsPaused();
+        if (!paused) g_clock.secs += dt;
+        int level = SuddenDeathLevel();
+        if (!fires || level == 0 || paused) return;
+        double every = std::max(0.25, 8.0 / (double)(1 << std::min(level - 1, 5)));
+        for (int s = 0; s < 2; ++s)
+        {
+            if (g_clock.next[s] <= 0.0) g_clock.next[s] = g_clock.secs + (s ? every / 2.0 : 0.0);
+            if (g_clock.secs >= g_clock.next[s]) { FireBattery(s); g_clock.next[s] = g_clock.secs + every; }
+        }
+    }
+    bool FightClockOn() { return g_clock.key == FightKey() && g_clock.key != 0 && (PvpArenaFighting() || PvpArenaAiFighting()); }
+
     void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how, int stomp = 500)
     {
         g_resultRound = RoundKey();
@@ -476,7 +531,6 @@ namespace
             return;
         }
         // The fight's time limit (the organiser's countdown): the ship with more hull left, in per cent, wins.
-        bool timeUp = st.phase == OrgPhase::Playing && st.round.fighting && !st.round.betting && st.round.msLeft == 0;
         // The tournament's fights come one after another: a pair's link only when its turn has come.
         bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
         bool ourTurn = !tournament || (st.round.fighting && !st.round.betting && st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pair);
@@ -505,23 +559,19 @@ namespace
                 static uint64_t lastSent = 0;
                 if (g_listenSent != net.ListenPort() || now - lastSent > 2000) { g_listenSent = net.ListenPort(); lastSent = now; g_org.ReportListening(st.round.number, net.ListenPort()); }
             }
-            // The result, once: the ship that is destroyed has lost; an opponent who left has lost; at the time
-            // limit the one with more hull left.
+            // The result, once: the ship that is destroyed (or whose crew is gone) has lost; an opponent who left
+            // has lost; both ships down together: both lose. No time limit: sudden death ends every fight.
             if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting())
             {
                 NoteCrewStart();
                 SampleLowest();
+                TickSuddenDeath(Net().IsHost()); // (the fight's host fires; the shots reach the guest like any other)
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
                 // (a crew wiped out: the loser's own copy says so - FTL's game over there, clones and all)
-                if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Lowest(1));
+                if (mine && mine->bDestroyed && theirs && theirs->bDestroyed) ReportOnce(st, pvp::ORG_BOTH, "both ships are destroyed: both lose", 500);
+                else if (WeLost()) ReportOnce(st, (uint8_t)opp, mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)", Lowest(1));
                 else if (theirs && theirs->bDestroyed) ReportOnce(st, (uint8_t)me, "the opponent's ship is destroyed", Lowest(0));
                 else if (net.PeerLeft()) ReportOnce(st, (uint8_t)me, "the opponent left the fight", Lowest(0));
-                else if (timeUp)
-                {
-                    int a = Condition(0), b = Condition(1);
-                    ReportOnce(st, a > b ? (uint8_t)me : b > a ? (uint8_t)opp : pvp::ORG_NOBODY,
-                               "time is up: our condition " + std::to_string(a / 10) + "%, theirs " + std::to_string(b / 10) + "%", std::min(Lowest(a > b ? 0 : 1), std::max(a, b) - std::min(a, b) + 300));
-                }
             }
         }
         else if (st.phase == OrgPhase::Playing && pair && pair->b == pvp::ORG_NOBODY && (!tournament || (ourTurn && pair->ghost != pvp::ORG_NOBODY)))
@@ -532,6 +582,7 @@ namespace
             {
                 NoteCrewStart();
                 SampleLowest();
+                TickSuddenDeath(true);
                 ShipManager *mine = G_->GetShipManager(0), *theirs = G_->GetShipManager(1);
                 static int crewAtStart = -1;
                 static uint32_t crewRound = 0;
@@ -547,11 +598,6 @@ namespace
                 if (WeLost()) ReportOnce(st, pvp::ORG_AI, std::string(mine && mine->bDestroyed ? "our ship is destroyed" : "our crew is dead (game over)") + (pair->ghost != pvp::ORG_NOBODY ? " - the ghost wins" : " - the AI wins"), Lowest(1));
                 else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the enemy ship is destroyed", Lowest(0));
                 else if (crewDead) ReportOnce(st, (uint8_t)me, "the enemy's crew is dead", Lowest(0));
-                else if (timeUp)
-                {
-                    int a = Condition(0), b = Condition(1);
-                    ReportOnce(st, a >= b ? (uint8_t)me : pvp::ORG_AI, "time is up: our condition " + std::to_string(a / 10) + "%, the enemy's " + std::to_string(b / 10) + "%", std::min(Lowest(a >= b ? 0 : 1), std::max(a, b) - std::min(a, b) + 300));
-                }
             }
         }
         StepRunStart();
@@ -1017,7 +1063,7 @@ namespace
         Box(x, y, w, h, C_PANEL, C_EDGE);
         Text(13, x + 16, y + 12, st.gameName + "  -  round " + std::to_string(st.round.number) + " of " + std::to_string(st.set.rounds) + ": " + KindName(st.round.kind), C_TEXT);
         if (st.round.msLeft >= 0)
-            Text(13, x + w - 200, y + 12, (st.round.fighting ? "fight limit " : "shop closes ") + Clock(st.round.msLeft), C_TEXT);
+            Text(13, x + w - 230, y + 12, (st.round.fighting ? (st.round.msLeft > 0 ? "sudden death in " : "SUDDEN DEATH") : "shop closes ") + (st.round.fighting && st.round.msLeft <= 0 ? std::string() : Clock(st.round.msLeft)), C_TEXT);
         std::string line = me.eliminated ? "You are out of meta HP: you watch the rest of the game. (Watching a fight live comes in the next build.)"
                          : !me.ship.empty() ? (g_runRound == RoundKey() ? "Your run was started. NEW GAME takes you back into it with the same ship." : "Starting your ship...")
                          : "NEW GAME opens the hangar: pick your ship and press START to go to the shop (" + std::to_string(me.scrap) + " scrap).";
@@ -1095,6 +1141,30 @@ namespace
         else TextCentre(10, 640, y + 204, "Winning bets share the pool. If nobody backed the winner, every bet comes back.", C_DIM);
     }
 
+    std::string SuddenDeathText()
+    {
+        const pvp::OrgPairing *mine = g_org.State().PairingOf(g_org.MyId());
+        if (!FightClockOn() || (mine && mine->done)) return std::string();
+        int level = SuddenDeathLevel();
+        if (level == 0) return "sudden death in " + Clock((int)((SuddenDeathStart() - g_clock.secs) * 1000.0));
+        return "SUDDEN DEATH x" + std::to_string(1 << std::min(level - 1, 5));
+    }
+    // The warning a minute before, and the start: a banner across the middle of the screen for a few seconds.
+    void DrawSuddenDeathBanner()
+    {
+        if (!FightClockOn()) return;
+        const pvp::OrgPairing *mine = g_org.State().PairingOf(g_org.MyId());
+        if (mine && mine->done) return;
+        double t = g_clock.secs, start = SuddenDeathStart();
+        std::string text;
+        if (t >= start - 60.0 && t < start - 55.0) text = "SUDDEN DEATH IN 1:00";
+        else if (t >= start && t < start + 4.0) text = "SUDDEN DEATH - the battery fires at both ships, faster every minute";
+        else if (t >= start + 60.0 && fmod(t - start, 60.0) < 3.0) text = "SUDDEN DEATH x" + std::to_string(1 << std::min(SuddenDeathLevel() - 1, 5));
+        if (text.empty()) return;
+        Box(240, 300, 800, 44, GL_Color(0.25f, 0.03f, 0.03f, 0.85f), GL_Color(1.f, 0.35f, 0.3f, 1.f));
+        TextCentre(16, 640, 312, text, GL_Color(1.f, 0.85f, 0.8f, 1.f));
+    }
+
     // A ghost fight: the enemy is a player's ship flown by the AI - its name, and that it is a ghost.
     void DrawGhostTag()
     {
@@ -1114,6 +1184,7 @@ namespace
     void DrawRunStrip()
     {
         DrawGhostTag();
+        DrawSuddenDeathBanner();
         const OrgState &st = g_org.State();
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
         if (st.round.kind == pvp::OrgRoundKind::Tournament)
@@ -1122,7 +1193,7 @@ namespace
             if (st.round.current < st.round.pairings.size())
             {
                 const pvp::OrgPairing &f = st.round.pairings[st.round.current];
-                t += st.players[f.a].name + " v " + OpponentLabel(st, f, f.a) + "   " + (st.round.betting ? "betting: " : "fight: ") + Clock(st.round.msLeft);
+                t += st.players[f.a].name + " v " + OpponentLabel(st, f, f.a) + "   " + (st.round.betting ? "betting: " + Clock(st.round.msLeft) : SuddenDeathText());
             }
             int w = 560, x = 640 - w / 2, y = 2;
             Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);
@@ -1132,7 +1203,7 @@ namespace
         int done = 0, all = 0;
         for (const pvp::OrgPairing &p : st.round.pairings) { ++all; if (p.done) ++done; }
         const pvp::OrgPairing *mine = st.PairingOf(g_org.MyId());
-        std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   " + Clock(st.round.msLeft) + " left";
+        std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   " + SuddenDeathText();
         if (mine && mine->done) t += "   -   your fight is over: waiting for " + std::to_string(all - done) + " more";
         else t += "   -   fights done " + std::to_string(done) + " of " + std::to_string(all);
         int w = 560, x = 640 - w / 2, y = 2;

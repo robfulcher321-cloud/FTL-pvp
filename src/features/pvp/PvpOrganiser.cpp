@@ -849,7 +849,7 @@ void Organiser::HostTickRound(uint64_t now)
     }
     // Thirty seconds past the limit a fight nobody reported is settled here: a player whose line is down loses,
     // otherwise nobody wins it.
-    if (now < phaseEndsAt + 30000) return;
+    if (now < phaseEndsAt + 600000) return; // (sudden death ends a fight by itself; this is for a fight nobody reports)
     bool any = false;
     for (size_t pi = 0; pi < state.round.pairings.size(); ++pi)
     {
@@ -861,7 +861,7 @@ void Organiser::HostTickRound(uint64_t now)
         else if (aIn && !bIn) w = p.a;
         else if (bIn && !aIn) w = p.b;
         Log("round " + std::to_string(state.round.number) + ": fight of player " + std::to_string(p.a) + (p.b == ORG_NOBODY ? std::string(" against the AI") : " v " + std::to_string(p.b)) +
-            " not reported 30 s after the limit - settled: " + (w == ORG_NOBODY ? std::string("no winner") : w == ORG_AI ? std::string("the AI wins") : "player " + std::to_string(w) + " wins"));
+            " not reported 10 min into sudden death - settled: " + (w == ORG_NOBODY ? std::string("no winner") : w == ORG_AI ? std::string("the AI wins") : "player " + std::to_string(w) + " wins"));
         p.done = true;
         p.winner = w;
         any = true;
@@ -883,7 +883,7 @@ void Organiser::HostEndRound()
             if (who == ORG_NOBODY) continue;
             OrgPlayer &pl = state.players[who];
             if (p.winner == ORG_NOBODY) { pl.lastIncome = OrgIncome(state.set, false, 0, 0); pl.scrap += pl.lastIncome; continue; } // (no winner: base income, streaks untouched)
-            bool won = p.winner == who || (who == second && p.b == ORG_NOBODY && p.winner == ORG_AI);
+            bool won = p.winner != ORG_BOTH && (p.winner == who || (who == second && p.b == ORG_NOBODY && p.winner == ORG_AI));
             if (won) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
             else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
             pl.lastIncome = OrgIncome(state.set, won, pl.winStreak, pl.lossStreak) + (won && rd.kind == OrgRoundKind::Tournament ? std::max(0, state.set.incomeWin) : 0); // (the tournament's prize: the win bonus twice)
@@ -971,12 +971,13 @@ void Organiser::HostResult(int id, uint32_t round, uint8_t winner, int32_t missi
         if (tournament && (pi != state.round.current || state.round.betting)) return; // (only the fight that is on)
         bool ai = p.b == ORG_NOBODY;
         if (p.done) { if (p.winner != winner) Log("round " + std::to_string(round) + ": player " + std::to_string(id) + " reports winner " + std::to_string(winner) + ", but " + std::to_string(p.winner) + " is already recorded (the first report stands)"); return; }
-        if (ai ? (winner != p.a && winner != ORG_AI && winner != ORG_NOBODY) : (winner != p.a && winner != p.b && winner != ORG_NOBODY)) return;
+        if (winner == ORG_BOTH && ai) winner = ORG_AI; // (both down against the AI: the player lost)
+        if (ai ? (winner != p.a && winner != ORG_AI && winner != ORG_NOBODY) : (winner != p.a && winner != p.b && winner != ORG_NOBODY && winner != ORG_BOTH)) return;
         p.done = true;
         p.winner = winner;
         p.stomp = (uint16_t)std::max(0, std::min(1000, stomp));
         Log("round " + std::to_string(round) + ": fight " + std::to_string(p.a) + (ai ? std::string(" v AI") : " v " + std::to_string(p.b)) + " - stomp " + std::to_string(p.stomp / 10) + "% - " +
-            (winner == ORG_NOBODY ? std::string("no winner") : winner == ORG_AI ? std::string("the AI won") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
+            (winner == ORG_NOBODY ? std::string("no winner") : winner == ORG_BOTH ? std::string("both ships went down: both lose") : winner == ORG_AI ? std::string("the AI won") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
             " (reported by player " + std::to_string(id) + (missiles >= 0 ? ", who has " + std::to_string(missiles) + " missiles and " + std::to_string(droneParts) + " drone parts left" : std::string()) + ")");
         Changed();
     }
@@ -998,7 +999,7 @@ void Organiser::SettleTournamentFight()
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
         if (state.players[i].present && state.players[i].betOn != ORG_NOBODY && state.players[i].betAmount > 0)
             stakes.push_back(OrgStake{ i, state.players[i].betOn, std::min(state.players[i].betAmount, std::max(0, state.players[i].scrap)) });
-    int winner = p.winner == ORG_AI && p.ghost != ORG_NOBODY ? (int)p.ghost : p.winner == ORG_NOBODY || p.winner == ORG_AI ? -1 : (int)p.winner;
+    int winner = p.winner == ORG_AI && p.ghost != ORG_NOBODY ? (int)p.ghost : p.winner == ORG_NOBODY || p.winner == ORG_AI || p.winner == ORG_BOTH ? -1 : (int)p.winner;
     std::string text;
     for (const auto &r : OrgSettleBets(stakes, winner))
     {

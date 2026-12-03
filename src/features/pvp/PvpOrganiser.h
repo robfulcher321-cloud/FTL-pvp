@@ -43,6 +43,7 @@ static const uint16_t ORG_PROTOCOL_VERSION = 4; // 2: the draft's reference valu
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
+static const uint8_t ORG_BOTH = 253; // a fight's "winner": nobody - both ships went down together, and BOTH lose (like TFT)
 
 enum class OrgMsg : uint8_t
 {
@@ -93,7 +94,7 @@ struct OrgSettings
     int32_t metaHp = 100;     // every player's meta HP at the start
     uint16_t shopSeconds = 50; // the shop phase before each round's fights
     int32_t rerollCost = 20;  // the first reroll of a shop phase (doubles each time)
-    uint16_t fightSeconds = 300; // a fight's time limit; then the ship with more hull (in %) wins
+    uint16_t fightSeconds = 300; // sudden death after this: an anti-ship battery fires at both ships, twice as often every minute (PvpOrgGame.cpp)
     uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)
     int32_t incomeBase = 40;  // scrap after every fight
     int32_t incomeWin = 20;   // + this for a win

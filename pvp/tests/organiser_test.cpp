@@ -422,12 +422,14 @@ static void TestGame()
     org[p0.b]->ReportResult(2, p0.a); // (both fighters report; the same winner)
     Run(all, 1500, [&]() { return d.State().round.pairings[0].done; }, sp);
     CHECK(d.State().round.pairings[0].done && d.State().round.pairings[0].winner == p0.a && d.State().phase == OrgPhase::Playing && d.State().round.number == 2, "a fight's result reaches everybody; the round waits for the other fight");
-    org[p1.b]->ReportResult(2, p1.b);
+    org[p1.b]->ReportResult(2, ORG_BOTH); // (both ships went down together: both lose)
     Run(all, 1500, [&]() { return d.State().round.number == 3; }, sp);
     const OrgState &ds = d.State();
-    CHECK(ds.round.number == 3 && ds.players[p0.a].wins == before.players[p0.a].wins + 1 && ds.players[p0.b].losses == before.players[p0.b].losses + 1 && ds.players[p1.b].wins == before.players[p1.b].wins + 1 &&
-          ds.players[p1.a].losses == before.players[p1.a].losses + 1 && ds.players[p0.b].metaHp == before.players[p0.b].metaHp - OrgLossDamage(2, OrgRoundKind::PvP),
-          "both fights reported: the round is over, wins / losses counted once per fight, the losers lose meta HP; round 3 begins");
+    CHECK(ds.round.number == 3 && ds.players[p0.a].wins == before.players[p0.a].wins + 1 && ds.players[p0.b].losses == before.players[p0.b].losses + 1 &&
+          ds.players[p0.b].metaHp == before.players[p0.b].metaHp - OrgLossDamage(2, OrgRoundKind::PvP),
+          "both fights reported: the round is over, wins / losses counted once per fight, the loser loses meta HP; round 3 begins");
+    CHECK(ds.players[p1.a].losses == before.players[p1.a].losses + 1 && ds.players[p1.b].losses == before.players[p1.b].losses + 1 &&
+          ds.players[p1.a].metaHp < before.players[p1.a].metaHp && ds.players[p1.b].metaHp < before.players[p1.b].metaHp, "both ships down together: both lose, both lose meta HP");
 
     // A player whose line to the organiser drops in a running game keeps its place and comes back.
     for (Session &s : sess) s.Park("test over");
