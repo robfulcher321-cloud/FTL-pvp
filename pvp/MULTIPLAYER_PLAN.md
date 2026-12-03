@@ -45,7 +45,7 @@ This reuses everything built so far, and 8 players is just more pairs.
 
 ## Finding games ("Join game" list)
 
-- **First version: the local network list.** Games announce themselves on
+- **First version (decided): the local network list.** Games announce themselves on
   the LAN / virtual LAN (ZeroTier, Radmin) and appear in the list
   automatically. There is also a "join by address" box. It is free and works
   for Steam and GOG alike, but everyone must be on the same ZeroTier/Radmin
@@ -74,31 +74,37 @@ offered ships)`, with a floor so no one starts at 0. Optionally, calibrate a
 few known outliers (very strong or very weak ships) against community tier
 lists, as a small per-ship correction table. The formula stays the default.
 
-## Round structure (first version)
+## Round structure (decided 2026-12-03)
 
-- Round 1: everyone vs a weak AI (local).
-- Shop.
-- Round 2: PvP pairings (random, avoiding repeat pairings where possible).
-- Shop.
-- Continue alternating AI and PvP for the host's number of rounds; AI
-  difficulty rises each AI round.
-- **Odd players / byes**: if a player has no opponent in a PvP round (e.g.
-  someone left), they fight an AI.
-- Between fights each player's ship is **reset to its last shop loadout**:
-  full hull, systems repaired, crew alive, consumables refilled to their cap.
-  This is the "ship state reset each round" from the earlier design.
-
-### Open rules (Robert to decide; there are defaults so building isn't blocked)
-
-- **Winning**:
-  - default: points (PvP win 3, AI win 1, most points after the last round
-    wins);
-  - alternative: the meta-HP pool (lose a fight → lose HP; at 0 you're out;
-    last ones standing play a final).
-- **Scrap per round**:
-  - default: a fixed amount per round, plus a bonus for winning;
-  - the interest and win/loss streak ideas come later.
-- **What a PvP loss costs**: default nothing beyond points (ships reset).
+- **Rounds alternate**: AI fight → shop → PvP fight → shop → AI fight → ...
+  for the host's number of rounds. PvP pairings are random, avoiding repeat
+  pairings where possible. A player without an opponent (odd count, someone
+  left or eliminated) fights an AI.
+- **AI fights** are ordinary Multiverse enemies (pirates, rebels, and the
+  other factions you meet in a normal run), drawn the **normal FTL way**
+  (enemy upright in the enemy window, no arena mirror or sideways view). Each
+  player fights their own AI locally. Difficulty rises **slowly**: for the
+  first several AI rounds they are clearly weaker than a player's ship (sector
+  1-2 strength), then ramp towards sector 5-8 strength by the late game.
+- **Ship reset**: between fights each ship is reset to its last shop
+  loadout: full hull, systems repaired, crew alive, consumables refilled to
+  their cap.
+- **Meta HP and elimination**: every player starts with meta HP. **Every
+  fight you lose** (AI or PvP) costs meta HP. At 0 you are eliminated and
+  become a spectator. The last player standing wins. Damage can scale with
+  the round and with how decisively you lost (host settings, defaults in
+  code).
+- **Scrap per round**: a base amount every round, **plus a win bonus**, plus a
+  **win-streak bonus** and a **loss-streak bonus** (comeback help, TFT-style).
+  Interest on saved scrap is a later option.
+- **Mini tournament every 4th round**:
+  - Instead of the normal round, everyone still alive is paired and the fights
+    are played **one after another**, so **everyone watches every fight**
+    (4 players: 2 fights, 6: 3, 8: 4).
+  - Before each fight, every player not in it **bets scrap** on who wins.
+    Winning bets are paid out of the pool (pari-mutuel); an even payout if
+    nobody bet on the winner.
+  - **Tournament fights do NOT cost meta HP.** Winners get a scrap prize.
 - **Fight time limit**: default 5 minutes; then the side with more hull
   percentage wins.
 
@@ -112,17 +118,20 @@ lists, as a small per-ship correction table. The formula stays the default.
    colour on every screen; AI stays red.
 3. **Ship draft + ship value**: 3 random ships each, balanced starting scrap.
    Includes a test listing the value of every ship.
-4. **Round loop**: AI fight → shop → PvP → shop; pairings run in parallel
-   (each pair hosted by one of its players); results reported; ship reset
-   between fights.
+4. **Round loop**: AI fight (normal MV enemies, upright, slow difficulty ramp)
+   → shop → PvP → shop; pairings run in parallel (each pair hosted by one of
+   its players); results reported; ship reset between fights; meta HP,
+   elimination, scrap with win / streak bonuses.
 5. **Spectating**: watch any running fight (read-only frame stream), switch
    between fights.
-6. **End of game**: scoreboard, winner, back to the lobby for a rematch.
-7. **Later**:
+6. **Mini tournament** every 4th round: sequential fights everyone watches,
+   scrap betting before each, no meta-HP damage.
+7. **End of game**: last player standing wins, scoreboard, back to the lobby
+   for a rematch.
+8. **Later**:
    - Steam / server game list;
-   - interest, streaks, meta HP;
+   - interest on saved scrap;
    - consumable caps;
-   - betting on fights;
    - 8 players.
 
 ## What carries over unchanged
