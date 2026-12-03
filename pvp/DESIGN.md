@@ -989,8 +989,8 @@ game data), driven by `org_game` through the buttons' own functions:
   (`PvpLobbyArenaLeft`); on df0304e the second run opens its shop.
 * **1v1 regression** (`launch_pair`, the direct mode, `run_scenario all`): on
   1f407e1 17 pass, `weapon_types` failed one step (`sync:` lines pairing) and
-  `lobby_shop` was blocked (the random stock's item could not be bought); the
-  rerun on the final code is in the run's notes.
+  `lobby_shop` was blocked (the random stock's item could not be bought). On
+  **df0304e: 19 pass, 0 fail, 0 blocked.**
 
 Seen, from running four copies in one folder (not from this code as far as
 seen): FTL's "unable to save progress" window on one copy (four processes
