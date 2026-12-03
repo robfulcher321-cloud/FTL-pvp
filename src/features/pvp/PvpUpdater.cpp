@@ -427,10 +427,14 @@ namespace
     // ---------------------------------------------------------------- SHA-256 and the signature (CNG)
     bool Sha256(const void *data, size_t n, std::vector<uint8_t> &out)
     {
+        // (BCryptHash itself is Windows 10 only and not in the build's MinGW headers)
         BCRYPT_ALG_HANDLE alg = nullptr;
+        BCRYPT_HASH_HANDLE h = nullptr;
         if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
         out.assign(32, 0);
-        bool ok = BCryptHash(alg, nullptr, 0, (PUCHAR)data, (ULONG)n, out.data(), 32) == 0;
+        bool ok = BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0 && BCryptHashData(h, (PUCHAR)data, (ULONG)n, 0) == 0 &&
+                  BCryptFinishHash(h, out.data(), 32, 0) == 0;
+        if (h) BCryptDestroyHash(h);
         BCryptCloseAlgorithmProvider(alg, 0);
         return ok;
     }
