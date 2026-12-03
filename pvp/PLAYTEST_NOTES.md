@@ -165,3 +165,18 @@ New, fixed: a guest's own FTL "game over" lost it a fight (now judged by the fig
 after a fight (HasEquipment 'slug' on freed crew).
 Still open: 11 spectating redraw (big); 14 enemy crew health bars (done, not yet looked at in a screenshot); 19 healing
 look (no cause yet); 21 battery shots don't show their impact on the guest (hull right); 17 the "mode=auto" config.
+
+## Queued by Robert (2026-12-04 02:17-02:24) - to do when he goes to bed (he wants Fable to do the UI work)
+- Spectating: only once your own fight is decided (won / lost), when eliminated, or in the tournament when it isn't
+  your turn; switch by clicking a player's bar in the health-bar stack. Drop the "META HP" title - just names + bars.
+- Spectating redraw (the watched fight drawn by FTL from the host's live data; replaces the picture stream).
+- Battery shots: show the impact on the guest (replayed PDS hit: copy not at its target - snap it there and hit).
+- In-game updater instead of the launcher script: start FTL normally -> "PvP or Solo?" -> PvP checks GitHub for a
+  newer signed build -> "Update available, download?" -> download, check the signature, rename the running DLL
+  aside, put the new one in place, restart FTL by itself. The first-time installer stays for fresh PCs.
+- UI redesign so everything looks like it belongs in FTL (Fable, overnight):
+  * PvP main menu redrawn as FTL's own menu with only what PvP needs: HOST GAME, JOIN GAME, OPTIONS, QUIT
+    (no New Game / Continue / Tutorial etc., no little HOST/JOIN box in the corner).
+  * In the game: no JUMP button; the shop panel, the round strip / timers, the 3-2-1 countdown, VICTORY / DEFEAT,
+    the health-bar stack, betting, game over, OTHER SHIPS - all restyled to fit FTL's UI (not "console boxes").
+- Still undecided: treat old configs' mode=auto as mode=lobby (asked 02:17).
