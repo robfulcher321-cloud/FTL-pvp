@@ -370,18 +370,28 @@ namespace pvpui
         }
     }
 
-    int MenuWordWidth(const std::string &word) { return TextWidth(word) + 2 * MARGIN; }
+    // Multiverse's own menu entries (the game PvP is played with) are 28 px letters in pale blue-white with a blue glow,
+    // ours were 32 px in vanilla's warm white (seen side by side 2026-12-04): drawn at 7/8 size in Multiverse's colours.
+    const float MENU_SCALE = 0.875f;
+    const int MENU_DY = 7; // (so the letters' top is 20 px into the 58 px row, as Multiverse's)
+
+    int MenuWordWidth(const std::string &word) { return (int)((TextWidth(word) + 2 * MARGIN) * MENU_SCALE + 0.5f); }
 
     void MenuWord(const std::string &word, int x, int y, int state)
     {
         Art &art = ArtOf(word);
         // The colours of FTL's three pictures: _off, _on, _select2 (the glow is the same warm white for the last two).
-        GL_Color glow = state == 0 ? GL_Color(186.f / 255.f, 186.f / 255.f, 173.f / 255.f, 1.f) : GL_Color(1.f, 1.f, 238.f / 255.f, 1.f);
+        // Multiverse's colours (read off its OPTIONS / QUIT on screen): letters 226,226,255, glow 0,120,200; under the
+        // mouse FTL's yellow with a warm glow; inactive greyed.
+        GL_Color glow = state == 0 ? GL_Color(90.f / 255.f, 100.f / 255.f, 120.f / 255.f, 1.f)
+                      : state == 2 ? GL_Color(1.f, 1.f, 238.f / 255.f, 1.f)
+                                   : GL_Color(0.f, 120.f / 255.f, 200.f / 255.f, 1.f);
         GL_Color line = state == 0 ? GL_Color(153.f / 255.f, 153.f / 255.f, 160.f / 255.f, 1.f)
                       : state == 2 ? GL_Color(1.f, 230.f / 255.f, 94.f / 255.f, 1.f)
-                                   : GL_Color(248.f / 255.f, 248.f / 255.f, 1.f, 1.f);
+                                   : GL_Color(226.f / 255.f, 226.f / 255.f, 1.f, 1.f);
         CSurface::GL_PushMatrix();
-        CSurface::GL_Translate((float)x, (float)y);
+        CSurface::GL_Translate((float)x, (float)(y + MENU_DY));
+        CSurface::GL_Scale(MENU_SCALE, MENU_SCALE, 1.f);
         for (const auto &g : art.glow) CSurface::GL_RenderPrimitiveWithColor(g.second, GL_Color(glow.r, glow.g, glow.b, g.first));
         if (art.line) CSurface::GL_RenderPrimitiveWithColor(art.line, line);
         CSurface::GL_PopMatrix();

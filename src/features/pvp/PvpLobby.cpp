@@ -1294,15 +1294,16 @@ namespace
             freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 68), w - 28, OtherId() < 0 ? std::string("No opponent this round.") : "Opponent:  " + PlayerLine(OtherId(), true));
         }
         if (me.audit == 2) { CSurface::GL_SetColor(bad); freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 104), w - 28, "The host refused this ship: " + me.auditWhy); }
-        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 104), w - 28, "Checked by the host: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent."); }
+        else if (me.audit == 1) { CSurface::GL_SetColor(good); freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 104), w - 28, "Host checked: " + std::to_string(me.spent) + " of " + std::to_string(g_set.scrap) + " scrap spent" /* (one line: the longer text ran into the next) */); }
         else { CSurface::GL_SetColor(dim); freetype::easy_print(10, (float)(x + 14), (float)(y + 104), "Starting scrap: " + std::to_string(g_set.scrap)); }
         CSurface::GL_SetColor(dim);
         if (me.audit != 2)
             freetype::easy_printAutoNewlines(10, (float)(x + 14), (float)(y + 126), w - 28, noteOn ? g_note : upgradeOnly
                 ? "No shop before the first fight: upgrade system levels and the reactor. The shop opens after every fight."
                 : "STORE: systems, weapons, drones, augments, crew. SHIP: system levels and the reactor.");
-        DrawButton(g_btnShop, x + 14, y + 190, 118, 30, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
-        DrawButton(g_btnReady, x + 138, y + 190, 164, 30, g_ready ? "READY (UNDO)" : g_readyPending ? "READY..." : "READY", g_ready || g_readyPending);
+        // (OPEN SHOP needs ~140 px in the buttons' big font; at 118 it fell back to the small one, next to a big READY)
+        DrawButton(g_btnShop, x + 14, y + 190, 146, 30, upgradeOnly ? "UPGRADES" : "OPEN SHOP", false);
+        DrawButton(g_btnReady, x + 166, y + 190, 136, 30, g_ready ? "READY (UNDO)" : g_readyPending ? "READY..." : "READY", g_ready || g_readyPending);
         if (OrgMode())
         {
             // A look at the other players' ships. (REROLL is in the store window itself: DrawStoreReroll.)

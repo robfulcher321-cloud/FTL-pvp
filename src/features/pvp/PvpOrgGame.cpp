@@ -747,7 +747,7 @@ namespace
     {
         pvpui::Window(x, y, w, h);
         TextCentre(F_BIG, x + w / 2, y + 16, title, C_TEXT);
-        pvpui::Divider(x + 18, y + 50, w - 36);
+        pvpui::Divider(x + 18, y + 56, w - 36); // (at +50 it ran through the title's g / y)
     }
     // A strip of one line at the top of the screen, in the style of FTL's small boxes.
     void Strip(int x, int y, int w, const std::string &t)
@@ -917,7 +917,7 @@ namespace
         row(3, "SHIP DRAFT", st.set.draft ? "3 ships each" : "off (hangar)");
         row(4, "META HP", std::to_string(st.set.metaHp));
         row(5, "SHOP TIME", std::to_string(st.set.shopSeconds) + " s");
-        row(6, "SUDDEN DEATH", "after " + std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min");
+        row(6, "SUDDEN DEATH", std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min"); // ("after 5 min" ran into the buttons)
         if (host && !results)
         {
             UiButton(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); UiButton(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
@@ -1804,8 +1804,9 @@ namespace
                 if (ours >= 0)
                 {
                     int w = pvpui::MenuWordWidth(MENU_WORD[ours]);
-                    b->position = Point(1200 - w, y);
-                    b->hitbox.x = 1200 - w; b->hitbox.y = y + 2; b->hitbox.w = w; b->hitbox.h = 58;
+                    // right edge of the letters at 1167, as Multiverse's own entries (the picture's margin is 6 px)
+                    b->position = Point(1173 - w, y);
+                    b->hitbox.x = 1173 - w; b->hitbox.y = y + 2; b->hitbox.w = w; b->hitbox.h = 58;
                 }
                 else if (b->position.y != y) b->SetLocation(Point(b->position.x, y)); // (GenericButton::SetLocation moves the hit box with it)
                 y += 58;
