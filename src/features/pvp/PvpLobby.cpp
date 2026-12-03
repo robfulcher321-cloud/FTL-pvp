@@ -1213,6 +1213,53 @@ std::string PvpLobbyNameOf(int localShip)
 
 bool PvpLobbyShopping() { return !g_released; }
 
+bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout, std::string &log)
+{
+    if (!ship || loadout.empty()) return false;
+    std::vector<uint8_t> bytes(loadout.begin(), loadout.end());
+    bytes.insert(bytes.begin(), (uint8_t)MsgType::LobbyPlayer);
+    pvp::Reader r(bytes);
+    r.U8();
+    Snapshot want;
+    want.Read(r);
+    if (!r.Ok()) return false;
+    int id = ship->iShipId;
+    BlueprintManager *bm = G_->GetBlueprints();
+    for (const auto &sl : want.systems)
+    {
+        if (!ship->HasSystem(sl.first)) ship->AddSystem(sl.first);
+        ShipSystem *sys = ship->GetSystem(sl.first);
+        if (sys && sl.second > sys->healthState.second && sl.second <= 16) sys->UpgradeSystem(sl.second - sys->healthState.second);
+    }
+    if (PowerManager *pm = PowerManager::GetPowerManager(id)) if (want.reactor > pm->currentPower.second) pm->currentPower.second = want.reactor;
+    if (ship->weaponSystem)
+    {
+        for (int slot = (int)ship->weaponSystem->weapons.size() - 1; slot >= 0; --slot) ship->weaponSystem->RemoveWeapon(slot);
+        for (size_t i = 0; i < want.weapons.size() && (int)i < ship->weaponSystem->slot_count; ++i)
+            if (!want.weapons[i].empty()) if (WeaponBlueprint *bp = bm->GetWeaponBlueprint(want.weapons[i])) ship->AddWeapon(bp, (int)i);
+    }
+    if (ship->droneSystem)
+    {
+        for (int slot = (int)ship->droneSystem->drones.size() - 1; slot >= 0; --slot) ship->RemoveDrone(slot);
+        for (size_t i = 0; i < want.drones.size() && (int)i < ship->droneSystem->slot_count; ++i)
+            if (!want.drones[i].empty()) if (DroneBlueprint *bp = bm->GetDroneBlueprint(want.drones[i])) ship->AddDrone(bp, (int)i);
+    }
+    if (ShipInfo *info = G_->GetShipInfo(id))
+        if (info->augList != want.augments) { info->augList = want.augments; CustomAugmentManager::GetInstance()->UpdateAugments(id); }
+    std::map<std::string, int> have;
+    for (CrewMember *c : ship->vCrewList) if (c && c->iShipId == id && !c->IsDrone() && !c->bDead) ++have[c->species];
+    int added = 0;
+    for (const std::string &race : want.crew)
+    {
+        if (have[race] > 0) { --have[race]; continue; }
+        if (ship->AddCrewMemberFromString("", race, false, -1, true, std::rand() % 2 == 0)) ++added;
+    }
+    if (want.missiles != ship->GetMissileCount()) ship->ModifyMissileCount(want.missiles - ship->GetMissileCount());
+    if (want.droneParts != ship->GetDroneCount()) ship->ModifyDroneCount(want.droneParts - ship->GetDroneCount());
+    log = want.Text() + " (" + std::to_string(added) + " crew added)";
+    return true;
+}
+
 std::string PvpLobbyStatus()
 {
     if (g_released) return std::string();

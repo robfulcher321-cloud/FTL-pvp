@@ -218,6 +218,18 @@ included: this is a casual mode and Robert accepts it won't be fully fair.
    - Not built yet: rerolling the shop; inspecting another player's ship;
      settings for the shop / fight time and meta HP in the lobby (defaults;
      the test interface sets them).
+4b. **Ghosts** - BUILT (0.15, organiser protocol 4), like TFT / Battlegrounds:
+   only when the number of players still in is odd, the one left over fights
+   a GHOST - a copy of another player's ship as the organiser last accepted
+   it (systems, reactor, weapons, drones, augments, crew), flown by FTL's AI:
+   the player eliminated last, or (nobody out yet) a random player still in.
+   Its loss doesn't touch that player; the left-over player's loss costs meta
+   HP as a player loss. In the tournament the left-over player fights a ghost
+   too (bets on it as on any fight). A player whose line is down at GO has
+   its ghost fight FOR it (its opponent's copy flies it; the result is that
+   player's). Shown as the player's name with "GHOST - eliminated" (or "a copy
+   of their ship" / "fighting for them") under it. The AI flies worse than a
+   person: accepted.
 5. **Spectating** - BUILT (0.15): a player whose fight is over (WATCH A FIGHT
    on the strip at the top, or WATCH on the round table) and an eliminated one
    (by itself) watches any fight that is on, AI fights included: a live

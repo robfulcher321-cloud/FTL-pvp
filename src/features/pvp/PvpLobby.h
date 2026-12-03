@@ -26,6 +26,12 @@ void PvpLobbyArenaLeft();
 std::string PvpLobbyStatus();                // one line for the overlay while shopping ("" otherwise)
 void PvpArenaAnnounceShip();                 // PvpArena.cpp: the held-back ArenaShip goes out now
 
+// A ghost (organised games): an enemy ship made of a player's blueprint gets that player's loadout (as the
+// organiser keeps it: PvpLobby's Snapshot bytes) - systems and levels, reactor, weapons, drones, augments,
+// crew, missiles, drone parts. For FTL's AI to fly. False: the bytes could not be read.
+class ShipManager;
+bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout, std::string &log);
+
 // The player's name over a ship: 0 = this copy's own ship, 1 = the opponent's.
 std::string PvpLobbyNameOf(int localShip);
 

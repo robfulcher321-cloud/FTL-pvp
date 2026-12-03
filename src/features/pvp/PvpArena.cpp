@@ -212,6 +212,36 @@ namespace
     }
 }
 
+namespace
+{
+    // A ghost: a copy of a player's ship, as the organiser last accepted it, flown by FTL's AI (organised games,
+    // the one left over when the number of players is odd). Drawn and flown like any enemy.
+    bool SpawnGhost(WorldManager *world, const pvp::OrgPlayer &who)
+    {
+        ShipEvent evt = G_->GetEventGenerator()->GetShipEvent("PVP_ARENA_OPPONENT");
+        evt.present = true;
+        evt.hostile = true;
+        evt.name = "PVP_GHOST";
+        evt.blueprint = who.ship;
+        evt.auto_blueprint = "";
+        evt.blueprintList.clear();
+        evt.surrender = "";
+        evt.escape = "";
+        evt.gotaway = "";
+        CompleteShip *enemy = world->CreateShip(&evt, false);
+        if (!enemy || !enemy->shipManager)
+        {
+            PvpGetSession().Note("arena: ghost - CreateShip returned nothing for " + who.ship);
+            return false;
+        }
+        std::string log;
+        bool ok = PvpLobbyApplyLoadout(enemy->shipManager, who.loadout, log);
+        g_aiShip = "the GHOST of " + who.name;
+        PvpGetSession().Note("arena: ghost of '" + who.name + "' (" + who.ship + "): " + (ok ? log : std::string("its loadout could not be read - the blueprint's own ship")));
+        return true;
+    }
+}
+
 bool PvpArenaFighting() { return g_state == ArenaState::Fighting; }
 bool PvpArenaAiFighting() { return g_state == ArenaState::AiFight; }
 uint64_t PvpArenaFightSince() { return g_state == ArenaState::AiFight ? g_aiSince : 0; }
@@ -385,11 +415,14 @@ void PvpArenaTick()
     {
         const pvp::OrgState &os = PvpOrg().State();
         const pvp::OrgPairing *pair = os.PairingOf(PvpOrg().MyId());
-        if (pair && pair->b == pvp::ORG_NOBODY && !PvpOrg().Me().eliminated && os.round.kind != pvp::OrgRoundKind::Tournament)
+        bool tournament = os.round.kind == pvp::OrgRoundKind::Tournament;
+        bool turn = !tournament || (!os.round.betting && os.round.current < os.round.pairings.size() && &os.round.pairings[os.round.current] == pair);
+        if (pair && pair->b == pvp::ORG_NOBODY && !PvpOrg().Me().eliminated && turn && (!tournament || pair->ghost != pvp::ORG_NOBODY))
         {
             if (world->playerShip->enemyShip) return;
             uint32_t seed = os.gameId * 2654435761u + os.round.number * 7919u + (uint32_t)PvpOrg().MyId() * 104729u;
-            if (SpawnAi(world, os.round.aiLevel, seed))
+            bool ghost = pair->ghost != pvp::ORG_NOBODY && pair->ghost < pvp::ORG_MAX_PLAYERS && os.players[pair->ghost].present;
+            if (ghost ? SpawnGhost(world, os.players[pair->ghost]) : SpawnAi(world, os.round.aiLevel, seed))
             {
                 g_state = ArenaState::AiFight;
                 g_aiSince = pvp::NowMs();

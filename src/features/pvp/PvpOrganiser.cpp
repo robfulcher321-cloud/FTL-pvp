@@ -75,7 +75,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
     w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
     w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.winner);
     w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8(s.round.fighting ? 1 : 0).U8(s.round.aiLevel).U8(s.round.current).U8(s.round.betting ? 1 : 0).U8((uint8_t)s.round.pairings.size());
-    for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0);
+    for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0).U8(p.ghost).U8(p.ghostStands ? 1 : 0);
     uint8_t mask = 0;
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i) if (s.players[i].present) mask |= (uint8_t)(1u << i);
     w.U8(mask);
@@ -106,7 +106,7 @@ bool OrgReadState(Reader &r, OrgState &s)
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
     {
         OrgPairing p;
-        p.a = r.U8(); p.b = r.U8(); p.host = r.U8(); p.hostAddr = r.Str(); p.hostPort = r.U16(); p.winner = r.U8(); p.done = r.U8() != 0;
+        p.a = r.U8(); p.b = r.U8(); p.host = r.U8(); p.hostAddr = r.Str(); p.hostPort = r.U16(); p.winner = r.U8(); p.done = r.U8() != 0; p.ghost = r.U8(); p.ghostStands = r.U8() != 0;
         s.round.pairings.push_back(p);
     }
     uint8_t mask = r.U8();
@@ -265,6 +265,26 @@ std::vector<int> OrgStandings(const OrgState &s)
     std::stable_sort(gone.begin(), gone.end(), [&s](int a, int b) { return s.players[a].place < s.players[b].place; });
     out.insert(out.end(), gone.begin(), gone.end());
     return out;
+}
+
+uint8_t OrgPickGhost(const OrgState &s, int forPlayer, uint32_t seed)
+{
+    int best = -1;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        const OrgPlayer &p = s.players[i];
+        if (!p.present || !p.eliminated || p.loadout.empty() || p.ship.empty() || i == forPlayer) continue;
+        if (best < 0 || p.place < s.players[best].place) best = i; // (the last one out has the best place of the eliminated)
+    }
+    if (best >= 0) return (uint8_t)best;
+    std::vector<int> alive;
+    for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
+    {
+        const OrgPlayer &p = s.players[i];
+        if (p.present && !p.eliminated && i != forPlayer && !p.loadout.empty() && !p.ship.empty()) alive.push_back(i);
+    }
+    if (alive.empty()) return ORG_NOBODY;
+    return (uint8_t)alive[seed % alive.size()];
 }
 
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &idsIn, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed)
@@ -679,7 +699,14 @@ void Organiser::HostBeginRound()
         state.round.pairings = OrgMakePairings(ids, state.met, seed + state.round.number * 7919u);
         for (OrgPairing &p : state.round.pairings)
         {
-            if (p.b == ORG_NOBODY) { text += (text.empty() ? "" : "; ") + std::string("player ") + std::to_string(p.a) + (state.round.kind == OrgRoundKind::Tournament ? " sits this one out" : " has no opponent: an AI fight"); continue; }
+            if (p.b == ORG_NOBODY)
+            {
+                p.ghost = OrgPickGhost(state, p.a, seed + state.round.number * 31u);
+                text += (text.empty() ? "" : "; ") + std::string("player ") + std::to_string(p.a) +
+                        (p.ghost != ORG_NOBODY ? " fights the GHOST of " + state.players[p.ghost].name + (state.players[p.ghost].eliminated ? " (eliminated)" : "")
+                         : state.round.kind == OrgRoundKind::Tournament ? std::string(" sits this one out (no ship to make a ghost of)") : std::string(" has no opponent: an AI fight"));
+                continue;
+            }
             ++state.met[p.a][p.b]; ++state.met[p.b][p.a];
             p.hostAddr = p.host == 0 ? std::string() : state.players[p.host].address;
             text += (text.empty() ? "" : "; ") + std::to_string(p.a) + " v " + std::to_string(p.b) + " (player " + std::to_string(p.host) + " hosts the fight)";
@@ -722,10 +749,24 @@ void Organiser::FightsStarted(const std::vector<std::pair<int, int32_t>> &scrapL
     phaseEndsAt = NowMs() + (uint64_t)state.round.msLeft;
     Log("round " + std::to_string(state.round.number) + ": GO - " + (state.round.kind == OrgRoundKind::Tournament ? std::string("the tournament: its fights one after another") : "the fights are on (" + std::to_string(state.set.fightSeconds) + " s limit)") + "; scrap left " + text);
     Changed();
+    // A player whose line is down at GO: its ghost fights for it (its opponent's copy flies it).
+    if (state.round.kind != OrgRoundKind::AI)
+        for (OrgPairing &p : state.round.pairings)
+        {
+            if (p.b == ORG_NOBODY || p.done) continue;
+            bool aIn = state.players[p.a].connected, bIn = state.players[p.b].connected;
+            if (aIn == bIn) continue;
+            uint8_t gone = aIn ? p.b : p.a, here = aIn ? p.a : p.b;
+            if (state.players[gone].loadout.empty() || state.players[gone].ship.empty()) continue; // (nothing to copy: the backstop settles it)
+            p.a = here; p.b = ORG_NOBODY; p.host = here; p.hostAddr.clear(); p.hostPort = 0;
+            p.ghost = gone; p.ghostStands = true;
+            Log("round " + std::to_string(state.round.number) + ": player " + std::to_string(gone) + " '" + state.players[gone].name + "' has no line - its GHOST fights player " + std::to_string(here) + " for it");
+            Changed();
+        }
     if (state.round.kind == OrgRoundKind::Tournament)
     {
-        // A player without an opponent sits the tournament out (no AI fight in it).
-        for (OrgPairing &p : state.round.pairings) if (p.b == ORG_NOBODY) { p.done = true; p.winner = ORG_NOBODY; }
+        // A player without an opponent and without a ghost to fight sits the tournament out (no AI fight in it).
+        for (OrgPairing &p : state.round.pairings) if (p.b == ORG_NOBODY && p.ghost == ORG_NOBODY) { p.done = true; p.winner = ORG_NOBODY; }
         HostNextTournamentFight();
     }
 }
@@ -742,7 +783,8 @@ void Organiser::HostNextTournamentFight()
     state.round.betting = true;
     state.round.msLeft = (int32_t)state.set.betSeconds * 1000;
     phaseEndsAt = NowMs() + (uint64_t)state.round.msLeft;
-    Log("tournament: fight " + std::to_string(state.round.current + 1) + " of " + std::to_string(state.round.pairings.size()) + ": " + state.players[p.a].name + " v " + state.players[p.b].name +
+    Log("tournament: fight " + std::to_string(state.round.current + 1) + " of " + std::to_string(state.round.pairings.size()) + ": " + state.players[p.a].name + " v " +
+        (p.b != ORG_NOBODY ? state.players[p.b].name : p.ghost != ORG_NOBODY ? "the GHOST of " + state.players[p.ghost].name : std::string("nobody")) +
         " - " + std::to_string(state.set.betSeconds) + " s to bet");
     Changed();
 }
@@ -756,9 +798,10 @@ bool Organiser::HostBet(int id, uint32_t round, int fight, int on, int32_t amoun
     const OrgPairing &p = state.round.pairings[state.round.current];
     OrgPlayer &pl = state.players[id];
     if (pl.eliminated) return no("you are out of the game");
-    if (id == p.a || id == p.b) return no("you can't bet on your own fight");
+    if (id == p.a || id == p.b || (p.ghostStands && id == p.ghost)) return no("you can't bet on your own fight");
     if (amount <= 0) { pl.betOn = ORG_NOBODY; pl.betAmount = 0; Changed(); return true; }
-    if (on != p.a && on != p.b) return no("bet on one of the two fighting");
+    int other = p.b != ORG_NOBODY ? (int)p.b : (int)p.ghost;
+    if (on != p.a || on < 0) { if (on != other || other == ORG_NOBODY) return no("bet on one of the two fighting"); }
     if (amount > pl.scrap) return no("you don't have that much scrap");
     pl.betOn = (uint8_t)on;
     pl.betAmount = amount;
@@ -827,12 +870,14 @@ void Organiser::HostEndRound()
     for (OrgPlayer &pl : state.players) { pl.lastDamage = 0; pl.lastIncome = 0; }
     for (const OrgPairing &p : rd.pairings)
     {
-        for (uint8_t who : { p.a, p.b })
+        // (a ghost that stands in for a player: that player's result - a ghost win is reported as ORG_AI)
+        uint8_t second = p.b != ORG_NOBODY ? p.b : (p.ghostStands ? p.ghost : ORG_NOBODY);
+        for (uint8_t who : { p.a, second })
         {
             if (who == ORG_NOBODY) continue;
             OrgPlayer &pl = state.players[who];
             if (p.winner == ORG_NOBODY) { pl.lastIncome = OrgIncome(state.set, false, 0, 0); pl.scrap += pl.lastIncome; continue; } // (no winner: base income, streaks untouched)
-            bool won = p.winner == who;
+            bool won = p.winner == who || (who == second && p.b == ORG_NOBODY && p.winner == ORG_AI);
             if (won) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
             else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
             pl.lastIncome = OrgIncome(state.set, won, pl.winStreak, pl.lossStreak) + (won && rd.kind == OrgRoundKind::Tournament ? std::max(0, state.set.incomeWin) : 0); // (the tournament's prize: the win bonus twice)
@@ -946,7 +991,7 @@ void Organiser::SettleTournamentFight()
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
         if (state.players[i].present && state.players[i].betOn != ORG_NOBODY && state.players[i].betAmount > 0)
             stakes.push_back(OrgStake{ i, state.players[i].betOn, std::min(state.players[i].betAmount, std::max(0, state.players[i].scrap)) });
-    int winner = p.winner == ORG_NOBODY || p.winner == ORG_AI ? -1 : (int)p.winner;
+    int winner = p.winner == ORG_AI && p.ghost != ORG_NOBODY ? (int)p.ghost : p.winner == ORG_NOBODY || p.winner == ORG_AI ? -1 : (int)p.winner;
     std::string text;
     for (const auto &r : OrgSettleBets(stakes, winner))
     {

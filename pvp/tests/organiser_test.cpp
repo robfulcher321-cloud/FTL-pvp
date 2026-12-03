@@ -526,6 +526,18 @@ static void TestRoundMaths()
     CHECK(net(r, 2) == 0 && net(r, 3) == 0 && net(r, 4) == 0, "nobody backed the winner: every stake back");
     r = OrgSettleBets(st3, -1);
     CHECK(net(r, 2) == 0 && net(r, 3) == 0, "no winner: every stake back");
+    // Ghosts.
+    OrgState gs;
+    for (int i = 0; i < 5; ++i) { gs.players[i].present = true; gs.players[i].ship = "S"; gs.players[i].loadout = { 1 }; }
+    CHECK(OrgPickGhost(gs, 0, 7) != ORG_NOBODY && OrgPickGhost(gs, 0, 7) != 0, "nobody out yet: the ghost is another player still in");
+    gs.players[3].eliminated = true; gs.players[3].place = 5;
+    gs.players[4].eliminated = true; gs.players[4].place = 4;
+    CHECK(OrgPickGhost(gs, 0, 7) == 4, "the ghost is the player eliminated last (4th place, out after 5th)");
+    gs.players[4].loadout.clear();
+    CHECK(OrgPickGhost(gs, 0, 7) == 3, "... one with a ship to copy");
+    OrgState none;
+    none.players[0].present = true;
+    CHECK(OrgPickGhost(none, 0, 1) == ORG_NOBODY, "no ship to copy: no ghost (an ordinary AI fight)");
 }
 
 // A whole game of three to its end: the loop runs the rounds, the losers lose meta HP, somebody is

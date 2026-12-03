@@ -181,7 +181,7 @@ namespace
         {
             const pvp::OrgPairing &p = st.round.pairings[pi];
             if (tournament && pi != st.round.current) continue;
-            if (p.done || (p.b == pvp::ORG_NOBODY && tournament) || p.a == Org().MyId() || p.b == Org().MyId()) continue;
+            if (p.done || (p.b == pvp::ORG_NOBODY && p.ghost == pvp::ORG_NOBODY && tournament) || p.a == Org().MyId() || p.b == Org().MyId()) continue;
             if (!st.players[p.a].connected && p.b != pvp::ORG_NOBODY && st.players[p.b].connected) out.push_back(p.b);
             else out.push_back(p.a);
         }
@@ -193,7 +193,10 @@ namespace
         const pvp::OrgState &st = Org().State();
         if (id < 0 || id >= pvp::ORG_MAX_PLAYERS || !st.players[id].present) return "?";
         int o = st.OpponentOf(id);
-        return st.players[id].name + (o >= 0 ? "  v  " + st.players[o].name : std::string("  v  AI"));
+        const pvp::OrgPairing *p = st.PairingOf(id);
+        if (o >= 0) return st.players[id].name + "  v  " + st.players[o].name;
+        if (p && p->ghost != pvp::ORG_NOBODY && p->ghost < pvp::ORG_MAX_PLAYERS) return st.players[id].name + "  v  GHOST of " + st.players[p->ghost].name;
+        return st.players[id].name + "  v  AI";
     }
 
     void StartWatching(int id)

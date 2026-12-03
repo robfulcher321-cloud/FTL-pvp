@@ -450,7 +450,7 @@ namespace
                 }
             }
         }
-        else if (st.phase == OrgPhase::Playing && pair && pair->b == pvp::ORG_NOBODY && !tournament)
+        else if (st.phase == OrgPhase::Playing && pair && pair->b == pvp::ORG_NOBODY && (!tournament || (ourTurn && pair->ghost != pvp::ORG_NOBODY)))
         {
             // An AI fight on this copy (PvpArena.cpp put the enemy up after GO).
             if (g_linkStarted && !PvpArenaFighting()) { net.Park("an AI round"); g_linkStarted = false; }
@@ -461,7 +461,7 @@ namespace
                 static uint32_t crewRound = 0;
                 if (crewRound != RoundKey() && theirs) { crewRound = RoundKey(); crewAtStart = theirs->CountCrew(false); }
                 bool crewDead = theirs && crewAtStart > 0 && theirs->CountCrew(false) == 0 && pvp::NowMs() - PvpArenaFightSince() > 3000;
-                if (mine && mine->bDestroyed) ReportOnce(st, pvp::ORG_AI, "our ship is destroyed by the AI");
+                if (mine && mine->bDestroyed) ReportOnce(st, pvp::ORG_AI, pair->ghost != pvp::ORG_NOBODY ? "our ship is destroyed by the ghost" : "our ship is destroyed by the AI");
                 else if ((!theirs || theirs->bDestroyed) && pvp::NowMs() - PvpArenaFightSince() > 2000) ReportOnce(st, (uint8_t)me, "the AI ship is destroyed");
                 else if (crewDead) ReportOnce(st, (uint8_t)me, "the AI ship's crew is dead");
                 else if (timeUp)
@@ -851,6 +851,14 @@ namespace
         }
     }
 
+    // Who a player's opponent is, as shown: a player, a ghost (a dead player's ship flown by the AI), or the AI.
+    std::string OpponentLabel(const OrgState &st, const pvp::OrgPairing &p, int id)
+    {
+        int o = st.OpponentOf(id);
+        if (o >= 0) return st.players[o].name;
+        if (p.ghost != pvp::ORG_NOBODY && p.ghost < pvp::ORG_MAX_PLAYERS) return st.players[p.ghost].name + " (ghost)";
+        return "AI";
+    }
     const char *KindName(pvp::OrgRoundKind k)
     {
         switch (k)
@@ -899,11 +907,10 @@ namespace
             GL_Color c = C_DIM;
             if (pr)
             {
-                int o = st.OpponentOf(id);
-                std::string vs = o >= 0 ? "v " + st.players[o].name : std::string("v AI");
+                std::string vs = "v " + OpponentLabel(st, *pr, id);
                 bool tour = st.round.kind == pvp::OrgRoundKind::Tournament;
                 bool turn = !tour || (st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pr);
-                if (tour && pr->b == pvp::ORG_NOBODY) what = pr->done || st.round.fighting ? "sits the tournament out" : "in the shop";
+                if (tour && pr->b == pvp::ORG_NOBODY && pr->ghost == pvp::ORG_NOBODY) what = pr->done || st.round.fighting ? "sits the tournament out" : "in the shop";
                 else if (!st.round.fighting) what = vs + ": in the shop";
                 else if (!pr->done && !turn) what = vs + ": waiting for its turn";
                 else if (!pr->done && st.round.betting) what = vs + ": next - betting";
@@ -967,7 +974,7 @@ namespace
         const pvp::OrgPairing &f = st.round.pairings[st.round.current];
         const OrgPlayer &me = g_org.Me();
         int myId = g_org.MyId();
-        bool fighter = myId == f.a || myId == f.b;
+        bool fighter = myId == f.a || myId == f.b || (f.ghostStands && myId == f.ghost);
         int total = 0;
         for (const pvp::OrgPairing &p : st.round.pairings) if (p.b != pvp::ORG_NOBODY) ++total;
         int number = 0;
@@ -976,7 +983,9 @@ namespace
         int w = 560, h = 236, x = 640 - w / 2, y = 150;
         Box(x, y, w, h, C_PANEL, C_EDGE);
         TextCentre(13, 640, y + 10, "TOURNAMENT  -  fight " + std::to_string(number) + " of " + std::to_string(total) + "  -  bets close in " + Clock(st.round.msLeft), C_TEXT);
-        TextCentre(16, 640, y + 38, st.players[f.a].name + "   v   " + st.players[f.b].name, C_TEXT);
+        int sideB = f.b != pvp::ORG_NOBODY ? (int)f.b : (int)f.ghost;
+        std::string nameB = f.b != pvp::ORG_NOBODY ? st.players[f.b].name : f.ghost != pvp::ORG_NOBODY ? "GHOST of " + st.players[f.ghost].name : std::string("?");
+        TextCentre(16, 640, y + 38, st.players[f.a].name + "   v   " + nameB, C_TEXT);
         // Who bet what.
         std::string bets;
         long long pool = 0;
@@ -985,7 +994,7 @@ namespace
             const OrgPlayer &p = st.players[i];
             if (!p.present || p.betOn == pvp::ORG_NOBODY || p.betAmount <= 0) continue;
             pool += p.betAmount;
-            bets += (bets.empty() ? "" : ",  ") + p.name + " " + std::to_string(p.betAmount) + " on " + st.players[p.betOn].name;
+            bets += (bets.empty() ? "" : ",  ") + p.name + " " + std::to_string(p.betAmount) + " on " + (p.betOn == f.ghost && f.b == pvp::ORG_NOBODY ? "the ghost" : st.players[p.betOn].name);
         }
         CSurface::GL_SetColor(C_DIM);
         freetype::easy_printAutoNewlines(10, (float)(x + 16), (float)(y + 66), w - 32, bets.empty() ? std::string("No bets yet.") : "Pool " + std::to_string(pool) + " scrap:  " + bets);
@@ -998,14 +1007,30 @@ namespace
         Button(x + 396, y + 120, 44, 26, "+50", A_BET_AMOUNT, 50);
         Button(x + 444, y + 120, 100, 26, "ALL IN", A_BET_AMOUNT, 100000);
         Button(x + 16, y + 160, 260, 30, "BET ON " + st.players[f.a].name, A_BET, f.a, me.betOn == f.a ? 1 : 0);
-        Button(x + w - 276, y + 160, 260, 30, "BET ON " + st.players[f.b].name, A_BET, f.b, me.betOn == f.b ? 1 : 0);
+        if (sideB >= 0 && sideB < pvp::ORG_MAX_PLAYERS) Button(x + w - 276, y + 160, 260, 30, "BET ON " + nameB, A_BET, sideB, me.betOn == sideB ? 1 : 0);
         if (me.betOn != pvp::ORG_NOBODY) Button(x + w / 2 - 70, y + 198, 140, 26, "TAKE BET BACK", A_BET, -1);
         else TextCentre(10, 640, y + 204, "Winning bets share the pool. If nobody backed the winner, every bet comes back.", C_DIM);
+    }
+
+    // A ghost fight: the enemy is a player's ship flown by the AI - its name, and that it is a ghost.
+    void DrawGhostTag()
+    {
+        const OrgState &st = g_org.State();
+        if (!PvpArenaAiFighting() || st.phase != OrgPhase::Playing) return;
+        const pvp::OrgPairing *p = st.PairingOf(g_org.MyId());
+        if (!p || p->ghost == pvp::ORG_NOBODY || p->ghost >= pvp::ORG_MAX_PLAYERS) return;
+        const OrgPlayer &g = st.players[p->ghost];
+        std::string sub = p->ghostStands ? "GHOST - fighting for them (their line is down)" : g.eliminated ? "GHOST - eliminated" : "GHOST - a copy of their ship";
+        int w = 300, x = 1280 - w - 8, y = 30;
+        Box(x, y, w, 44, GL_Color(0.05f, 0.05f, 0.08f, 0.85f), ColourOf(g.colour, 0.9f));
+        TextCentre(13, x + w / 2, y + 5, g.name, ColourOf(g.colour));
+        TextCentre(10, x + w / 2, y + 26, sub, GL_Color(0.75f, 0.75f, 0.8f, 1.f));
     }
 
     // In a run: a strip at the top of the screen with the round, the clock and how the other fights stand.
     void DrawRunStrip()
     {
+        DrawGhostTag();
         const OrgState &st = g_org.State();
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
         if (st.round.kind == pvp::OrgRoundKind::Tournament)
@@ -1014,7 +1039,7 @@ namespace
             if (st.round.current < st.round.pairings.size())
             {
                 const pvp::OrgPairing &f = st.round.pairings[st.round.current];
-                t += st.players[f.a].name + " v " + st.players[f.b].name + "   " + (st.round.betting ? "betting: " : "fight: ") + Clock(st.round.msLeft);
+                t += st.players[f.a].name + " v " + OpponentLabel(st, f, f.a) + "   " + (st.round.betting ? "betting: " : "fight: ") + Clock(st.round.msLeft);
             }
             int w = 560, x = 640 - w / 2, y = 2;
             Box(x, y, w, 24, GL_Color(0.03f, 0.06f, 0.1f, 0.85f), C_EDGE);

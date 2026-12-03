@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 3; // 2: the draft's reference value in the settings; 3: the round loop (stage 4)
+static const uint16_t ORG_PROTOCOL_VERSION = 4; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
@@ -146,6 +146,12 @@ struct OrgPairing
     uint16_t hostPort = 0;                  // 0 until the fight host says it listens
     uint8_t winner = ORG_NOBODY;            // the result, once reported
     bool done = false;
+    // A GHOST (like TFT's): with an odd number of players the one left over fights a copy of another player's
+    // ship, flown by FTL's AI - the player eliminated last, or (nobody out yet) a random one still in. Its
+    // loss doesn't touch that player. `ghostStands`: the ghost fights FOR that player (whose line dropped
+    // before the fight): then the result is that player's. b stays ORG_NOBODY; a ghost win is reported as ORG_AI.
+    uint8_t ghost = ORG_NOBODY;
+    bool ghostStands = false;
 };
 
 struct OrgRound
@@ -200,6 +206,9 @@ int32_t OrgDraftReference(const std::vector<OrgOffer> &pool);
 // number one player has no opponent. The fight's host: the organiser (id 0)
 // when it is one of the two, otherwise the lower id.
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &ids, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed);
+// Whose ship the player left over fights as a ghost: the player eliminated last (with a ship to copy), else a
+// random other player still in; ORG_NOBODY when there is no ship to copy (then it is an ordinary AI fight).
+uint8_t OrgPickGhost(const OrgState &s, int forPlayer, uint32_t seed);
 
 // ---- the round loop (pure functions)
 
