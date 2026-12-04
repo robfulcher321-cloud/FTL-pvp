@@ -239,3 +239,19 @@ next / stop; round end -> own ship back in the shop; an eliminated player watchi
 - AI and ghost fights watchable too (ea806dd, Robert 14:28 "go for it"): while one is watched, the fighter's copy
   records and sends it as a player fight's host does (recording only), plus the AI ship's blueprint + loadout every
   2 s. Not tested yet. Test: 2 copies in an AI round; win one, watch the other.
+
+### Spectating - tested 2026-12-04 evening (builds 8bed9a1 -> 507173f, 2 and 4 copies)
+- Player fights, both sides: the spectator watching the fight's guest showed exactly the guest's screen, the one
+  watching its host exactly the host's (ships, crew, rooms, backdrop, enemy window); 0 replay / crew / drone
+  problems; ~60-75 ms behind the fight. Fixed on the way: the opponent's ship got FTL's small enemy box (spawned
+  before the arena was on).
+- AI fights: the watched copy records and sends only while watched (sending stops when the watcher switches
+  away); the spectator's screen matched the fighter's (same AI ship, hull, crew, fires) except the backdrop.
+  Fixed on the way: the AI ship came out in the arena's narrow window.
+- Switching by clicking another bar, Esc (to the round screen), WATCH from the round screen, and the round
+  ending while watching (own ship back in the next shop) all worked; space / clicks / right clicks did nothing
+  (0 orders, 0 clicks sent).
+- BUG found and fixed: a new round that began while this copy still showed another player's won AI fight had
+  that taken as our own win of the new round's fight. Re-tested: no false result.
+- Not tested yet: an eliminated player watching; HANGAR from the round screen mid-round (after Esc) - what it
+  does then is older behaviour, worth a look.
