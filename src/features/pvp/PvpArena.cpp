@@ -31,7 +31,10 @@ namespace
     ArenaState g_state = ArenaState::Inactive;
     // A fight between two players (or waiting for one): everything below that changes how the opponent's ship
     // is drawn, flown or paused applies only then, never to an AI fight.
-    bool ArenaPvp() { return g_state == ArenaState::WaitingForOpponent || g_state == ArenaState::Fighting; }
+    // Spectating an AI / ghost fight (PvpSpectate.cpp): the combat code plays it as a player fight, but it is
+    // drawn and ruled as the fighter's own copy has it - an AI fight, FTL's own enemy window and rules.
+    bool g_specAi = false;
+    bool ArenaPvp() { return (g_state == ArenaState::WaitingForOpponent || g_state == ArenaState::Fighting) && !g_specAi; }
     std::string g_aiShip;      // the AI fight's enemy blueprint
     uint64_t g_aiSince = 0;
     // 3-2-1 before every fight (Robert, 2026-12-04: "just so you can get ready"): both ships on screen, time
@@ -82,6 +85,7 @@ namespace
 
     void LeaveArena(const char *why)
     {
+        g_specAi = false;
         if (g_state == ArenaState::Inactive) return;
         PvpGetSession().Note(std::string("arena: left (") + why + ")");
         PvpGetSession().SendArenaLeave();
@@ -511,7 +515,7 @@ void PvpArenaTick()
 // Spectating (PvpSpectate.cpp): this run's ship is the watched player's; the opponent's ship is put up from the
 // organiser's copy of its loadout, and the arena is a player fight (the combat code plays it as that fight's
 // guest, from the host's frames the organiser passes on). No countdown: the fight is already on.
-bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, std::string &why)
+bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, bool aiFight, std::string &why)
 {
     WorldManager *world = G_->GetWorld();
     if (!world || !world->bStartedGame || !world->playerShip) { why = "no run"; return false; }
@@ -522,8 +526,10 @@ bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8
     g_myShip = world->playerShip->shipManager ? world->playerShip->shipManager->myBlueprint.blueprintName : std::string();
     // (an arena opponent only while the arena is on: CombatControl::AddEnemyShip lays out the wide enemy window
     // as the spawn happens - seen 2026-12-04: spawned while Inactive, the spectator had FTL's small enemy box)
-    g_state = ArenaState::WaitingForOpponent;
-    if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); g_state = ArenaState::Inactive; why = "could not put up " + blueprint; return false; }
+    // (an AI fight's ship: put up as the fighter's copy has it - FTL's own window, no arena layout)
+    g_specAi = aiFight;
+    g_state = aiFight ? ArenaState::Inactive : ArenaState::WaitingForOpponent;
+    if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); g_state = ArenaState::Inactive; g_specAi = false; why = "could not put up " + blueprint; return false; }
     CompleteShip *enemy = world->playerShip->enemyShip;
     std::string log;
     if (enemy && enemy->shipManager && !PvpLobbyApplyLoadout(enemy->shipManager, loadout, log)) log = "its loadout could not be read - the blueprint's own ship";
@@ -541,7 +547,7 @@ bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8
     return true;
 }
 
-void PvpArenaSpectateEnd() { LeaveArena("spectating ended"); }
+void PvpArenaSpectateEnd() { LeaveArena("spectating ended"); g_specAi = false; }
 
 // A fight begins: weapons empty (they charged in the shop: play-test 2026-12-03, "weapons fully charged at the
 // start of the fight"), then the 3-2-1.

@@ -61,5 +61,5 @@ bool PvpArenaMirror();
 void PvpArenaSetMirror(bool on, const char *who);
 
 // Spectating (PvpArena.cpp): the arena with the watched fight's opponent ship (this run's ship is the watched one's).
-bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, std::string &why);
+bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, bool aiFight, std::string &why);
 void PvpArenaSpectateEnd();

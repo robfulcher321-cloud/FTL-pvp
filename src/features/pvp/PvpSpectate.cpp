@@ -195,7 +195,7 @@ namespace
         Net().Note("spectate: " + w.name + "'s ship " + w.ship + ": " + log);
         std::string why;
         static const std::vector<uint8_t> none;
-        if (!PvpArenaSpectateBegin(g_ai ? g_aiShip : st.players[g_other].ship, g_ai ? none : st.players[g_other].loadout, why)) { g_problem = why; return -1; }
+        if (!PvpArenaSpectateBegin(g_ai ? g_aiShip : st.players[g_other].ship, g_ai ? none : st.players[g_other].loadout, g_ai, why)) { g_problem = why; return -1; }
         // (watching a player fight's host: its numbering as it is, its Loadouts are of OUR left ship - not taken;
         // its guest, or an AI fight: the host's Loadouts are of the right-hand ship)
         PvpCombatSpectateSide(g_host == g_watch, g_ai || g_host != g_watch);
