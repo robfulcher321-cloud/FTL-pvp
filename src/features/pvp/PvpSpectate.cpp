@@ -226,6 +226,7 @@ void PvpSpectateSend(const std::vector<uint8_t> &msg)
 }
 
 bool PvpSpectateWatching() { return g_stage != ST_OFF; }
+bool PvpSpectateArena() { return g_stage == ST_WATCH; }
 bool PvpSpectateBusy() { return g_stage != ST_OFF; }
 bool PvpSpectateBuildingRun() { return g_stage == ST_BUILD; }
 int PvpSpectateTarget() { return g_watch; }

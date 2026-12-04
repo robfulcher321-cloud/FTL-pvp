@@ -334,7 +334,8 @@ namespace
         g_overAt = pvp::NowMs();
         g_overResult = result;
     }
-    bool InArenaFight() { return PvpArenaFighting() || PvpArenaAiFighting(); }
+    // (the arena showing a fight we watch is not a fight of ours)
+    bool InArenaFight() { return (PvpArenaFighting() && !PvpSpectateArena()) || PvpArenaAiFighting(); }
     bool HoldingEnd()
     {
         if (!InArenaFight()) return false;
@@ -606,7 +607,7 @@ namespace
             if (g_clock.secs >= g_clock.next[s]) { FireBattery(s); g_clock.next[s] = g_clock.secs + every; }
         }
     }
-    bool FightClockOn() { return g_clock.key == FightKey() && g_clock.key != 0 && (PvpArenaFighting() || PvpArenaAiFighting()); }
+    bool FightClockOn() { return g_clock.key == FightKey() && g_clock.key != 0 && (PvpArenaFighting() || PvpArenaAiFighting()) && !PvpSpectateArena(); }
 
     void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how, int stomp = 500)
     {
@@ -676,7 +677,9 @@ namespace
             }
             // The result, once: the ship that is destroyed (or whose crew is gone) has lost; an opponent who left
             // has lost; both ships down together: both lose. No time limit: sudden death ends every fight.
-            if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting())
+            // (the arena of a fight we are only watching is not ours: seen 2026-12-04, a new round began while this copy
+            // still showed another player's won AI fight, and that was reported as our win of the new round's fight)
+            if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting() && !PvpSpectateArena())
             {
                 NoteCrewStart();
                 SampleLowest();

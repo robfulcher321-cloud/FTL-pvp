@@ -13,6 +13,7 @@ bool PvpSpectateMouseDown(int x, int y);    // true = ours (while watching every
 bool PvpSpectateRightDown();                // true = ours (while watching every right click is)
 bool PvpSpectateKeyDown(int key);
 bool PvpSpectateWatching();                 // watching (or putting the watched fight up)
+bool PvpSpectateArena();                    // the arena on screen is the watched fight's (not a fight of ours)
 bool PvpSpectateBusy();                     // the same: the run on screen is the watched fight's
 bool PvpSpectateBuildingRun();              // the run being started is for the watched fight (no shop, no fight of ours)
 int PvpSpectateTarget();                    // the player watched (its ship is on the left)
