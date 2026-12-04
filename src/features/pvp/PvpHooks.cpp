@@ -15,6 +15,7 @@
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpModeDialog.h"
 #include "features/pvp/PvpUpdater.h"
+#include "features/pvp/PvpSpectate.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "overrides/FileHelper.h"
 #include "features/pvp/PvpUi.h"
@@ -198,6 +199,14 @@ HOOK_METHOD_PRIORITY(CApp, OnLButtonDown, -1000, (int x, int y) -> void)
     { PvpUiMouse &ms = PvpUiMouseState(); ms.downX = gx; ms.downY = gy; ms.downAt = pvp::NowMs(); ms.held = true; }
     if (PvpOrgMouseDown(gx, gy)) return;
     if (PvpLobbyMouseDown(gx, gy)) return;
+    super(x, y);
+}
+
+// Spectating: the watched fight takes no orders (PvpSpectate.cpp), nor right clicks.
+HOOK_METHOD_PRIORITY(CApp, OnRButtonDown, -1000, (int x, int y) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> CApp::OnRButtonDown -> Begin (PvpHooks.cpp)\n")
+    if (PvpSpectateRightDown()) return;
     super(x, y);
 }
 

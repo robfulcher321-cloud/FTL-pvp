@@ -355,6 +355,7 @@ namespace
         const OrgState &st = g_org.State();
         const OrgPlayer &me = g_org.Me();
         if (st.phase != OrgPhase::Playing || me.ship.empty() || me.eliminated || g_runRound == RoundKey()) return;
+        if (PvpSpectateBusy()) return; // (it ends when the round's fights are over: then our own run)
         CApp *app = App();
         WorldManager *world = G_->GetWorld();
         if (!app || !world) return;
@@ -392,6 +393,49 @@ namespace
         g_runRound = RoundKey();
         g_runStep = 0;
         g_runStepAt = now;
+    }
+
+    // Spectating (PvpSpectate.cpp): a run with another player's ship - out of the run we are in (once the end of
+    // our own fight has been on screen), into the hangar, that ship, START. As StepRunStart, a step a frame.
+    int RunWithShip(const std::string &ship, bool restart)
+    {
+        static int step = 0, tries = 0;
+        static uint64_t at = 0;
+        if (restart) { step = 0; tries = 0; at = 0; }
+        CApp *app = App();
+        WorldManager *world = G_->GetWorld();
+        if (!app || !world) return 0;
+        uint64_t now = pvp::NowMs();
+        if (now - at < 150) return 0;
+        ShipBuilder &hangar = app->menu.shipBuilder;
+        if (step == 3)
+        {
+            if (!app->menu.bOpen && world->bStartedGame && world->playerShip && world->playerShip->shipManager && world->playerShip->shipManager->myBlueprint.blueprintName == ship) return 1;
+            return now - at > 10000 ? -1 : 0;
+        }
+        if (!app->menu.bOpen)
+        {
+            if (HoldingEnd()) return 0;
+            if (world->bStartedGame && app->gui && (step == 0 || now - at > 4000))
+            {
+                if (app->gui->gameover) app->gui->gameOverScreen.command = 6; else app->gui->menuBox.command = 6;
+                step = 1; at = now;
+            }
+            return 0;
+        }
+        if (!hangar.bOpen) { app->menu.OpenShipBuilder(); step = 1; at = now; return 0; }
+        if (!hangar.currentShip) return 0;
+        if (hangar.currentShip->myBlueprint.blueprintName != ship)
+        {
+            int id = -1, variant = 0;
+            if (!ResolveShip(ship, id, variant)) { Note("spectate: the hangar has no ship '" + ship + "'"); return -1; }
+            hangar.SwitchShip(id, variant);
+            at = now;
+            return ++tries > 20 ? -1 : 0;
+        }
+        hangar.Finish();
+        step = 3; at = now;
+        return 0;
     }
 
     // Out of a run to the main menu (the Esc menu's "hangar", or the game-over screen's): the round screen and the
@@ -598,7 +642,7 @@ namespace
         {
             // Out of the game: no more runs; the round screen in the menu says how the others are doing.
             if (g_linkStarted && !PvpArenaFighting()) { net.Park("eliminated"); g_linkStarted = false; }
-            if (!PvpArenaFighting() && !PvpArenaAiFighting()) LeaveRunToMenu();
+            if (!PvpArenaFighting() && !PvpArenaAiFighting() && !PvpSpectateBusy()) LeaveRunToMenu();
             return;
         }
         // The fight's time limit (the organiser's countdown): the ship with more hull left, in per cent, wins.
@@ -1507,7 +1551,8 @@ namespace
         // In the shop the left is the shop panel's: the stack goes to the right edge (the store window is in the middle).
         if (PvpLobbyShopping()) { x = 1280 - W - 10; y = 104; }
         pvpui::Plate(x - 4, y, W + 8, h, GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 1.f));
-        int me = g_org.MyId(), opp = st.OpponentOf(me);
+        // (watching another fight: that fight's two are marked - the watched player as "you", the other in red)
+        int me = PvpSpectateWatching() ? PvpSpectateTarget() : g_org.MyId(), opp = st.OpponentOf(me);
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int ghost = pair && pair->b == pvp::ORG_NOBODY ? pair->ghost : -1;
         int metaMax = std::max(1, (int)st.set.metaHp);
@@ -1518,7 +1563,7 @@ namespace
             int ry = y + 5 + (int)k * ROW;
             bool facing = st.round.fighting && (id == opp || id == ghost);
             // (a click on a player whose fight is on, not ours: watch it)
-            bool canWatch = id != me && !p.eliminated && PvpSpectateCanWatch(id);
+            bool canWatch = id != g_org.MyId() && id != me && !p.eliminated && PvpSpectateCanWatch(id);
             int hot = canWatch ? pvpui::Hot(x, ry - 1, W, ROW - 2) : 0;
             int dy = hot == 2 ? 1 : 0;
             if (hot) CSurface::GL_DrawRect((float)x, (float)(ry - 1 + dy), (float)W, (float)(ROW - 2), GL_Color(pvpui::Yellow().r, pvpui::Yellow().g, pvpui::Yellow().b, hot == 2 ? 0.32f : 0.2f));
@@ -1542,7 +1587,7 @@ namespace
     void DrawFightEnd()
     {
         if (!g_org.InGame() || !g_overAt || !InArenaFight() || App()->menu.bOpen) return;
-        if (g_overKey != PvpArenaFightNo()) return;
+        if (g_overKey != PvpArenaFightNo() || PvpSpectateWatching()) return; // (watching another fight: not our banner over it)
         const OrgState &st = g_org.State();
         std::string big = g_overResult == 1 ? "VICTORY" : g_overResult == 2 ? "BOTH SHIPS LOST" : "DEFEAT";
         GL_Color col = g_overResult == 1 ? C_GOOD : C_BAD;
@@ -1598,6 +1643,16 @@ bool PvpOrgMouseDown(int x, int y)
         if (!DoAct(b.act, b.arg, err) && !err.empty()) Say(err);
         return true;
     }
+    // Watching: a click on another player's bar switches to that fight (the stack is drawn over the watched fight).
+    if (PvpSpectateWatching())
+        for (size_t i = g_btns.size(); i-- > 0;)
+        {
+            const Btn b = g_btns[i];
+            if (b.act != A_WATCH || x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
+            std::string err;
+            if (!DoAct(b.act, b.arg, err) && !err.empty()) Say(err);
+            return true;
+        }
     if (PvpSpectateMouseDown(x, y)) return true;
     Scr s = Screen();
     if (s == S_NONE)
@@ -1662,12 +1717,16 @@ bool PvpOrgKeyDown(int key, bool shift)
     return true; // while a field is being typed no key reaches the game
 }
 
+int PvpOrgRunWithShip(const std::string &ship, bool restart) { return RunWithShip(ship, restart); }
+void PvpOrgLeaveRunToMenu() { LeaveRunToMenu(); }
+
 bool PvpOrgShipColour(int localShip, float &r, float &g, float &b)
 {
     if (!g_org.InGame()) return false;
     const OrgState &st = g_org.State();
     if (st.phase != OrgPhase::Playing && st.phase != OrgPhase::Results) return false;
-    int id = localShip == 0 ? g_org.MyId() : st.OpponentOf(g_org.MyId());
+    int shown = PvpSpectateWatching() ? PvpSpectateTarget() : g_org.MyId(); // (spectating: the watched player's ship is ours on screen)
+    int id = localShip == 0 ? shown : st.OpponentOf(shown);
     if (id < 0 || !st.players[id].present) return false;
     const pvp::OrgColour &c = pvp::ORG_PALETTE[st.players[id].colour & 7];
     r = c.r / 255.f; g = c.g / 255.f; b = c.b / 255.f;

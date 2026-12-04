@@ -1265,7 +1265,7 @@ void Organiser::ClientHandle(const std::vector<uint8_t> &frame)
         m.frame.assign(frame.begin() + 3, frame.end());
         m.from = from;
         m.key = key;
-        if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; break; } // (not shown fast enough: start again at a key picture)
+        if (picturesIn.size() >= PICTURES_KEPT) { picturesIn.clear(); picturesNeedKey = true; break; } // (not taken fast enough: start again at a key one)
         picturesIn.push_back(m);
         break;
     }
@@ -1296,6 +1296,13 @@ bool Organiser::Watched(int id) const
     return false;
 }
 
+bool Organiser::FightWatched(int id) const
+{
+    if (Watched(id)) return true;
+    int other = state.OpponentOf(id);
+    return other >= 0 && Watched(other);
+}
+
 void Organiser::SendPicture(const std::vector<uint8_t> &payload, bool key)
 {
     if (!InGame()) return;
@@ -1316,16 +1323,19 @@ void Organiser::HostPicture(int from, const std::vector<uint8_t> &payload, bool 
     out.push_back((uint8_t)from);
     out.push_back(key ? 1 : 0);
     out.insert(out.end(), payload.begin(), payload.end());
+    // The fight's host sends; whoever watches either of the fight's two players gets it.
+    int other = state.OpponentOf(from);
+    auto watches = [&](int w) { return w == from || (other >= 0 && w == other); };
     for (auto &pp : peers)
     {
         Peer &p = *pp;
-        if (p.closing || p.id <= 0 || state.players[p.id].watching != from) continue;
+        if (p.closing || p.id <= 0 || !watches(state.players[p.id].watching)) continue;
         if (p.link.PendingBytes() > 768 * 1024) { p.needKey = true; continue; } // (a slow line: dropped, restarted at the next key picture)
         if (p.needKey && !key) continue;
         p.needKey = false;
         p.link.SendFrame(out);
     }
-    if (state.players[0].watching == from && from != 0)
+    if (watches(state.players[0].watching) && from != 0)
     {
         if (picturesNeedKey && !key) return;
         picturesNeedKey = false;
@@ -1333,7 +1343,7 @@ void Organiser::HostPicture(int from, const std::vector<uint8_t> &payload, bool 
         m.frame = payload;
         m.from = from;
         m.key = key;
-        if (picturesIn.size() >= 30) { picturesIn.clear(); picturesNeedKey = true; return; }
+        if (picturesIn.size() >= PICTURES_KEPT) { picturesIn.clear(); picturesNeedKey = true; return; }
         picturesIn.push_back(m);
     }
 }

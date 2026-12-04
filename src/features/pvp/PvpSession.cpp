@@ -294,6 +294,7 @@ void Session::BeginSearch()
 
 void Session::Tick()
 {
+    if (spectating) return; // (no line of our own: the organiser feeds us)
     uint64_t now = NowMs();
 
     switch (phase)
@@ -559,6 +560,7 @@ void Session::HandleFrame(const std::vector<uint8_t> &frame)
 void Session::StartLink(bool host, const std::string &ip, uint16_t port, int tries, uint32_t game, int me, int peer)
 {
     if (phase == Phase::Off) return;
+    if (spectating) StopSpectate("a fight of our own");
     if (transport.GetState() == Transport::State::Connected)
     {
         Send(Writer(MsgType::Bye).Str("next fight").Data());
@@ -589,6 +591,7 @@ void Session::StartLink(bool host, const std::string &ip, uint16_t port, int tri
 void Session::Park(const std::string &why)
 {
     if (phase == Phase::Off) return;
+    if (spectating) StopSpectate(why);
     bool had = phase != Phase::Idle && phase != Phase::HashingData;
     if (transport.GetState() == Transport::State::Connected)
     {
@@ -636,8 +639,42 @@ void Session::SendText(const std::string &text)
 
 void Session::SendGame(const std::vector<uint8_t> &frame)
 {
-    if (phase != Phase::Ready || frame.empty()) return;
+    if (phase != Phase::Ready || frame.empty() || spectating) return;
     Send(frame);
+    if (gameTap && IsHost()) gameTap(frame);
+}
+
+void Session::StartSpectate()
+{
+    if (phase == Phase::Off || phase == Phase::HashingData) return;
+    if (!spectating) Park("spectating");
+    spectating = true;
+    isHost = false;
+    mine.resumeRole = 0;
+    mine.resumeFight = 0;
+    gameInbox.clear();
+    peerLeft = resumed = false;
+    phase = Phase::Ready;
+    detail.clear();
+    lastHeardMs = NowMs();
+    LogLine("spectate: the link is now a feed of another fight (read only)");
+}
+
+void Session::StopSpectate(const std::string &why)
+{
+    if (!spectating) return;
+    spectating = false;
+    gameInbox.clear();
+    if (phase == Phase::Ready) { phase = Phase::Idle; detail.clear(); }
+    LogLine("spectate: feed closed (" + why + ")");
+}
+
+void Session::FeedSpectate(const std::vector<uint8_t> &msg)
+{
+    if (!spectating || msg.empty()) return;
+    gameInbox.push_back(msg);
+    if (gameInbox.size() > 2000) gameInbox.pop_front();
+    lastHeardMs = NowMs();
 }
 
 bool Session::PopGame(std::vector<uint8_t> &out)
@@ -665,6 +702,7 @@ void Session::SendArenaLeave()
 
 void Session::Send(const std::vector<uint8_t> &frame)
 {
+    if (spectating) return; // (read only)
     MsgType t = frame.empty() ? (MsgType)0 : (MsgType)frame[0];
     if (cfg.logPings || DeliveryOf(t) != Delivery::State) Log("SEND", frame);
     transport.SendFrame(frame);

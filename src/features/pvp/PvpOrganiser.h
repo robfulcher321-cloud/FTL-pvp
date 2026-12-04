@@ -60,7 +60,7 @@ enum class OrgMsg : uint8_t
     Ping = 11,
     Pong = 12,
     Watch = 13,    // player -> organiser: I watch this player's fight (ORG_NOBODY: I stop)
-    Picture = 14,  // a fighter -> organiser -> whoever watches it: one picture of its screen (PvpSpectate.cpp)
+    Picture = 14,  // a fight's host -> organiser -> whoever watches that fight: one of its game messages (PvpSpectate.cpp; "key": a whole Frame)
     Bet = 15,      // player -> organiser: in the tournament, my bet on the next fight (round, fight, on whom, scrap)
 };
 
@@ -360,6 +360,8 @@ public:
     bool PopPicture(int &from, std::vector<uint8_t> &payload, bool &key); // key: a whole picture (the others are differences)
     // Somebody watches this player (its copy should send pictures).
     bool Watched(int id) const;
+    // Somebody watches this player's fight (this player or its opponent): the fight's host sends its game messages.
+    bool FightWatched(int id) const;
     // Where the fight of this pairing is reached by its guest ("" = not known yet).
     std::string FightAddress(const OrgPairing &p) const;
 
@@ -444,6 +446,8 @@ private:
     struct LobbyMsg { std::vector<uint8_t> frame; int from; bool key = false; };
     std::vector<LobbyMsg> lobbyIn;
     std::vector<LobbyMsg> picturesIn;
+    // The feed is a fight's game messages (60 a second): kept until the spectator takes them, up to ~30 s.
+    static const size_t PICTURES_KEPT = 2400;
     bool picturesNeedKey = true;
 };
 

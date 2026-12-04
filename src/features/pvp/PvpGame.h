@@ -26,6 +26,8 @@ uint64_t PvpArenaFightSince();
 void PvpCombatTick();
 void PvpCombatPreUpdate(); // before FTL's own update
 void PvpCombatReset();
+void PvpCombatSpectateSide(bool hostOnLeft); // spectating: the fight's host's ship on the left (no mirroring)
+void PvpCombatWholeFrameNext();              // host: the next Frame whole (a spectator has just tuned in)
 std::string PvpCombatStatus();
 
 // The fight is paused because the connection dropped or went silent
@@ -55,3 +57,7 @@ bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *
 // setting for the fight, the host's; a drawing matter only.
 bool PvpArenaMirror();
 void PvpArenaSetMirror(bool on, const char *who);
+
+// Spectating (PvpArena.cpp): the arena with the watched fight's opponent ship (this run's ship is the watched one's).
+bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, std::string &why);
+void PvpArenaSpectateEnd();

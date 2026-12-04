@@ -22,6 +22,9 @@ void PvpOrgStop();                               // CApp::OnExit
 // copy's own ship, 1 = the opponent's. False outside one (a direct 1v1, an AI
 // fight): FTL's own colours stay.
 bool PvpOrgShipColour(int localShip, float &r, float &g, float &b);
+// Spectating (PvpSpectate.cpp): a run with that ship (a step a frame: 0 going on, 1 done, -1 failed); out to the menu.
+int PvpOrgRunWithShip(const std::string &ship, bool restart);
+void PvpOrgLeaveRunToMenu();
 
 // Test interface (PvpTestApi.cpp).
 void PvpOrgTestState(pvp::JOut &j);                                          // state["org"]

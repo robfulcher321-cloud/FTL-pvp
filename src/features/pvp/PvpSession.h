@@ -16,6 +16,7 @@
 #include <string>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <vector>
 
 namespace pvp
@@ -105,7 +106,18 @@ public:
     // actions and shows what the host decided.
     // While a fight is on (SetFight), the part taken in it stands, whatever
     // a connection that is just being made says (0.10).
-    bool IsHost() const { return mine.resumeRole ? mine.resumeRole == 1 : isHost; }
+    bool IsHost() const { return spectating ? false : mine.resumeRole ? mine.resumeRole == 1 : isHost; }
+
+    // Spectating (PvpSpectate.cpp): instead of a fight of our own, the link is a read-only feed of another fight -
+    // its host's game messages, passed on by the organiser. The game code then runs exactly as that fight's guest
+    // (IsReady, not IsHost, PopGame gives the fed messages); nothing is ever sent. StartLink / Park end it.
+    void StartSpectate();
+    void StopSpectate(const std::string &why);
+    void FeedSpectate(const std::vector<uint8_t> &msg);
+    bool Spectating() const { return spectating; }
+    // Every game message this copy sends while it hosts a fight goes to the tap as well (PvpSpectate.cpp passes it
+    // on to the organiser while somebody watches this fight).
+    void SetGameTap(std::function<void(const std::vector<uint8_t>&)> tap) { gameTap = std::move(tap); }
     std::string StatusText() const;
     int LastPingMs() const { return lastPingMs; }
     const Config &GetConfig() const { return cfg; }
@@ -204,6 +216,8 @@ private:
     int expectPeer = -1;         // organised game: the player id the link is for
     bool resumed = false;
     bool peerLeft = false;
+    bool spectating = false;
+    std::function<void(const std::vector<uint8_t>&)> gameTap;
     std::string peerLeftWhy;
     std::string dataNote;
 

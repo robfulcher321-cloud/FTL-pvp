@@ -15,6 +15,7 @@
 #include <cmath>
 #include "features/pvp/PvpUi.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpSpectate.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpMirror.h"
@@ -343,6 +344,8 @@ HOOK_METHOD(WorldManager, StartGame, (ShipManager *ship) -> void)
     super(ship);
 
     pvp::Session &session = PvpGetSession();
+    // A run started only to show another player's fight (PvpSpectate.cpp): no shop, no fight of ours.
+    if (PvpSpectateBuildingRun()) { LeaveArena("a run for spectating"); return; }
     // (an organised game: the run of a round begins while the fight link may still be coming up)
     bool organised = PvpOrg().InGame() && PvpOrg().State().phase == pvp::OrgPhase::Playing;
     if ((!session.IsReady() && !organised) || !ship) return;
@@ -504,6 +507,38 @@ void PvpArenaTick()
         g_problem = "could not spawn " + opponentShip + " (see pvp_netlog.txt)";
     }
 }
+
+// Spectating (PvpSpectate.cpp): this run's ship is the watched player's; the opponent's ship is put up from the
+// organiser's copy of its loadout, and the arena is a player fight (the combat code plays it as that fight's
+// guest, from the host's frames the organiser passes on). No countdown: the fight is already on.
+bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8_t> &loadout, std::string &why)
+{
+    WorldManager *world = G_->GetWorld();
+    if (!world || !world->bStartedGame || !world->playerShip) { why = "no run"; return false; }
+    if (world->playerShip->enemyShip) { why = "another ship is already at this beacon"; return false; }
+    LeaveArena("spectating: a new arena");
+    PrepareArenaSpace(world);
+    g_spawnedShip = blueprint;
+    g_myShip = world->playerShip->shipManager ? world->playerShip->shipManager->myBlueprint.blueprintName : std::string();
+    if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); why = "could not put up " + blueprint; return false; }
+    CompleteShip *enemy = world->playerShip->enemyShip;
+    std::string log;
+    if (enemy && enemy->shipManager && !PvpLobbyApplyLoadout(enemy->shipManager, loadout, log)) log = "its loadout could not be read - the blueprint's own ship";
+    PvpGetSession().Note("spectate: the opponent's ship " + blueprint + ": " + log);
+    PvpCombatReset();
+    g_state = ArenaState::Fighting;
+    g_countdownFrom = 0;
+    if (CommandGui *g = world->commandGui)
+    {
+        if (g->shipScreens.bOpen) g->shipScreens.Close();
+        g->equipScreen.bOpen = false;
+        g->upgradeScreen.bOpen = false;
+        g->crewScreen.bOpen = false;
+    }
+    return true;
+}
+
+void PvpArenaSpectateEnd() { LeaveArena("spectating ended"); }
 
 // A fight begins: weapons empty (they charged in the shop: play-test 2026-12-03, "weapons fully charged at the
 // start of the fight"), then the 3-2-1.

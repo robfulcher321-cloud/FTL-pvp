@@ -79,7 +79,10 @@ namespace
     bool IsHostFight();
     bool IsGuestFight();
     bool IsHost() { return PvpGetSession().IsHost(); }
-    int Mirror(int shipId) { return shipId == 0 ? 1 : (shipId == 1 ? 0 : shipId); }
+    // The guest sees the host's ship 0 as its ship 1 and the other way round. A spectator watching the fight's
+    // HOST (PvpSpectate.cpp) keeps the host's numbering: the watched player's ship is on the left either way.
+    bool g_specHostSide = false;
+    int Mirror(int shipId) { return g_specHostSide ? shipId : shipId == 0 ? 1 : (shipId == 1 ? 0 : shipId); }
 
     // ------------------------------------------------------------ helpers
 
@@ -4154,6 +4157,7 @@ namespace
             g_awaitResume = false;
             LinkResume("the host's frames are back");
         }
+        if (f.rosterDone && !g_handover && Net().Spectating()) { g_handover = true; g_rosterAcked = true; g_intentSnaps.clear(); }
         if (f.rosterDone && !g_handover)
         {
             // Heard as the frame arrives, not when it is shown a buffer later.
@@ -4225,7 +4229,7 @@ namespace
     void GuestSendIntent(bool force)
     {
         ShipManager *me = G_->GetShipManager(0);
-        if (!me || g_rosterAcked) return; // only the starting state; after that the host gets clicks (SysCmd)
+        if (!me || g_rosterAcked || Net().Spectating()) return; // only the starting state; after that the host gets clicks (SysCmd)
         std::vector<uint8_t> body = BuildIntentBody(me);
         bool changed = body != g_lastIntentBody;
         uint64_t now = pvp::NowMs();
@@ -4617,9 +4621,12 @@ namespace
         ShipManager *theirs = G_->GetShipManager(1);
         // Our own ship: take controls only when the host has applied our
         // latest wishes, otherwise our click would flicker back for a moment.
-        bool ownControls = a.rosterDone && a.ack >= g_clickSeq;
-        if (mine) ApplyShipState(mine, 0, a.ship[1], b ? &b->ship[1] : nullptr, alpha, ownControls, g_ownIds);
-        if (theirs) ApplyShipState(theirs, 1, a.ship[0], b ? &b->ship[0] : nullptr, alpha, true, g_theirIds);
+        // (a spectator has no wishes of its own: always the host's)
+        bool ownControls = Net().Spectating() || (a.rosterDone && a.ack >= g_clickSeq);
+        // (the host's ship numbers -> ours: Mirror, so a spectator watching the host keeps them as they are)
+        int h0 = Mirror(0) & 1, h1 = Mirror(1) & 1;
+        if (mine) ApplyShipState(mine, 0, a.ship[h0], b ? &b->ship[h0] : nullptr, alpha, ownControls, g_ownIds);
+        if (theirs) ApplyShipState(theirs, 1, a.ship[h1], b ? &b->ship[h1] : nullptr, alpha, true, g_theirIds);
         GuestCrewAll(a.ship, b ? b->ship : nullptr, alpha);
         GuestSlaveGhosts(a, b, alpha);
         GuestZombies();
@@ -4703,6 +4710,7 @@ namespace
 
     void GuestSendClicks()
     {
+        if (Net().Spectating()) return; // (read only)
         ShipManager *me = G_->GetShipManager(0);
         if (!me || me->bDestroyed || !g_snap.valid) return;
         InputSnap now = TakeSnap(me);
@@ -5211,6 +5219,11 @@ bool g_pvpInputPhase = false;
 
 bool PvpLinkPaused() { return g_link == LINK_WAIT; }
 
+// Spectating (PvpSpectate.cpp): which way round the watched fight is shown, and the host making its next Frame
+// a whole one (somebody has just begun watching: they can't read changes against frames they never had).
+void PvpCombatSpectateSide(bool hostOnLeft) { g_specHostSide = hostOnLeft; }
+void PvpCombatWholeFrameNext() { g_hostLastBody.clear(); }
+
 std::string PvpCombatStatus()
 {
     if (!PvpArenaFighting()) return std::string();
@@ -5364,7 +5377,7 @@ void PvpCombatTick()
         if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
                      (IsHost() ? "" : "a jitter buffer behind)"));
-        if (!pendingLoadout.empty())
+        if (!pendingLoadout.empty() && !session.Spectating())
         {
             pvp::Reader pr(pendingLoadout);
             pr.Type();
@@ -5373,8 +5386,8 @@ void PvpCombatTick()
         }
     }
 
-    // ---- The connection under the fight.
-    if (g_link != LINK_OVER)
+    // ---- The connection under the fight. (A spectator has none: the feed just stops when that fight is over.)
+    if (g_link != LINK_OVER && !session.Spectating())
     {
         const pvp::Config &cfg = session.GetConfig();
         uint64_t t = pvp::NowMs();
@@ -5416,7 +5429,9 @@ void PvpCombatTick()
         if (PvpLobbyHandle(frame)) continue;
         pvp::Reader r(frame);
         MsgType type = r.Type();
-        if (type == MsgType::Loadout) ApplyLoadout(r);
+        // (a spectator built both ships from the organiser's loadouts; the host's Loadout describes ITS ship,
+        // which is a spectator's left one when it watches the host)
+        if (type == MsgType::Loadout) { if (!session.Spectating()) ApplyLoadout(r); }
         else if (IsHost())
         {
             if (type == MsgType::WeaponCmd || type == MsgType::CrewOrder || type == MsgType::SysCmd)

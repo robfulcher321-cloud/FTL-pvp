@@ -41,6 +41,7 @@
 #include "CustomAugments.h"
 #include "ShipUnlocks.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpSpectate.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpOrgGame.h"
 #include "features/pvp/PvpUi.h"
@@ -1441,6 +1442,8 @@ std::string PvpLobbyNameOf(int localShip)
 {
     if (!LinkUp() && !PvpArenaFighting()) return std::string();
     int id = localShip == 0 ? MyId() : OtherId();
+    // (spectating: the ships on screen are the watched player's and its opponent's)
+    if (OrgMode() && PvpSpectateWatching()) { int w = PvpSpectateTarget(); id = localShip == 0 ? w : Org().State().OpponentOf(w); }
     if (id < 0) return std::string();
     if (OrgMode()) return Org().State().players[id].present ? Org().State().players[id].name : std::string();
     if (!g_players[id].present && id != MyId()) return std::string();
