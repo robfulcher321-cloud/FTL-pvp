@@ -26,8 +26,10 @@
 //   4. Stopping (the bar's STOP, Esc, the fight over, the round over): the feed and the arena go; mid-round the
 //      run goes too (to the round screen in the menu); your own ship is back with the next round's shop
 //      (StepRunStart, as every round).
-// AI and ghost fights run on one copy with no host/guest link, so there is nothing to play back: they are not
-// watchable (yet).
+// AI and ghost fights run on one copy, with no guest: while one is watched, that copy records it and sends it
+// exactly as a player fight's host does (PvpCombat.cpp: AiRec - the recording only, nothing in how it is played
+// changes), plus the AI ship's blueprint and loadout every two seconds (it isn't in the organiser's state). The
+// spectator waits for those, puts that ship up, and plays the frames with the fighter on the left.
 
 #include "Global.h"
 #include "features/pvp/PvpGame.h"
@@ -48,6 +50,10 @@ namespace
     int g_watch = -1;     // the player watched (its ship on the left)
     int g_other = -1;     // its opponent
     int g_host = -1;      // the fight's host (whose copy sends)
+    bool g_ai = false;    // an AI / ghost fight: the right-hand ship comes from the feed (ArenaShip + Loadout)
+    std::string g_aiShip;
+    std::vector<uint8_t> g_aiLoadout;
+    bool g_aiRecording = false; // our own AI fight is watched (PvpCombatAiRecord)
     uint64_t g_since = 0; // this stage since
     uint64_t g_doneSince = 0;
     bool g_toMenu = false; // stopped mid-round: out of the run, to the round screen
@@ -85,9 +91,8 @@ namespace
         {
             const pvp::OrgPairing &p = st.round.pairings[pi];
             if (tournament && pi != st.round.current) continue;
-            // (a player fight only: an AI / ghost fight has no host's messages to play back)
-            if (p.done || p.b == pvp::ORG_NOBODY || p.a == me || p.b == me) continue;
-            if (p.host != p.a && p.host != p.b) continue;
+            if (p.done || p.a == me || p.b == me || p.a >= pvp::ORG_MAX_PLAYERS) continue;
+            if (p.b != pvp::ORG_NOBODY && p.host != p.a && p.host != p.b) continue;
             out.push_back(p.a);
         }
         return out;
@@ -98,8 +103,10 @@ namespace
         const pvp::OrgState &st = Org().State();
         if (id < 0 || id >= pvp::ORG_MAX_PLAYERS || !st.players[id].present) return "?";
         int o = st.OpponentOf(id);
+        const pvp::OrgPairing *p = st.PairingOf(id);
         if (o >= 0) return st.players[id].name + "  v  " + st.players[o].name;
-        return st.players[id].name;
+        if (p && p->ghost != pvp::ORG_NOBODY && p->ghost < pvp::ORG_MAX_PLAYERS) return st.players[id].name + "  v  GHOST of " + st.players[p->ghost].name;
+        return st.players[id].name + "  v  AI";
     }
 
     void Stop(const std::string &why, bool toMenu)
@@ -112,7 +119,10 @@ namespace
         g_watch = g_other = g_host = -1;
         Org().Watch(-1);
         Net().StopSpectate(why);
-        PvpCombatSpectateSide(false);
+        PvpCombatSpectateSide(false, false);
+        g_ai = false;
+        g_aiShip.clear();
+        g_aiLoadout.clear();
         if (arena) PvpArenaSpectateEnd();
         // Mid-round, the watched ships' run goes (the round screen in the menu until our next run); at the end of
         // the round the next round's own run takes its place anyway.
@@ -131,12 +141,16 @@ namespace
         if (id < 0 || id >= pvp::ORG_MAX_PLAYERS || !st.players[id].present) return;
         const pvp::OrgPairing *p = st.PairingOf(id);
         int other = st.OpponentOf(id);
-        if (!p || other < 0 || (p->host != id && p->host != other)) { Net().Note("spectate: player " + std::to_string(id) + " has no player fight to watch"); return; }
-        if (st.players[id].ship.empty() || st.players[other].ship.empty()) { Net().Note("spectate: no ship known for that fight yet"); return; }
+        bool ai = p && p->b == pvp::ORG_NOBODY && p->a == id; // (an AI / ghost fight: it runs on the fighter's copy)
+        if (!p || (!ai && (other < 0 || (p->host != id && p->host != other)))) { Net().Note("spectate: player " + std::to_string(id) + " has no fight to watch"); return; }
+        if (st.players[id].ship.empty() || (!ai && st.players[other].ship.empty())) { Net().Note("spectate: no ship known for that fight yet"); return; }
         if (g_stage != ST_OFF) Stop("switching to " + FightName(id), false);
         g_watch = id;
-        g_other = other;
-        g_host = p->host;
+        g_other = ai ? -1 : other;
+        g_host = ai ? id : p->host;
+        g_ai = ai;
+        g_aiShip.clear();
+        g_aiLoadout.clear();
         g_stage = ST_BUILD;
         g_since = pvp::NowMs();
         g_doneSince = 0;
@@ -165,26 +179,29 @@ namespace
     void Tap(const std::vector<uint8_t> &msg)
     {
         if (msg.empty() || !Org().InGame() || !PvpArenaFighting() || !Org().FightWatched(Org().MyId())) return;
-        bool whole = msg[0] == (uint8_t)pvp::MsgType::Frame && msg.size() > 1 && msg[1] == 0;
-        Org().SendPicture(msg, whole);
-        ++g_tapSent;
+        PvpSpectateSend(msg);
     }
 
-    // ---- the spectator's run is there: its ships, then the feed
-    bool Begin()
+    // ---- the spectator's run is there: its ships, then the feed. 1 done, 0 not yet (an AI ship not heard of yet), -1 failed.
+    int Begin()
     {
         const pvp::OrgState &st = Org().State();
         WorldManager *world = G_->GetWorld();
-        if (!world || !world->playerShip || !world->playerShip->shipManager) { g_problem = "no run"; return false; }
-        const pvp::OrgPlayer &w = st.players[g_watch], &o = st.players[g_other];
+        if (!world || !world->playerShip || !world->playerShip->shipManager) { g_problem = "no run"; return -1; }
+        if (g_ai && g_aiShip.empty()) return 0;
+        const pvp::OrgPlayer &w = st.players[g_watch];
         std::string log;
         if (!PvpLobbyApplyLoadout(world->playerShip->shipManager, w.loadout, log)) log = "its loadout could not be read - the blueprint's own ship";
         Net().Note("spectate: " + w.name + "'s ship " + w.ship + ": " + log);
         std::string why;
-        if (!PvpArenaSpectateBegin(o.ship, o.loadout, why)) { g_problem = why; return false; }
-        PvpCombatSpectateSide(g_host == g_watch);
+        static const std::vector<uint8_t> none;
+        if (!PvpArenaSpectateBegin(g_ai ? g_aiShip : st.players[g_other].ship, g_ai ? none : st.players[g_other].loadout, why)) { g_problem = why; return -1; }
+        // (watching a player fight's host: its numbering as it is, its Loadouts are of OUR left ship - not taken;
+        // its guest, or an AI fight: the host's Loadouts are of the right-hand ship)
+        PvpCombatSpectateSide(g_host == g_watch, g_ai || g_host != g_watch);
         Net().StartSpectate();
-        return true;
+        if (g_ai && !g_aiLoadout.empty()) Net().FeedSpectate(g_aiLoadout);
+        return 1;
     }
 
     void Box(int x, int y, int w, int h)
@@ -199,6 +216,14 @@ namespace
 }
 
 // ============================================================ entry points
+
+void PvpSpectateSend(const std::vector<uint8_t> &msg)
+{
+    if (msg.empty() || !Org().InGame()) return;
+    bool whole = msg[0] == (uint8_t)pvp::MsgType::Frame && msg.size() > 1 && msg[1] == 0;
+    Org().SendPicture(msg, whole);
+    ++g_tapSent;
+}
 
 bool PvpSpectateWatching() { return g_stage != ST_OFF; }
 bool PvpSpectateBusy() { return g_stage != ST_OFF; }
@@ -220,6 +245,11 @@ void PvpSpectateTick()
     bool watched = Org().InGame() && PvpArenaFighting() && Net().IsHost() && !Net().Spectating() && Org().FightWatched(Org().MyId());
     if (watched && !g_wasWatched) { PvpCombatWholeFrameNext(); Net().Note("spectate: somebody watches our fight - sending it to the organiser"); }
     g_wasWatched = watched;
+    // Our AI fight watched: recorded and sent the same way (PvpCombat.cpp).
+    bool aiRec = Org().InGame() && PvpArenaAiFighting() && Org().Watched(Org().MyId());
+    if (aiRec != g_aiRecording) Net().Note(aiRec ? "spectate: somebody watches our AI fight - recording it for them" : "spectate: nobody watches our AI fight any more");
+    g_aiRecording = aiRec;
+    PvpCombatAiRecord(aiRec);
 
     // Watching: what arrived.
     int from = -1;
@@ -227,7 +257,17 @@ void PvpSpectateTick()
     bool key = false;
     while (Org().PopPicture(from, payload, key))
     {
-        if (g_stage != ST_WATCH || from != g_host || !Net().Spectating()) continue;
+        if (from != g_host) continue;
+        if (g_stage == ST_BUILD && g_ai && !payload.empty())
+        {
+            // (the AI ship, before it can be put up)
+            pvp::Reader r(payload);
+            pvp::MsgType t = r.Type();
+            if (t == pvp::MsgType::ArenaShip) { std::string bp = r.Str(); if (r.Ok() && !bp.empty()) g_aiShip = bp; }
+            else if (t == pvp::MsgType::Loadout) g_aiLoadout = payload;
+            continue;
+        }
+        if (g_stage != ST_WATCH || !Net().Spectating()) continue;
         Net().FeedSpectate(payload);
         ++g_fed;
         if (key) ++g_fedWhole;
@@ -271,7 +311,9 @@ void PvpSpectateTick()
             return;
         }
         if (r == 0) return;
-        if (!Begin()) { Stop("couldn't put the fight up: " + g_problem, !Org().Me().eliminated); return; }
+        int b = Begin();
+        if (b == 0) return; // (the AI ship's blueprint comes with the feed, every two seconds)
+        if (b < 0) { Stop("couldn't put the fight up: " + g_problem, !Org().Me().eliminated); return; }
         g_stage = ST_WATCH;
         g_since = now;
         Net().Note("spectate: " + FightName(g_watch) + " is up - playing the host's messages");
@@ -362,7 +404,8 @@ void PvpSpectateTestState(pvp::JOut &j)
     j.K("problem").S(g_problem).K("watching").I(g_watch).K("stage").S(g_stage == ST_OFF ? "off" : g_stage == ST_BUILD ? "starting a run" : "watching");
     j.K("opponent").I(g_other).K("fight_host").I(g_host).K("host_side").B(g_host >= 0 && g_host == g_watch);
     j.K("messages_played").I(g_fed).K("whole_frames").I(g_fedWhole).K("last_message_ms_ago").I(g_lastFedAt ? (long long)(pvp::NowMs() - g_lastFedAt) : -1);
-    j.K("feed_open").B(Net().Spectating()).K("sending").B(g_wasWatched).K("messages_sent").I(g_tapSent);
+    j.K("feed_open").B(Net().Spectating()).K("sending").B(g_wasWatched || g_aiRecording).K("ai_fight_recorded").B(g_aiRecording).K("messages_sent").I(g_tapSent);
+    j.K("ai").B(g_ai).K("ai_ship").S(g_aiShip);
     j.K("watchable").Arr();
     for (int id : Watchable()) j.I(id);
     j.EndArr();

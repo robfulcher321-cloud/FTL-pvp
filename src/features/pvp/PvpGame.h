@@ -26,7 +26,9 @@ uint64_t PvpArenaFightSince();
 void PvpCombatTick();
 void PvpCombatPreUpdate(); // before FTL's own update
 void PvpCombatReset();
-void PvpCombatSpectateSide(bool hostOnLeft); // spectating: the fight's host's ship on the left (no mirroring)
+void PvpCombatSpectateSide(bool hostOnLeft, bool applyLoadouts); // spectating: the fight's host's ship on the left (no mirroring);
+                                                                // the host's Loadouts are of our right-hand ship
+void PvpCombatAiRecord(bool on);             // an AI fight on this copy is watched: record and send it as a host does
 void PvpCombatWholeFrameNext();              // host: the next Frame whole (a spectator has just tuned in)
 std::string PvpCombatStatus();
 

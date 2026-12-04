@@ -19,3 +19,6 @@ int PvpSpectateTarget();                    // the player watched (its ship is o
 void PvpSpectateWatch(int player);          // -1: stop
 bool PvpSpectateCanWatch(int player);       // that player's fight is on and isn't ours
 void PvpSpectateTestState(pvp::JOut &j);
+#include <cstdint>
+#include <vector>
+void PvpSpectateSend(const std::vector<uint8_t> &msg); // a fight's host (or a watched AI fight): one game message for the watchers

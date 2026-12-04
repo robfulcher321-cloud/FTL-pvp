@@ -46,6 +46,7 @@
 #include "CustomWeapons.h"
 #include "CustomEvents.h"
 #include "features/pvp/PvpGame.h"
+#include "features/pvp/PvpSpectate.h"
 #include "features/pvp/PvpLobby.h"
 #include "features/pvp/PvpPower.h"
 #include "features/pvp/PvpTestApi.h"
@@ -78,10 +79,18 @@ namespace
     pvp::Session &Net() { return PvpGetSession(); }
     bool IsHostFight();
     bool IsGuestFight();
+    // An AI (or ghost) fight on this copy that somebody watches (PvpSpectate.cpp): it is recorded and sent the way
+    // a player fight's host records and sends its fight - the recording only: nothing in how the fight is played
+    // changes (the host's player-fight rules - its own orders held, the guest's crew kept from FTL's AI - stay off).
+    bool g_aiRec = false;
+    bool AiRec();
+    bool HostSide(); // this copy runs the fight and records it (a player fight's host, or a watched AI fight)
+    bool InFight();  // a fight the combat code looks at (a player fight, or a watched AI fight)
     bool IsHost() { return PvpGetSession().IsHost(); }
     // The guest sees the host's ship 0 as its ship 1 and the other way round. A spectator watching the fight's
     // HOST (PvpSpectate.cpp) keeps the host's numbering: the watched player's ship is on the left either way.
     bool g_specHostSide = false;
+    bool g_specLoadouts = false; // a spectator: the host's Loadouts are of our right-hand ship (watching its guest, or an AI fight's AI ship)
     int Mirror(int shipId) { return g_specHostSide ? shipId : shipId == 0 ? 1 : (shipId == 1 ? 0 : shipId); }
 
     // ------------------------------------------------------------ helpers
@@ -2558,7 +2567,7 @@ namespace
     std::vector<uint8_t> BuildLoadout(ShipManager *me)
     {
         pvp::Writer w(MsgType::Loadout);
-        PowerManager *pm = PowerManager::GetPowerManager(0);
+        PowerManager *pm = PowerManager::GetPowerManager(me->iShipId); // (ship 1 too: a watched AI fight sends the AI ship's)
         w.I32(pm ? pm->currentPower.second : 0).I32(me->GetMissileCount());
         std::vector<ProjectileFactory*> *ws = Weapons(me);
         int nw = ws ? (int)ws->size() : 0;
@@ -2574,7 +2583,7 @@ namespace
         w.U8(sh ? 1 : 0);
         if (sh) w.I32(sh->baseShield.center.x).I32(sh->baseShield.center.y).I32((int32_t)std::lround(sh->baseShield.a * 100.f)).I32((int32_t)std::lround(sh->baseShield.b * 100.f));
         // Augments (hidden ones included).
-        ShipInfo *info = G_->GetShipInfo(0);
+        ShipInfo *info = G_->GetShipInfo(me->iShipId);
         size_t na = info ? std::min<size_t>(info->augList.size(), 200) : 0;
         w.U8((uint8_t)na);
         size_t k = 0;
@@ -3923,7 +3932,8 @@ namespace
         }
         g_bytesSent += msg.size();
         g_hostLastBody.swap(body);
-        Net().SendGame(msg);
+        if (AiRec()) PvpSpectateSend(msg); // (an AI fight has no guest: only the spectators get it)
+        else Net().SendGame(msg);
         ++g_framesSent;
         if (g_framesSent % 1200 == 0)
             Net().Note("host: " + std::to_string(g_framesSent) + " frames sent, " + std::to_string((int)(g_bytesSent / g_framesSent)) +
@@ -4965,6 +4975,9 @@ namespace
 
     bool IsGuestFight() { return PvpArenaFighting() && !IsHost(); }
     bool IsHostFight() { return PvpArenaFighting() && IsHost(); }
+    bool AiRec() { return g_aiRec && PvpArenaAiFighting(); }
+    bool HostSide() { return IsHostFight() || AiRec(); }
+    bool InFight() { return PvpArenaFighting() || AiRec(); }
 
     // ---- sync audit (host numbering on both sides): every change of a watched
     // value is logged by both games; pvp/tools/sync_report.py pairs them up.
@@ -5221,7 +5234,7 @@ bool PvpLinkPaused() { return g_link == LINK_WAIT; }
 
 // Spectating (PvpSpectate.cpp): which way round the watched fight is shown, and the host making its next Frame
 // a whole one (somebody has just begun watching: they can't read changes against frames they never had).
-void PvpCombatSpectateSide(bool hostOnLeft) { g_specHostSide = hostOnLeft; }
+void PvpCombatSpectateSide(bool hostOnLeft, bool applyLoadouts) { g_specHostSide = hostOnLeft; g_specLoadouts = applyLoadouts; }
 void PvpCombatWholeFrameNext() { g_hostLastBody.clear(); }
 
 std::string PvpCombatStatus()
@@ -5338,6 +5351,53 @@ void PvpCombatReset()
 
 // Every frame (even paused), from CApp::OnLoop, after FTL's own update and
 // before drawing.
+namespace
+{
+    // A watched AI (or ghost) fight on this copy (g_aiRec, see AiRec): the host's recording and its frames,
+    // nothing else. The spectator also needs the AI ship itself (it isn't in the organiser's state): its
+    // blueprint (an ArenaShip message) and its Loadout go out with the frames every two seconds.
+    bool g_aiRecOn = false;
+    unsigned g_aiRecFight = 0;
+    uint64_t g_aiShipSent = 0;
+    void AiRecTick()
+    {
+        if (!AiRec()) return;
+        ShipManager *s0 = G_->GetShipManager(0), *s1 = G_->GetShipManager(1);
+        if (!s0 || !s1) return;
+        if (!g_aiRecOn || g_aiRecFight != PvpArenaFightNo())
+        {
+            PvpCombatReset(); // (the combat code's own records only: the fight itself is FTL's, untouched)
+            g_aiRecOn = true;
+            g_aiRecFight = PvpArenaFightNo();
+            g_fightId = (uint32_t)(pvp::NowMs() ^ ((uint64_t)std::rand() << 16)) | 1u;
+            g_hostRosterDone = true; // (no guest roster to wait for: a spectator takes the crew as they are)
+            g_aiShipSent = 0;
+            Net().Note("AI fight: somebody watches it - recording it and sending it as a fight's host does (fight #" + std::to_string(g_fightId) + ")");
+        }
+        uint64_t now = pvp::NowMs();
+        if (now - g_aiShipSent >= 2000)
+        {
+            g_aiShipSent = now;
+            PvpSpectateSend(pvp::Writer(MsgType::ArenaShip).Str(s1->myBlueprint.blueprintName).Data());
+            PvpSpectateSend(BuildLoadout(s1));
+        }
+        HostTrackShots();
+        HostScanProjectiles();
+        if (now - g_lastFrameSent >= FRAME_MIN_MS)
+        {
+            g_lastFrameSent = now;
+            HostSendFrame();
+        }
+    }
+}
+
+void PvpCombatAiRecord(bool on)
+{
+    if (on && !g_aiRec) g_hostLastBody.clear(); // (somebody new: a whole Frame first)
+    g_aiRec = on;
+    if (!on && g_aiRecOn && !PvpArenaAiFighting()) g_aiRecOn = false;
+}
+
 void PvpCombatTick()
 {
     pvp::Session &session = PvpGetSession();
@@ -5353,6 +5413,7 @@ void PvpCombatTick()
             if (PvpLobbyHandle(frame)) continue;
             if (!frame.empty() && pvp::Reader(frame).Type() == MsgType::Loadout) pendingLoadout = frame;
         }
+        AiRecTick();
         return;
     }
 
@@ -5377,7 +5438,7 @@ void PvpCombatTick()
         if (me) { session.SendGame(BuildLoadout(me)); g_lastComposition = CompositionKey(me); }
         session.Note(std::string("combat: fight started as ") + (IsHost() ? "HOST (runs the real fight)" : "GUEST (plays back the host's fight, ") +
                      (IsHost() ? "" : "a jitter buffer behind)"));
-        if (!pendingLoadout.empty() && !session.Spectating())
+        if (!pendingLoadout.empty() && (!session.Spectating() || g_specLoadouts))
         {
             pvp::Reader pr(pendingLoadout);
             pr.Type();
@@ -5431,7 +5492,7 @@ void PvpCombatTick()
         MsgType type = r.Type();
         // (a spectator built both ships from the organiser's loadouts; the host's Loadout describes ITS ship,
         // which is a spectator's left one when it watches the host)
-        if (type == MsgType::Loadout) { if (!session.Spectating()) ApplyLoadout(r); }
+        if (type == MsgType::Loadout) { if (!session.Spectating() || g_specLoadouts) ApplyLoadout(r); }
         else if (IsHost())
         {
             if (type == MsgType::WeaponCmd || type == MsgType::CrewOrder || type == MsgType::SysCmd)
@@ -5503,7 +5564,7 @@ void PvpCombatTick()
 HOOK_METHOD(ProjectileFactory, Update, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> ProjectileFactory::Update -> Begin (PvpCombat.cpp)\n")
-    if (!PvpArenaFighting() || (iShipId != 0 && iShipId != 1)) return super();
+    if (!InFight() || (iShipId != 0 && iShipId != 1)) return super();
     size_t before = queuedProjectiles.size();
     std::vector<Pointf> aim = targets;
     int charge = chargeLevel;
@@ -5511,10 +5572,10 @@ HOOK_METHOD(ProjectileFactory, Update, () -> void)
     // missile count into iAmmo (FTLGame.exe 0x611256), and that count is the
     // host's from after its shot. With iAmmo below the shot's cost this
     // update takes FTL's "no ammunition" branch (0x40cd15) and never fires.
-    if (!IsHost() && blueprint && iAmmo < blueprint->missiles && IsArmed(this)) iAmmo = blueprint->missiles;
+    if (!HostSide() && blueprint && iAmmo < blueprint->missiles && IsArmed(this)) iAmmo = blueprint->missiles;
     super();
     if (queuedProjectiles.size() <= before) return;
-    if (IsHost())
+    if (HostSide())
     {
         int idx = FactoryIndex(G_->GetShipManager(iShipId), this);
         if (idx < 0) return;
@@ -5666,10 +5727,10 @@ HOOK_METHOD_PRIORITY(Projectile, CollisionMoving, -1000, (Pointf start, Pointf f
 HOOK_METHOD_PRIORITY(ShipManager, CollisionMoving, -1000, (Pointf start, Pointf finish, Damage damage, bool raytrace) -> CollisionResponse)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::CollisionMoving -> Begin (PvpCombat.cpp)\n")
-    if (!PvpArenaFighting()) return super(start, finish, damage, raytrace);
+    if (!InFight()) return super(start, finish, damage, raytrace);
     Projectile *p = CustomDamageManager::currentProjectile;
 
-    if (IsHost())
+    if (HostSide())
     {
         CollisionResponse r = super(start, finish, damage, raytrace);
         HostShot *s = r.collision_type != 0 ? HostShotFor(p) : nullptr;
@@ -5793,9 +5854,9 @@ namespace
 HOOK_METHOD_PRIORITY(ShipManager, DamageArea, 10000, (Pointf location, Damage dmg, bool forceHit) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageArea -> Begin (PvpCombat.cpp)\n")
-    if (PvpArenaFighting() && g_daDepth >= 1 && g_daDepth <= 8)
+    if (InFight() && g_daDepth >= 1 && g_daDepth <= 8)
     {
-        if (IsHost())
+        if (HostSide())
         {
             DmgNote &n = g_daNote[g_daDepth - 1];
             n.seen = true; n.hull = dmg.iDamage; n.sys = dmg.iSystemDamage; n.ion = dmg.iIonDamage;
@@ -5813,11 +5874,11 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageArea, 10000, (Pointf location, Damage dm
 HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dmg, bool forceHit) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageArea -> Begin (PvpCombat.cpp)\n")
-    if (!PvpArenaFighting()) return super(location, dmg, forceHit);
+    if (!InFight()) return super(location, dmg, forceHit);
     int depth = g_daDepth++;
     if (depth < 8) g_daNote[depth] = DmgNote();
     uint32_t ctxWas = g_ctxShot;
-    if (!IsHost() && depth == 0)
+    if (!HostSide() && depth == 0)
     {
         // Guest: which copy is this (for a script that rolls, see LP_HOSTROLL)?
         Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
@@ -5827,7 +5888,7 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dm
     bool ret = super(location, dmg, forceHit);
     --g_daDepth;
     g_ctxShot = ctxWas;
-    if (!IsHostFight()) return ret;
+    if (!HostSide()) return ret;
     HostShot *s = HostShotFor(CustomDamageManager::currentProjectile);
     if (s && s->kind != PK_BEAM && !s->resulted && depth == 0)
     {
@@ -5855,7 +5916,7 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageArea, -1100, (Pointf location, Damage dm
 HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, 10000, (Pointf location1, Pointf location2, Damage dmg) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageBeam -> Begin (PvpCombat.cpp)\n")
-    if (IsHostFight() && g_dbDepth >= 1 && g_dbDepth <= 8)
+    if (HostSide() && g_dbDepth >= 1 && g_dbDepth <= 8)
     {
         DmgNote &n = g_dbNote[g_dbDepth - 1];
         n.seen = true; n.hull = dmg.iDamage;
@@ -5866,13 +5927,13 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, 10000, (Pointf location1, Pointf l
 HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, -1100, (Pointf location1, Pointf location2, Damage dmg) -> bool)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::DamageBeam -> Begin (PvpCombat.cpp)\n")
-    if (!PvpArenaFighting()) return super(location1, location2, dmg);
+    if (!InFight()) return super(location1, location2, dmg);
     int depth = g_dbDepth++;
     if (depth < 8) g_dbNote[depth] = DmgNote();
     int room = ship.GetSelectedRoomId((int)location1.x, (int)location1.y, true);
     uint32_t ctxWas = g_ctxShot;
     int roomWas = g_ctxRoom;
-    if (!IsHost() && depth == 0)
+    if (!HostSide() && depth == 0)
     {
         Ghost *g = FindGhost(CustomDamageManager::currentProjectile);
         g_ctxShot = g ? g->id : 0;
@@ -5883,7 +5944,7 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, -1100, (Pointf location1, Pointf l
     --g_dbDepth;
     g_ctxShot = ctxWas;
     g_ctxRoom = roomWas;
-    if (IsHostFight() && depth == 0 && depth < 8 && g_dbNote[depth].seen && pre > 0 && g_dbNote[depth].hull == 0 && room >= 0)
+    if (HostSide() && depth == 0 && depth < 8 && g_dbNote[depth].seen && pre > 0 && g_dbNote[depth].hull == 0 && room >= 0)
     {
         HostShot *s = HostShotFor(CustomDamageManager::currentProjectile);
         if (s && g_hostBeamNeg.insert(((uint64_t)s->id << 8) | (uint64_t)(room & 0xff)).second)
@@ -5904,7 +5965,7 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageBeam, -1100, (Pointf location1, Pointf l
 HOOK_METHOD(ShipManager, GetDodged, () -> bool)
 {
     LOG_HOOK("HOOK_METHOD -> ShipManager::GetDodged -> Begin (PvpCombat.cpp)\n")
-    if (IsHostFight())
+    if (HostSide())
     {
         // A bomb's evasion is rolled when it arrives in the room, well before
         // it goes off (BombProjectile::CollisionCheck, FTLGame.exe 0x44a5c0):
@@ -5952,8 +6013,8 @@ HOOK_METHOD_PRIORITY(ShipManager, DamageHull, -1000, (int dmg, bool force) -> in
 HOOK_METHOD_PRIORITY(CrewAnimation, OnUpdate, -1000, (Pointf position, bool moving, bool fighting, bool repairing, bool dying, bool onFire) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewAnimation::OnUpdate -> Begin (PvpCombat.cpp)\n")
-    if (!PvpArenaFighting()) return super(position, moving, fighting, repairing, dying, onFire);
-    if (IsHost())
+    if (!InFight()) return super(position, moving, fighting, repairing, dying, onFire);
+    if (HostSide())
     {
         super(position, moving, fighting, repairing, dying, onFire);
         AnimState st;
@@ -6546,7 +6607,7 @@ HOOK_METHOD_PRIORITY(HackingSystem, InitiatePulse, -1000, () -> void)
 HOOK_METHOD_PRIORITY(CrewMember, StartTeleport, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewMember::StartTeleport -> Begin (PvpCombat.cpp)\n")
-    if (IsHostFight() && (iShipId == 0 || iShipId == 1))
+    if (HostSide() && (iShipId == 0 || iShipId == 1))
     {
         CrewIds &ids = IdsFor(iShipId);
         auto it = ids.idOf.find(this);
@@ -6573,7 +6634,7 @@ HOOK_METHOD_PRIORITY(Ship, LockdownRoom, -2000, (int roomId, Pointf pos) -> void
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> Ship::LockdownRoom -> Begin (PvpCombat.cpp)\n")
     if (IsGuestFight() && (iShipId == 0 || iShipId == 1) && !g_replayLockdown) return;
-    if (IsHostFight() && (iShipId == 0 || iShipId == 1))
+    if (HostSide() && (iShipId == 0 || iShipId == 1))
     {
         const CustomLockdownDefinition *def = CustomDamageManager::currentWeaponDmg && CustomDamageManager::currentWeaponDmg->def
                                                   ? &CustomDamageManager::currentWeaponDmg->def->customLockdown
@@ -6622,7 +6683,7 @@ bool PvpCrewIsGuestPlayers(CrewMember *crew)
 // Crew abilities (Hyperspace): called from ActivatedPower::PreparePower.
 bool PvpInterceptPower(ActivatedPower *power)
 {
-    if (!PvpArenaFighting() || !power || !power->crew) return false;
+    if (!InFight() || !power || !power->crew) return false;
     CrewMember *c = power->crew;
     if (c->iShipId != 0 && c->iShipId != 1) return false;
     CrewMember_Extend *ex = CM_EX(c);
@@ -6631,11 +6692,11 @@ bool PvpInterceptPower(ActivatedPower *power)
     CrewIds &ids = IdsFor(c->iShipId);
     auto it = ids.idOf.find(c);
     bool known = idx >= 0 && it != ids.idOf.end();
-    if (IsHost())
+    if (HostSide())
     {
         if (!known) return false;
-        // Our own player's press waits like the guest's (see HostDefer).
-        if (c->iShipId == 0 && !g_pvpInGameLoop && !g_runningDeferred)
+        // Our own player's press waits like the guest's (see HostDefer). (Not in a watched AI fight: it is only recorded.)
+        if (IsHostFight() && c->iShipId == 0 && !g_pvpInGameLoop && !g_runningDeferred)
         {
             int crewId = it->second;
             if (HostDefer([crewId, idx]()
