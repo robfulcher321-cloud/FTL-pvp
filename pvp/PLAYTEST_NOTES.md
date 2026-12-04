@@ -226,3 +226,12 @@ Still to look at / decide: the WATCH A FIGHT bar (spectating) is not restyled (i
 our menu entries is FTL's yellow, Multiverse's own are orange; the 3-2-1 window covers the right edge of your own
 ship for those 3 s; AI ships still show FTL's "ENEMY FTL CHARGING" label (they can't jump - escape is off); the
 HANGAR menu entry (direct 1v1 / no-draft rounds) has not been seen running.
+
+### Spectating redraw - built (4c6a04e), NOT yet tested (Robert, 13:41: "yes swapped", "same sides")
+Watched player's ship on the left (as they see it), your own ship swapped out while you watch. The spectator plays
+the fight's host's messages as a third, read-only guest (PvpSpectate.cpp has the whole design). Not watchable:
+AI and ghost fights (they have no host messages to play back). Stopping mid-round: the round screen in the menu;
+your ship is back with the next shop. Build is green; the PC was offline, so it has not been run yet. Test plan:
+4 copies, two player fights, end one, its two watch the other (both sides: the host's and the guest's); switch
+with the bars and < >; check hover works and clicks / keys / right clicks do nothing; the watched fight ends ->
+next / stop; round end -> own ship back in the shop; an eliminated player watching.
