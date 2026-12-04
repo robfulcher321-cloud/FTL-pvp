@@ -520,7 +520,10 @@ bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8
     PrepareArenaSpace(world);
     g_spawnedShip = blueprint;
     g_myShip = world->playerShip->shipManager ? world->playerShip->shipManager->myBlueprint.blueprintName : std::string();
-    if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); why = "could not put up " + blueprint; return false; }
+    // (an arena opponent only while the arena is on: CombatControl::AddEnemyShip lays out the wide enemy window
+    // as the spawn happens - seen 2026-12-04: spawned while Inactive, the spectator had FTL's small enemy box)
+    g_state = ArenaState::WaitingForOpponent;
+    if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); g_state = ArenaState::Inactive; why = "could not put up " + blueprint; return false; }
     CompleteShip *enemy = world->playerShip->enemyShip;
     std::string log;
     if (enemy && enemy->shipManager && !PvpLobbyApplyLoadout(enemy->shipManager, loadout, log)) log = "its loadout could not be read - the blueprint's own ship";
