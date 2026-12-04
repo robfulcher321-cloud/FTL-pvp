@@ -235,3 +235,7 @@ your ship is back with the next shop. Build is green; the PC was offline, so it 
 4 copies, two player fights, end one, its two watch the other (both sides: the host's and the guest's); switch
 with the bars and < >; check hover works and clicks / keys / right clicks do nothing; the watched fight ends ->
 next / stop; round end -> own ship back in the shop; an eliminated player watching.
+
+- AI and ghost fights watchable too (ea806dd, Robert 14:28 "go for it"): while one is watched, the fighter's copy
+  records and sends it as a player fight's host does (recording only), plus the AI ship's blueprint + loadout every
+  2 s. Not tested yet. Test: 2 copies in an AI round; win one, watch the other.
