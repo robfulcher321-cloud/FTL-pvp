@@ -265,3 +265,40 @@ next / stop; round end -> own ship back in the shop; an eliminated player watchi
   700 px edge); a shot that is gone before it landed does its damage directly at its point.
 - To do when Robert is done play-testing: update_build (latest), 2 copies, short sudden death
   (act org settings fight_seconds=20), check the "landed a / b" note every 50 shots: equal counts.
+
+## 2026-12-06 00:18-01:14 - play session with friends (build be882a6, stable), notes only
+Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) and played all 8 rounds to
+"game over" (AI, PvP, AI, tournament, AI, PvP, AI, PvP). Nothing was changed during the session.
+
+### Robert's reports - fixes
+1. Tooltips overlap: text over the SELL button; the top draft card in the hangar sometimes covers the ship.
+2. Upgrades screen: tooltips sometimes don't show for systems.
+3. Medic heals only itself, not allies (00:36, round 2 PvP; Robert was the fight's guest). The log shows
+   Robert mind-controlling the opponent's human_medic in round 8 - check both (own medic as guest; a
+   mind-controlled medic).
+4. Cloak looked damaged on the guest's screen but the opponent still cloaked (round 4 tournament). Log on
+   Robert's copy: every "cloak on" came after "system 10 health = 1" (e.g. health 1 at 16855104, cloak on at
+   16855424) - so the host's state was consistent; suspect what the guest DRAWS (partial-repair bar / damage
+   icon / ion?) rather than the rule. Needs a look at the guest's system box.
+5. Flak stuck - aimed, not firing (round 8 PvP vs Chucky, Robert guest, SHOTGUN_CHARGE). Log: last volley
+   18179048, then ~10 WeaponCmd sends 18179129-18179800 with no volley back from the host until the fight
+   ended (18185886). Charge weapon + guest orders - check the host's side of those commands.
+
+### Robert's ideas - design (discuss before building)
+6. Crew that survive keep their skills into later rounds; clone bay skill loss as normal; crew positions
+   carry over between rounds.
+7. Maybe ships start with less hull.
+8. Shops are identical for every player (one stock seed for all) - should be random per player.
+
+### Found in the log
+9. "arena: opponent ship was not hostile - set hostile" 449 times this session (first at 16398618) -
+   something keeps turning the opponent non-hostile; the arena corrects it every frame. Find the source
+   (mind control? an MV event/script?).
+10. Round 7: Robert pressed WATCH on Chucky v AI ~9 s after his own win; 1 s later "stopped watching ...
+    (the round's fights are over); 0 messages played". Likely Chucky's fight ended at that moment - check the
+    timing and that the spectate run was torn down cleanly (it did go back to the next shop).
+11. The host's ship check lags a purchase ("spent 90, accounted 70" then ok a moment later) - harmless, but
+    the log reads like a mismatch.
+12. Worked in real play: the battery fix (volleys landed in pairs, impacts shown on both ships together);
+    a friend spectated Robert's AI fight; updater on launch ("signature OK ... the same DLL"); a whole
+    8-round game over the internet (ZeroTier) to "game over".
