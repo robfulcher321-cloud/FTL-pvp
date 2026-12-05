@@ -325,3 +325,11 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 - Test: round 1 AI - full hull (no note); round 2 PvP - "hull 50% (ship 0 15 of 30, ship 1 15 of 30)" on the
   host, guest shows 15/15 for both, HULL 15 on screen; round 3 AI - 100%; round 4 tournament - 55%.
 - Still waiting on Robert: crew who die with no clone bay - keep skills next round?
+
+## 2026-12-06 03:08 - Robert: "can we add auto fire, I seemed to not be able to do it" (build 2e614a2, 2 copies)
+- AUTOFIRE button (mouse) on the guest: host log "guest click: weapon 0/1 autofire on -> autofire=1"; with a
+  weapon aimed, the host fired it again every 11.7 s (3 volleys seen). Host's own button: on. Pressed during the
+  3-2-1: on, on both copies. V key on the guest toggles it (off again).
+- Without an aim, a charged weapon with autofire on does not fire - FTL's own rule (autofire repeats the
+  player's target; it doesn't pick one). Each round starts a new run, so autofire starts off every round.
+- Asked Robert: keep autofire on from round to round? and/or fire at a random room when nothing is aimed?
