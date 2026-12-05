@@ -324,7 +324,7 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   HULL PER ROUND (0-50, default 5) in the lobby; org protocol 5.
 - Test: round 1 AI - full hull (no note); round 2 PvP - "hull 50% (ship 0 15 of 30, ship 1 15 of 30)" on the
   host, guest shows 15/15 for both, HULL 15 on screen; round 3 AI - 100%; round 4 tournament - 55%.
-- Still waiting on Robert: crew who die with no clone bay - keep skills next round?
+- Crew skills carrying over between rounds: Robert, 03:16 - "leave skills for now". Not built.
 
 ## 2026-12-06 03:08 - Robert: "can we add auto fire, I seemed to not be able to do it" (build 2e614a2, 2 copies)
 - AUTOFIRE button (mouse) on the guest: host log "guest click: weapon 0/1 autofire on -> autofire=1"; with a
