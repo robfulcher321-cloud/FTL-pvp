@@ -302,3 +302,19 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 12. Worked in real play: the battery fix (volleys landed in pairs, impacts shown on both ships together);
     a friend spectated Robert's AI fight; updater on launch ("signature OK ... the same DLL"); a whole
     8-round game over the internet (ZeroTier) to "game over".
+
+## 2026-12-06 - fixes for the session's list (ff9b49a, tested on 2-3 copies, NOT published)
+- 1/2 tooltips: draft INFO panel moved to the hangar's Ship Victories box (screenshot: ship's top rooms clear);
+  draft list lines cut with "..."; round strip and players' stack hidden while the store / ship screens are open
+  (screenshots: BUY/SELL tabs and page arrows clear; system description box clear with 3 players).
+- 3 medic: not a bug. HEAL (button, 30 s) +50 to allies in the room on host's and guest's medic (Lua check:
+  46 -> 96, 40 -> 90). MV's medic passive heal is self-only.
+- 4 cloak: not a bug found. Guest copies host cloak health/power/lock every frame; session log: every cloak-on
+  came 0.3-0.5 s after a repair. Test: damage -> red on the guest, repair -> green.
+- 5 flak: not reproduced (aim / clear / re-aim on a guest SHOTGUN_CHARGE fires every time). Guest now logs each
+  aim/clear with weapon + charge, and once when an aimed, ready weapon gets no shot from the host for 4 s.
+- 8 shops: organised game always per player (test: pair 0 v 2 had different stocks).
+- 9 hostile spam: skip a destroyed opponent (test: opponent destroyed, 0 lines).
+- 11 purchase-check line reworded.
+- Seen while testing (old behaviour, not changed): with an odd player count the bye player fights a ghost, so the
+  round starts on the timer unless that player presses READY too.
