@@ -318,3 +318,10 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 - 11 purchase-check line reworded.
 - Seen while testing (old behaviour, not changed): with an odd player count the bye player fights a ghost, so the
   round starts on the timer unless that player presses READY too.
+
+## 2026-12-06 - hull in player fights (2e614a2, tested on 2 copies, NOT published)
+- Robert: start at 50%, +5% every round you fight a player. Host settings PVP HULL (10-100, default 50) and
+  HULL PER ROUND (0-50, default 5) in the lobby; org protocol 5.
+- Test: round 1 AI - full hull (no note); round 2 PvP - "hull 50% (ship 0 15 of 30, ship 1 15 of 30)" on the
+  host, guest shows 15/15 for both, HULL 15 on screen; round 3 AI - 100%; round 4 tournament - 55%.
+- Still waiting on Robert: crew who die with no clone bay - keep skills next round?
