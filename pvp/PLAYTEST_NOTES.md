@@ -255,3 +255,13 @@ next / stop; round end -> own ship back in the shop; an eliminated player watchi
   that taken as our own win of the new round's fight. Re-tested: no false result.
 - Not tested yet: an eliminated player watching; HANGAR from the round screen mid-round (after Esc) - what it
   does then is older behaviour, worth a look.
+
+## 2026-12-05 - sudden death: every battery shot lands (df48b8a, built, NOT yet installed or tested)
+- Seen in Robert's 2-copy watch: 39 shots at each ship, 10 hit the host's, 4 the guest's.
+- Cause (Lua trace on the test copies): shots placed 700 px back towards the planet could start past the
+  window edge (~800 px) and FTL deleted them in their first frame. Not evasion (PDSFire::CollisionCheck
+  calls DamageArea with forceHit). Every shot that started inside landed.
+- Fix: both shots of a volley start the same distance back (the shorter of the two that stays inside a
+  700 px edge); a shot that is gone before it landed does its damage directly at its point.
+- To do when Robert is done play-testing: update_build (latest), 2 copies, short sudden death
+  (act org settings fight_seconds=20), check the "landed a / b" note every 50 shots: equal counts.
