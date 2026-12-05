@@ -460,6 +460,10 @@ namespace
     void HostNewRound(uint32_t round)
     {
         g_set.round = round;
+        // The organised game: always a stock of its own for each player (Robert, 2026-12-06: "our shops are
+        // identical, it should be random between us"; the friends' configs say shop_stock=shared from the old
+        // example, so the setting only counts for a 1v1 lobby game).
+        if (OrgMode()) g_set.stockMode = 1;
         uint32_t base = g_cfg.shopSeed ? (uint32_t)g_cfg.shopSeed : (uint32_t)(pvp::NowMs() * 2654435761u) ^ (uint32_t)std::rand();
         g_set.seed = base + round * 7919u;
         for (int id = 0; id < MAX_PLAYERS; ++id)
@@ -1643,7 +1647,9 @@ bool PvpLobbyHandle(const std::vector<uint8_t> &frame, int from)
                 if (p.hasNow && me.hasNow && p.now.Key() == me.now.Key() && p.round == me.round)
                 {
                     if (me.audit != p.audit || me.auditWhy != p.auditWhy)
-                        Note("guest: the host " + std::string(p.audit == 1 ? "checked our ship: ok (spent " + std::to_string(p.spent) + ", accounted " + std::to_string(p.accounted) + ")" : (p.audit == 2 ? "REFUSED our ship: " + p.auditWhy : "has no verdict yet")));
+                        Note("guest: the host " + std::string(p.audit == 1 ? "checked our ship: ok (spent " + std::to_string(p.spent) + " scrap" +
+                             (p.spent > p.accounted ? "; " + std::to_string(p.accounted) + " of it on what the host has seen so far - the rest comes with the next update)" : ", all of it accounted for)")
+                             : (p.audit == 2 ? "REFUSED our ship: " + p.auditWhy : "has no verdict yet")));
                     me.audit = p.audit; me.auditWhy = p.auditWhy; me.spent = p.spent; me.accounted = p.accounted;
                     if (p.audit == 2 && g_ready) { g_ready = false; me.ready = false; Say("The host refused this ship: " + p.auditWhy); }
                 }

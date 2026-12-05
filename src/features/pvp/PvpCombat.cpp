@@ -5557,6 +5557,33 @@ void PvpCombatTick()
     }
 }
 
+namespace
+{
+    // Guest: one of our weapons aimed and ready for a while with no shot from the host - logged once, with what
+    // our copy shows (Robert, 2026-12-06: "my flak got stuck targeting but not firing" - the guest's log had no way
+    // to say which weapon, its charge, or whether the target was cloaked).
+    void GuestWatchAimed(ProjectileFactory *pf)
+    {
+        struct Watch { uint64_t since = 0; bool logged = false; };
+        static std::map<ProjectileFactory*, Watch> watch;
+        Watch &w = watch[pf];
+        bool charged = pf->blueprint && pf->blueprint->chargeLevels > 1 ? (pf->chargeLevel > 0 && pf->chargeLevel >= std::max(1, pf->goalChargeLevel))
+                                                                         : pf->cooldown.first >= pf->cooldown.second;
+        bool ready = pf->powered && !pf->targets.empty() && charged;
+        if (!ready) { w.since = 0; w.logged = false; return; }
+        uint64_t now = pvp::NowMs();
+        if (!w.since) { w.since = now; return; }
+        if (w.logged || now - w.since < 4000) return;
+        w.logged = true;
+        int idx = WeaponIndex(G_->GetShipManager(0), pf);
+        bool cloaked = pf->cloakingSystem && pf->cloakingSystem->bTurnedOn;
+        char b[260];
+        snprintf(b, sizeof(b), "guest: our weapon %d (%s) has been aimed and ready for 4 s and the host hasn't fired it: charge %d of goal %d, cooldown %.1f/%.1f, autofire %d, target cloaked %d",
+                 idx, pf->blueprint ? pf->blueprint->name.c_str() : "?", pf->chargeLevel, pf->goalChargeLevel, pf->cooldown.first, pf->cooldown.second, pf->autoFiring ? 1 : 0, cloaked ? 1 : 0);
+        Net().Note(b);
+    }
+}
+
 // ============================================================ hooks: weapons and projectiles
 
 // Host: a weapon that just queued projectiles started a volley.
@@ -5574,6 +5601,7 @@ HOOK_METHOD(ProjectileFactory, Update, () -> void)
     // update takes FTL's "no ammunition" branch (0x40cd15) and never fires.
     if (!HostSide() && blueprint && iAmmo < blueprint->missiles && IsArmed(this)) iAmmo = blueprint->missiles;
     super();
+    if (IsGuestFight() && iShipId == 0) GuestWatchAimed(this);
     if (queuedProjectiles.size() <= before) return;
     if (HostSide())
     {
@@ -5627,6 +5655,7 @@ HOOK_METHOD(ProjectileFactory, Fire, (std::vector<Pointf> &points, int target) -
     w.U8((uint8_t)idx).U8((uint8_t)target);
     WritePoints(w, targetShip, points);
     GuestSendCmd(w.Data());
+    Net().Note("guest: aimed our weapon " + std::to_string(idx) + " (" + (blueprint ? blueprint->name : std::string("?")) + ", charge " + std::to_string(chargeLevel) + ") at ship " + std::to_string(target) + " - sent to the host");
 }
 
 HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
@@ -5645,6 +5674,7 @@ HOOK_METHOD(ProjectileFactory, ClearAiming, () -> void)
     pvp::Writer w(MsgType::WeaponCmd);
     w.U8((uint8_t)idx).U8(1).U8(0);
     GuestSendCmd(w.Data());
+    Net().Note("guest: cleared the aim of our weapon " + std::to_string(idx) + " - sent to the host");
 }
 
 // The same for PDS shots (0.9.4): PDSFire has its own CollisionCheck

@@ -857,6 +857,14 @@ namespace
     const int F_SMALL = pvpui::F_SMALL, F_TEXT = pvpui::F_TEXT, F_HEAD = pvpui::F_HEAD, F_BIG = pvpui::F_BIG;
 
     void Text(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::Print(size, x, y, t, c); }
+    // `t` cut to `width` pixels with "..." (a line that would run into the next column).
+    std::string Fit(int size, const std::string &t, int width)
+    {
+        if (freetype::easy_measureWidth(size, t) <= width) return t;
+        std::string s = t;
+        while (!s.empty() && freetype::easy_measureWidth(size, s + "...") > width) s.pop_back();
+        return s + "...";
+    }
     void TextCentre(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::PrintCentre(size, x, y, t, c); }
     void TextRight(int size, int x, int y, const std::string &t, GL_Color c) { pvpui::PrintRight(size, x, y, t, c); }
     // A button (FTL's TextButton look, lit under the mouse, pressed in on a click): drawn now, remembered for the
@@ -1169,7 +1177,7 @@ namespace
             std::string offered;
             for (size_t k = 0; k < p.offers.size(); ++k)
                 offered += (k ? ",  " : "") + p.offers[k].name + " (" + std::to_string(pvp::OrgDraftScrap(st.set.scrap, p.offers[k].value, st.set.draftReference, st.set.scrapFloor)) + " scrap)";
-            Text(F_SMALL, x + 222, ry + 2, offered, C_DIM);
+            Text(F_SMALL, x + 222, ry + 2, Fit(F_SMALL, offered, 640), C_DIM); // ("choosing..." at +880 was drawn over a long list: 2026-12-06)
             Text(F_TEXT, x + 880, ry, p.pick >= 0 ? "took " + p.offers[p.pick].name + ", " + std::to_string(p.scrap) + " scrap" : "choosing...", p.pick >= 0 ? C_GOOD : C_DIM);
         }
         UiButton(x + w - 176, y + h - 54, 156, 36, g_org.IsHost() ? "CLOSE GAME" : "LEAVE", A_LEAVE);
@@ -1186,15 +1194,17 @@ namespace
         const OrgPlayer &me = g_org.Me();
         const pvp::OrgOffer &o = me.offers[g_preview];
         int scrap = pvp::OrgDraftScrap(st.set.scrap, o.value, st.set.draftReference, st.set.scrapFloor);
-        // Along the top, between the ship's name and the difficulty buttons: the right-hand column is where the
-        // hangar puts its info box for whatever the mouse is on (a panel there covered half of it: build daf18ae).
-        // (A plate, not a window frame: FTL's frame with its glow is too tall for this gap.)
-        int x = 452, y = 4, w = 512, h = 58;
+        // Bottom left, over the hangar's "Ship Victories" box (no use in a draft). It was along the top, between the
+        // ship's name and the difficulty buttons, and covered the top rooms of a tall ship (Robert, 2026-12-06; seen on
+        // the Geniocracy Management Cruiser) and cut a long ship name off under BACK. The right-hand column is where
+        // the hangar puts its info box for whatever the mouse is on (a panel there covered half of it: build daf18ae).
+        int x = 10, y = 362, w = 276, h = 118;
         pvpui::Plate(x, y, w, h, C_TEXT);
-        Text(F_TEXT, x + 12, y + 10, "DRAFT " + std::to_string(g_preview + 1) + "/" + std::to_string(me.offers.size()) + ": " + o.name, C_TEXT);
-        Text(F_SMALL, x + 12, y + 35, "value " + std::to_string(o.value) + " -> start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
-        UiButton(x + w - 232, y + 8, 106, 42, "BACK", A_INFO_BACK);
-        if (me.pick < 0) UiButton(x + w - 120, y + 8, 112, 42, "TAKE SHIP", A_PICK, g_preview);
+        Text(F_TEXT, x + 12, y + 8, "DRAFT " + std::to_string(g_preview + 1) + " of " + std::to_string(me.offers.size()), C_TEXT);
+        Text(F_SMALL, x + 12, y + 32, Fit(F_SMALL, o.name, w - 24), C_TEXT);
+        Text(F_SMALL, x + 12, y + 50, "value " + std::to_string(o.value) + " -> start with " + std::to_string(scrap) + " scrap", scrap >= st.set.scrap ? C_GOOD : C_TEXT);
+        UiButton(x + 10, y + h - 50, 100, 40, "BACK", A_INFO_BACK);
+        if (me.pick < 0) UiButton(x + 118, y + h - 50, w - 128, 40, "TAKE SHIP", A_PICK, g_preview);
     }
 
     void EndPreview(bool closeHangar)
@@ -1455,6 +1465,11 @@ namespace
                 if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
             std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP   " + Clock(st.round.msLeft) +
                             "   -   ready " + std::to_string(ready) + " of " + std::to_string(all) + " (all ready: it starts now)";
+            // Not over the store or the ship's screens: the strip sat on their tabs (BUY / SELL, the page arrows;
+            // Robert, 2026-12-06). The shop panel on the left has the round and the time meanwhile.
+            WorldManager *world = G_->GetWorld();
+            CommandGui *gui = world ? world->commandGui : nullptr;
+            if (gui && (gui->storeScreens.bOpen || gui->shipScreens.bOpen)) return;
             Strip(x, y, w, t);
             return;
         }
@@ -1635,6 +1650,10 @@ namespace
         if (y + h > 588) y = std::max(120, 588 - h);
         // In the shop the left is the shop panel's: the stack goes to the right edge (the store window is in the middle).
         if (PvpLobbyShopping()) { x = 1280 - W - 10; y = 104; }
+        // Not while the store or the ship's screens are open: at the right edge from y 104, with 3 players or more
+        // it lay over FTL's box describing the system under the mouse (from y 170) - "tooltips sometimes don't show
+        // for systems in upgrades" (Robert, 2026-12-06, a 4-player game).
+        if (PvpLobbyShopping() && (app->gui->storeScreens.bOpen || app->gui->shipScreens.bOpen)) return;
         pvpui::Plate(x - 4, y, W + 8, h, GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 1.f));
         // (watching another fight: that fight's two are marked - the watched player as "you", the other in red)
         int me = PvpSpectateWatching() ? PvpSpectateTarget() : g_org.MyId(), opp = st.OpponentOf(me);
@@ -1770,6 +1789,7 @@ bool PvpOrgMouseDown(int x, int y)
         CApp *app = App();
         const Globals::Rect &r = app->menu.shipBuilder.startButton.hitbox;
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) { Say("START is off while you look at a draft ship: TAKE SHIP or BACK."); return true; }
+        if (x >= 10 && x < 286 && y >= 362 && y < 480) return true; // (our panel: the Ship Victories box under it gets nothing)
     }
     return modal; // (a screen of ours covers the menu: FTL's buttons under it get nothing)
 }

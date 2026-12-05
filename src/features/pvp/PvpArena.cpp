@@ -430,7 +430,10 @@ void PvpArenaTick()
         // Always a fight: FTL shows a neutral ship without rooms and refuses
         // teleporting / mind control onto it (seen 2026-12-02, flagship vs Engi).
         CompleteShip *enemy = world->playerShip->enemyShip;
-        if (enemy && enemy->shipManager && !enemy->shipManager->_targetable.hostile)
+        // (Not once its hull is gone: FTL turns a destroyed ship non-hostile ~3 s into its explosion, and turning
+        // it back every frame only filled the log - 449 lines in the 2026-12-06 session, all after hull 0.)
+        if (enemy && enemy->shipManager && !enemy->shipManager->_targetable.hostile && !enemy->shipManager->bDestroyed &&
+            enemy->shipManager->ship.hullIntegrity.first > 0)
         {
             enemy->shipManager->_targetable.hostile = true;
             PvpGetSession().Note("arena: opponent ship was not hostile - set hostile");

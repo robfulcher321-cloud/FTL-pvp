@@ -64,7 +64,7 @@ struct Config
     std::string playerName;         // name=: shown over this player's ship on both screens (it can be changed in the lobby)
     bool lobby = true;              // host: lobby=0 starts the fight as soon as both have started a run (no scrap, no shop, no Ready)
     int startScrap = 150;           // host: scrap= the starting scrap for both players (it can be changed in the lobby)
-    bool shopPerPlayer = false;     // host: shop_stock=shared (default: the same random stock for both) | per_player (each player a stock of their own)
+    bool shopPerPlayer = true;      // host: shop_stock=per_player (default since 2026-12-06, Robert: "our shops are identical, it should be random between us") | shared (the same random stock for both)
     int shopWeapons = 12, shopDrones = 6, shopAugments = 6, shopCrew = 6; // host: how many of each the shop stocks (shop_weapons= ...)
     int shopItems = 12;                                                     // host, organised games: how many items (weapons, drones, augments, crew) a shop offers (shop_items=)
     int shopMissiles = 15, shopDroneParts = 15;                             // host: how many missiles / drone parts can be bought (shop_missiles=, shop_drone_parts=)

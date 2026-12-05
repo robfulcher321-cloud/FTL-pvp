@@ -107,7 +107,9 @@ scrap=150
 # shared = both players get the same random stock (weapons, drones, augments,
 # crew; every system the ship can take is always on sale).
 # per_player = each player gets a random stock of their own.
-shop_stock=shared
+# (A 1v1 lobby game only: in the organised game every player always has a
+# stock of their own.)
+shop_stock=per_player
 # How much the shop stocks. Three items make one section, two sections a page.
 shop_weapons=12
 shop_drones=6
