@@ -333,3 +333,9 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 - Without an aim, a charged weapon with autofire on does not fire - FTL's own rule (autofire repeats the
   player's target; it doesn't pick one). Each round starts a new run, so autofire starts off every round.
 - Asked Robert: keep autofire on from round to round? and/or fire at a random room when nothing is aimed?
+
+## NEXT (Robert, 2026-12-06 03:35: "make sure it's saved, we'll do it tomorrow")
+- Publish to stable: the code of 2e614a2 (no source change since; installed on Robert's PC), run
+  "2 - Sign and publish stable release.bat" on his PC, then check the release's signature and DLL in the cloud.
+- Org protocol 5: everyone on the new version (the updater offers it at launch).
+- Open: autofire - stay on between rounds (A) and/or fire at a random room with nothing aimed (B)?
