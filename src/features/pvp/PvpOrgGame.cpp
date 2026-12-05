@@ -31,6 +31,7 @@
 #include "Global.h"
 #include "Colors.h"
 #include "CustomShipSelect.h"
+#include "CustomDamage.h"
 #include "features/pvp/PvpGame.h"
 #include "features/pvp/PvpUi.h"
 #include "CustomColors.h"
@@ -549,8 +550,16 @@ namespace
     // down. Counted in fight time (an AI fight's pause stops it). In a player fight the fight's host fires; the
     // shots reach the guest like any projectile no weapon fired (PvpCombat.cpp EV_SPAWN). The stomp counts the
     // battery's damage like any other: it is part of the fight.
-    struct FightClock { uint64_t key = 0, lastTick = 0; double secs = 0.0, next[2] = { 0.0, 0.0 }; int shots = 0; };
+    struct FightClock { uint64_t key = 0, lastTick = 0; double secs = 0.0, next = 0.0; int shots = 0, landed[2] = { 0, 0 }, direct[2] = { 0, 0 }; };
     FightClock g_clock;
+    // Every battery shot hits (Robert, 2026-12-05: "make it hit guaranteed"). Seen 2026-12-05: 39 shots at each
+    // ship, 10 hit one and 4 the other. Not evasion (a battery shot's CollisionCheck calls DamageArea with forceHit):
+    // a shot that starts beyond the edge of its ship's window (about 800 px out) is deleted by FTL in its first frame,
+    // and with the planet towards a corner most of them started there. Now the shots start inside the window, both
+    // of a volley the same distance from where they land; and a shot that is gone before it got there (anything
+    // else that removes it) does its damage anyway, directly at its target point.
+    struct BatteryShot { Projectile *p; int selfId; int ship; Pointf to; Damage dmg; bool passed; };
+    std::vector<BatteryShot> g_battery;
     uint64_t FightKey()
     {
         const OrgState &st = g_org.State();
@@ -559,22 +568,40 @@ namespace
     int SuddenDeathStart() { return std::max(10, (int)g_org.State().set.fightSeconds); }
     // 0 before sudden death, then 1, 2, 3 ... (each a minute; the battery's rate doubles with each).
     int SuddenDeathLevel() { return g_clock.secs < SuddenDeathStart() ? 0 : 1 + (int)((g_clock.secs - SuddenDeathStart()) / 60.0); }
-    void FireBattery(int ship)
+    Point BatteryPlanet()
+    {
+        WorldManager *world = G_->GetWorld();
+        if (!world) return Point(0, 0);
+        SpaceManager &sm = world->space;
+        // From the planet, as FTL's own battery (SpaceManager::UpdatePDS).
+        return Point(sm.currentPlanet.x + sm.currentPlanet.w / 2 - sm.shipPosition.x, sm.currentPlanet.y + sm.currentPlanet.h / 2 - sm.shipPosition.y);
+    }
+    // How far back towards the planet a shot at `to` can start and still be inside its ship's window.
+    float BatteryRoom(Pointf to, Point planet)
+    {
+        const float EDGE = 700.f; // (FTL deletes a projectile at about 800 px out)
+        float dx = (float)planet.x - to.x, dy = (float)planet.y - to.y, len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1.f) { dx = 0.f; dy = -1.f; len = 1.f; }
+        dx /= len; dy /= len;
+        float room = 700.f;
+        if (dx > 0.001f) room = std::min(room, (EDGE - to.x) / dx);
+        if (dx < -0.001f) room = std::min(room, (-EDGE - to.x) / dx);
+        if (dy > 0.001f) room = std::min(room, (EDGE - to.y) / dy);
+        if (dy < -0.001f) room = std::min(room, (-EDGE - to.y) / dy);
+        return std::max(60.f, room);
+    }
+    void FireBattery(int ship, Pointf to, float flight, Point planet)
     {
         WorldManager *world = G_->GetWorld();
         ShipManager *t = G_->GetShipManager(ship);
         WeaponBlueprint *bp = G_->GetBlueprints()->GetWeaponBlueprint("PDS_SHOT");
         if (!world || !t || t->bDestroyed || !bp) return;
         SpaceManager &sm = world->space;
-        // From the planet, as FTL's own battery (SpaceManager::UpdatePDS).
-        Point planet(sm.currentPlanet.x + sm.currentPlanet.w / 2 - sm.shipPosition.x, sm.currentPlanet.y + sm.currentPlanet.h / 2 - sm.shipPosition.y);
-        // Where it lands stays random; how far it flies doesn't: every shot starts the same distance from where it
-        // lands, in the planet's direction, so both ships are hit at the same moment (Robert, 2026-12-04).
-        Pointf to = t->GetRandomRoomCenter();
+        // Where it lands stays random; how far it flies doesn't: both shots of a volley start the same distance
+        // from where they land, in the planet's direction, so both ships are hit at the same moment (Robert, 2026-12-04).
         float dx = (float)planet.x - to.x, dy = (float)planet.y - to.y, len = std::sqrt(dx * dx + dy * dy);
         if (len < 1.f) { dx = 0.f; dy = -1.f; len = 1.f; }
-        const float FLIGHT = 700.f;
-        Point from((int)(to.x + dx / len * FLIGHT), (int)(to.y + dy / len * FLIGHT));
+        Point from((int)(to.x + dx / len * flight), (int)(to.y + dy / len * flight));
         PDSFire *p = sm.CreatePDSFire(bp, from, to, ship, true);
         if (p)
         {
@@ -586,26 +613,81 @@ namespace
             p->position = Pointf((float)from.x, (float)from.y);
             p->last_position = p->position;
             p->startPoint = p->position;
+            BatteryShot b;
+            b.p = p; b.selfId = p->selfId; b.ship = ship; b.to = to; b.dmg = p->damage; b.passed = false;
+            g_battery.push_back(b);
         }
-        if (++g_clock.shots == 1 || g_clock.shots % 50 == 0) Note("org: sudden death - the battery fires at both ships (" + std::to_string(g_clock.shots) + " shots so far, level " + std::to_string(SuddenDeathLevel()) + ")");
+        else
+        {
+            // (no projectile: the damage all the same)
+            ++g_clock.direct[ship & 1];
+            t->DamageArea(to, bp->damage, true);
+        }
+        if (++g_clock.shots == 1 || g_clock.shots % 50 == 0)
+            Note("org: sudden death - the battery fires at both ships (" + std::to_string(g_clock.shots) + " shots so far, level " + std::to_string(SuddenDeathLevel()) +
+                 "; landed " + std::to_string(g_clock.landed[0]) + " / " + std::to_string(g_clock.landed[1]) + ", of them done directly " +
+                 std::to_string(g_clock.direct[0]) + " / " + std::to_string(g_clock.direct[1]) + ")");
+    }
+    // Every frame: a battery shot either reaches its point (FTL's own hit) or, if it is gone before that, its
+    // damage is done here.
+    void TrackBattery()
+    {
+        if (g_battery.empty()) return;
+        WorldManager *world = G_->GetWorld();
+        const std::vector<Projectile*> *live = world ? &world->space.projectiles : nullptr;
+        for (size_t i = 0; i < g_battery.size();)
+        {
+            BatteryShot &b = g_battery[i];
+            Projectile *p = nullptr;
+            if (live)
+                for (Projectile *q : *live)
+                    if (q == b.p && q->selfId == b.selfId) { p = q; break; }
+            if (p)
+            {
+                if (!b.passed && static_cast<PDSFire*>(p)->PDSFire::passedTarget) { b.passed = true; ++g_clock.landed[b.ship & 1]; }
+                if (!b.passed) { ++i; continue; }
+            }
+            else if (!b.passed)
+            {
+                ShipManager *t = G_->GetShipManager(b.ship);
+                if (t && !t->bDestroyed)
+                {
+                    ++g_clock.landed[b.ship & 1];
+                    ++g_clock.direct[b.ship & 1];
+                    Projectile *was = CustomDamageManager::currentProjectile;
+                    CustomDamageManager::currentProjectile = nullptr;
+                    bool hit = t->DamageArea(b.to, b.dmg, true);
+                    CustomDamageManager::currentProjectile = was;
+                    Note("org: sudden death - a battery shot at ship " + std::to_string(b.ship) + " was gone before it landed: its damage done directly (" + (hit ? "hit" : "no room there") + ")");
+                }
+            }
+            g_battery.erase(g_battery.begin() + i);
+        }
     }
     void TickSuddenDeath(bool fires)
     {
         uint64_t now = pvp::NowMs();
-        if (g_clock.key != FightKey()) { g_clock = FightClock(); g_clock.key = FightKey(); g_clock.lastTick = now; }
+        if (g_clock.key != FightKey()) { g_clock = FightClock(); g_clock.key = FightKey(); g_clock.lastTick = now; g_battery.clear(); }
         double dt = std::min(0.25, (now - g_clock.lastTick) / 1000.0);
         g_clock.lastTick = now;
         CApp *app = App();
         bool paused = app && app->gui && app->gui->IsPaused();
         if (!paused) g_clock.secs += dt;
+        if (fires) TrackBattery();
         int level = SuddenDeathLevel();
         if (!fires || level == 0 || paused) return;
         double every = std::max(0.25, 8.0 / (double)(1 << std::min(level - 1, 5)));
-        for (int s = 0; s < 2; ++s)
-        {
-            if (g_clock.next[s] <= 0.0) g_clock.next[s] = g_clock.secs; // (both ships together, the same shot)
-            if (g_clock.secs >= g_clock.next[s]) { FireBattery(s); g_clock.next[s] = g_clock.secs + every; }
-        }
+        if (g_clock.next <= 0.0) g_clock.next = g_clock.secs;
+        if (g_clock.secs < g_clock.next) return;
+        g_clock.next = g_clock.secs + every;
+        // One volley: a shot at each ship, both from the same distance (the shorter of the two that fit).
+        ShipManager *s0 = G_->GetShipManager(0), *s1 = G_->GetShipManager(1);
+        if (!s0 || !s1) return;
+        Point planet = BatteryPlanet();
+        Pointf to0 = s0->GetRandomRoomCenter(), to1 = s1->GetRandomRoomCenter();
+        float flight = std::min(BatteryRoom(to0, planet), BatteryRoom(to1, planet));
+        FireBattery(0, to0, flight, planet);
+        FireBattery(1, to1, flight, planet);
     }
     bool FightClockOn() { return g_clock.key == FightKey() && g_clock.key != 0 && (PvpArenaFighting() || PvpArenaAiFighting()) && !PvpSpectateArena(); }
 
