@@ -24,6 +24,7 @@ void PvpOrgStop();                               // CApp::OnExit
 bool PvpOrgShipColour(int localShip, float &r, float &g, float &b);
 // Spectating (PvpSpectate.cpp): a run with that ship (a step a frame: 0 going on, 1 done, -1 failed); out to the menu.
 int PvpOrgRunWithShip(const std::string &ship, bool restart);
+int PvpOrgFightHullPercent();       // the hull this round's fights have, % of each ship's own (Robert, 2026-12-06)
 void PvpOrgLeaveRunToMenu();
 
 // Test interface (PvpTestApi.cpp).

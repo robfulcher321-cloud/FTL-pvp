@@ -73,7 +73,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
 {
     w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
     w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
-    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.winner);
+    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.set.hullStart).U8(s.set.hullStep).U8(s.winner);
     w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8(s.round.fighting ? 1 : 0).U8(s.round.aiLevel).U8(s.round.current).U8(s.round.betting ? 1 : 0).U8((uint8_t)s.round.pairings.size());
     for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0).U8(p.ghost).U8(p.ghostStands ? 1 : 0).U16(p.stomp);
     uint8_t mask = 0;
@@ -100,7 +100,7 @@ bool OrgReadState(Reader &r, OrgState &s)
     s = OrgState();
     s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
     s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.draftReference = r.I32(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
-    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.winner = r.U8();
+    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.set.hullStart = r.U8(); s.set.hullStep = r.U8(); s.winner = r.U8();
     s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32(); s.round.fighting = r.U8() != 0; s.round.aiLevel = r.U8(); s.round.current = r.U8(); s.round.betting = r.U8() != 0;
     int n = r.U8();
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
@@ -195,6 +195,19 @@ int32_t OrgDraftReference(const std::vector<OrgOffer> &pool)
     std::sort(v.begin(), v.end());
     size_t n = v.size();
     return n % 2 ? v[n / 2] : (int32_t)(((long long)v[n / 2 - 1] + v[n / 2] + 1) / 2);
+}
+
+int OrgFightHullPercent(uint32_t round, const OrgSettings &set)
+{
+    OrgRoundKind k = OrgKindOfRound(round, set);
+    if (k != OrgRoundKind::PvP && k != OrgRoundKind::Tournament) return 100;
+    int before = 0;
+    for (uint32_t r = 1; r < round; ++r)
+    {
+        OrgRoundKind kr = OrgKindOfRound(r, set);
+        if (kr == OrgRoundKind::PvP || kr == OrgRoundKind::Tournament) ++before;
+    }
+    return std::max(1, std::min(100, (int)set.hullStart + (int)set.hullStep * before));
 }
 
 OrgRoundKind OrgKindOfRound(uint32_t round, const OrgSettings &set)
@@ -1522,13 +1535,17 @@ bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
     s.fightSeconds = (uint16_t)std::max(10, std::min(1800, (int)s.fightSeconds));
     s.metaHp = std::max(1, std::min(1000, s.metaHp));
     s.betSeconds = (uint16_t)std::max(3, std::min(120, (int)s.betSeconds));
+    s.hullStart = (uint8_t)std::max(10, std::min(100, (int)s.hullStart));
+    s.hullStep = (uint8_t)std::max(0, std::min(50, (int)s.hullStep));
     if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds &&
-        s.rerollCost == o.rerollCost && s.fightSeconds == o.fightSeconds && s.tournamentEvery == o.tournamentEvery && s.incomeBase == o.incomeBase && s.incomeWin == o.incomeWin && s.betSeconds == o.betSeconds) return true;
+        s.rerollCost == o.rerollCost && s.fightSeconds == o.fightSeconds && s.tournamentEvery == o.tournamentEvery && s.incomeBase == o.incomeBase && s.incomeWin == o.incomeWin && s.betSeconds == o.betSeconds &&
+        s.hullStart == o.hullStart && s.hullStep == o.hullStep) return true;
     state.set = s;
     // What everybody said READY to has changed.
     for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
     Log("settings: " + std::to_string(s.slots) + " slots, " + std::to_string(s.rounds) + " rounds, starting scrap " + std::to_string(s.scrap) + " (floor " + std::to_string(s.scrapFloor) + "), draft of " + std::to_string(s.draft) +
-        ", meta HP " + std::to_string(s.metaHp) + ", shop " + std::to_string(s.shopSeconds) + " s, fight limit " + std::to_string(s.fightSeconds) + " s, tournament every " + std::to_string(s.tournamentEvery));
+        ", meta HP " + std::to_string(s.metaHp) + ", shop " + std::to_string(s.shopSeconds) + " s, fight limit " + std::to_string(s.fightSeconds) + " s, tournament every " + std::to_string(s.tournamentEvery) +
+        ", hull in player fights " + std::to_string(s.hullStart) + "% +" + std::to_string(s.hullStep) + "% a round");
     Changed();
     return true;
 }

@@ -567,9 +567,26 @@ static void BeginFight(const char *what)
         for (ArtillerySystem *a : sm->artillerySystems)
             if (a && a->projectileFactory) { a->projectileFactory->cooldown.first = 0.f; a->projectileFactory->chargeLevel = 0; ++emptied; }
     }
+    // Hull in a round of player fights (and its ghost fights): a share of each ship's own that grows round by round
+    // (Robert, 2026-12-06). From the blueprint's hull, so a tournament's second fight isn't cut twice. Both copies do
+    // it; the host's figures are the ones the frames carry.
+    int pct = PvpOrgFightHullPercent();
+    std::string hullNote;
+    if (pct < 100)
+        for (int s = 0; s < 2; ++s)
+        {
+            ShipManager *sm = G_->GetShipManager(s);
+            if (!sm) continue;
+            int full = std::max(sm->myBlueprint.health, 1);
+            int hull = std::max(1, (int)std::lround(full * pct / 100.0));
+            sm->ship.hullIntegrity.second = hull;
+            sm->ship.hullIntegrity.first = hull;
+            hullNote += (hullNote.empty() ? "" : ", ") + std::string("ship ") + std::to_string(s) + " " + std::to_string(hull) + " of " + std::to_string(full);
+        }
     g_countdownFrom = pvp::NowMs();
     ++g_fightNo;
-    PvpGetSession().Note(std::string("arena: ") + what + " - " + std::to_string(emptied) + " weapon(s) emptied, 3-2-1 countdown (time stopped)");
+    PvpGetSession().Note(std::string("arena: ") + what + " - " + std::to_string(emptied) + " weapon(s) emptied, 3-2-1 countdown (time stopped)" +
+                         (pct < 100 ? "; hull " + std::to_string(pct) + "% (" + hullNote + ")" : std::string()));
 }
 
 unsigned PvpArenaFightNo() { return g_fightNo; }

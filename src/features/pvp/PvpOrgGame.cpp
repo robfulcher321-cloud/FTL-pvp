@@ -840,7 +840,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR, A_HULL_START, A_HULL_STEP };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
 
@@ -1055,6 +1055,8 @@ namespace
         row(4, "META HP", std::to_string(st.set.metaHp));
         row(5, "SHOP TIME", std::to_string(st.set.shopSeconds) + " s");
         row(6, "SUDDEN DEATH", std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min"); // ("after 5 min" ran into the buttons)
+        row(7, "PVP HULL", std::to_string((int)st.set.hullStart) + "%");
+        row(8, "HULL PER ROUND", "+" + std::to_string((int)st.set.hullStep) + "%");
         if (host && !results)
         {
             UiButton(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); UiButton(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
@@ -1065,8 +1067,10 @@ namespace
             UiButton(cx + 162, sy + 164, 36, 26, "-10", A_META, -10); UiButton(cx + 276, sy + 164, 36, 26, "+10", A_META, 10);
             UiButton(cx + 162, sy + 200, 36, 26, "-10", A_SHOPTIME, -10); UiButton(cx + 276, sy + 200, 36, 26, "+10", A_SHOPTIME, 10);
             UiButton(cx + 162, sy + 236, 36, 26, "-1", A_SUDDEN, -60); UiButton(cx + 276, sy + 236, 36, 26, "+1", A_SUDDEN, 60);
+            UiButton(cx + 162, sy + 272, 36, 26, "-10", A_HULL_START, -10); UiButton(cx + 276, sy + 272, 36, 26, "+10", A_HULL_START, 10);
+            UiButton(cx + 162, sy + 308, 36, 26, "-5", A_HULL_STEP, -5); UiButton(cx + 276, sy + 308, 36, 26, "+5", A_HULL_STEP, 5);
         }
-        pvpui::PrintWrapped(F_SMALL, cx, sy + 278, 350,
+        pvpui::PrintWrapped(F_SMALL, cx, sy + 350, 350,
                             st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
                                          : "No draft: everybody picks any ship in the hangar and starts with the same scrap.", C_DIM);
 
@@ -1535,9 +1539,11 @@ namespace
         }
         case A_LEAVE: DoLeave(g_org.IsHost() ? "the host closed the game" : "left"); g_joinOpen = false; StopList(); return true;
         case A_KICK: if (!g_org.Kick(arg, "")) { err = "nobody to kick in that slot"; return false; } return true;
-        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT: case A_META: case A_SHOPTIME: case A_SUDDEN:
+        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT: case A_META: case A_SHOPTIME: case A_SUDDEN: case A_HULL_START: case A_HULL_STEP:
         {
             pvp::OrgSettings s = st.set;
+            if (act == A_HULL_START) s.hullStart = (uint8_t)std::max(10, std::min(100, (int)s.hullStart + arg));
+            if (act == A_HULL_STEP) s.hullStep = (uint8_t)std::max(0, std::min(50, (int)s.hullStep + arg));
             if (act == A_META) s.metaHp = std::max(10, std::min(1000, s.metaHp + arg));
             if (act == A_SHOPTIME) s.shopSeconds = (uint16_t)std::max(10, std::min(600, (int)s.shopSeconds + arg));
             if (act == A_SUDDEN) s.fightSeconds = (uint16_t)std::max(60, std::min(1800, (int)s.fightSeconds + arg));
@@ -1823,6 +1829,15 @@ bool PvpOrgKeyDown(int key, bool shift)
 }
 
 int PvpOrgRunWithShip(const std::string &ship, bool restart) { return RunWithShip(ship, restart); }
+
+// The hull this round's fights have, in % of each ship's own (100 outside a round of player fights).
+int PvpOrgFightHullPercent()
+{
+    if (!g_org.InGame()) return 100;
+    const OrgState &st = g_org.State();
+    if (st.phase != OrgPhase::Playing || st.round.number == 0) return 100;
+    return pvp::OrgFightHullPercent(st.round.number, st.set);
+}
 void PvpOrgLeaveRunToMenu() { LeaveRunToMenu(); }
 
 bool PvpOrgShipColour(int localShip, float &r, float &g, float &b)
@@ -2086,6 +2101,7 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("settings").Obj();
         j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft).K("draft_reference").I(st.set.draftReference);
         j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
+        j.K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
         j.K("fight_seconds").I(st.set.fightSeconds).K("tournament_every").I(st.set.tournamentEvery).K("income_base").I(st.set.incomeBase).K("income_win").I(st.set.incomeWin);
         j.EndObj();
         j.K("winner").I(st.winner == pvp::ORG_NOBODY ? -1 : (int)st.winner);
@@ -2155,9 +2171,11 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (err.empty() && req.Has("scrap")) DoAct(A_SCRAP, req.IntOr("scrap", s.scrap) - s.scrap, err);
         if (err.empty() && req.Has("draft") && (req.IntOr("draft", 3) != 0) != (s.draft != 0)) DoAct(A_DRAFT, 0, err);
         // (no buttons for these yet: the test interface sets them directly)
-        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every")))
+        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step")))
         {
             pvp::OrgSettings n = g_org.State().set;
+            n.hullStart = (uint8_t)std::max(10, std::min(100, req.IntOr("hull_start", n.hullStart)));
+            n.hullStep = (uint8_t)std::max(0, std::min(50, req.IntOr("hull_step", n.hullStep)));
             n.shopSeconds = (uint16_t)std::max(3, std::min(600, req.IntOr("shop_seconds", n.shopSeconds)));
             n.fightSeconds = (uint16_t)std::max(10, std::min(1800, req.IntOr("fight_seconds", n.fightSeconds)));
             n.metaHp = std::max(1, std::min(1000, req.IntOr("meta_hp", n.metaHp)));

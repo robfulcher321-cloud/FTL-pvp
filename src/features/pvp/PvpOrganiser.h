@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 4; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts
+static const uint16_t ORG_PROTOCOL_VERSION = 5; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
@@ -99,6 +99,11 @@ struct OrgSettings
     int32_t incomeBase = 40;  // scrap after every fight
     int32_t incomeWin = 20;   // + this for a win
     uint16_t betSeconds = 20; // the tournament: time to bet before each fight
+    // Hull in player fights (Robert, 2026-12-06: "you get stronger and do more damage as the game goes on ... start at
+    // 50% and work up by 5% every time you vs a player"): every ship has hullStart % of its hull in the game's first
+    // round of player fights, hullStep % more in each later one, never over 100. AI rounds: full hull.
+    uint8_t hullStart = 50;
+    uint8_t hullStep = 5;
 };
 
 struct OrgOffer
@@ -217,6 +222,8 @@ uint8_t OrgPickGhost(const OrgState &s, int forPlayer, uint32_t seed);
 // Round 1, 3, 5 ...: everybody fights an AI ship of its own; 2, 4, 6 ...: players against each other; every
 // tournamentEvery-th round (4, 8 ...) the mini tournament instead.
 OrgRoundKind OrgKindOfRound(uint32_t round, const OrgSettings &set);
+// The hull every ship has in round `round`'s fights, in % of its own (100 in an AI round).
+int OrgFightHullPercent(uint32_t round, const OrgSettings &set);
 // The meta HP a lost fight costs: more in later rounds, more against a player than against the AI; nothing in
 // the tournament.
 int32_t OrgLossDamage(uint32_t round, OrgRoundKind kind);
