@@ -1074,9 +1074,12 @@ namespace
             UiButton(cx + 162, sy + 308, 36, 26, "-5", A_HULL_STEP, -5); UiButton(cx + 276, sy + 308, 36, 26, "+5", A_HULL_STEP, 5);
             UiButton(cx + 160, sy + 344, 34, 26, "-", A_AI_DIFF, -1); UiButton(cx + 278, sy + 344, 34, 26, "+", A_AI_DIFF, 1);
         }
-        pvpui::PrintWrapped(F_SMALL, cx, sy + 386, 350,
-                            st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
-                                         : "No draft: everybody picks any ship in the hangar and starts with the same scrap.", C_DIM);
+        // (the draft's note: in the left column, above the address line - under the settings it ran into the
+        // START GAME button once AI DIFFICULTY was added; not over a finished game's results)
+        if (!results)
+            pvpui::PrintWrapped(F_SMALL, x + 20, y + h - 122, 500,
+                                st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
+                                             : "No draft: everybody picks any ship in the hangar and starts with the same scrap.", C_DIM);
 
         // The last round.
         if (results)
