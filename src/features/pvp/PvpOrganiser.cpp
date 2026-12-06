@@ -73,7 +73,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
 {
     w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
     w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
-    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.set.hullStart).U8(s.set.hullStep).U8(s.set.interestPer).U8(s.set.interestMax).U8(s.winner);
+    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.set.hullStart).U8(s.set.hullStep).U8(s.set.interestPer).U8(s.set.interestMax).U8(s.set.aiDifficulty).U8(s.winner);
     w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8(s.round.fighting ? 1 : 0).U8(s.round.aiLevel).U8(s.round.current).U8(s.round.betting ? 1 : 0).U8((uint8_t)s.round.pairings.size());
     for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0).U8(p.ghost).U8(p.ghostStands ? 1 : 0).U16(p.stomp);
     uint8_t mask = 0;
@@ -101,7 +101,7 @@ bool OrgReadState(Reader &r, OrgState &s)
     s = OrgState();
     s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
     s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.draftReference = r.I32(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
-    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.set.hullStart = r.U8(); s.set.hullStep = r.U8(); s.set.interestPer = r.U8(); s.set.interestMax = r.U8(); s.winner = r.U8();
+    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.set.hullStart = r.U8(); s.set.hullStep = r.U8(); s.set.interestPer = r.U8(); s.set.interestMax = r.U8(); s.set.aiDifficulty = r.U8(); s.winner = r.U8();
     s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32(); s.round.fighting = r.U8() != 0; s.round.aiLevel = r.U8(); s.round.current = r.U8(); s.round.betting = r.U8() != 0;
     int n = r.U8();
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
@@ -263,15 +263,18 @@ int OrgAiRounds(int rounds, const OrgSettings &set)
     return n;
 }
 
-int OrgAiLevel(int k, int total)
+const char *OrgAiDifficultyName(uint8_t d) { return d == ORG_AI_EASY ? "EASY" : d == ORG_AI_HARD ? "HARD" : "MEDIUM"; }
+
+int OrgAiLevel(int k, const OrgSettings &set)
 {
-    // Half a sector per AI round, capped at sector 4 (Robert, 2026-12-04: the AI was far too strong and ramped up
-    // far too fast - 0, 1, 4, 7 over four rounds). FTL's sector levels count from 0: AI rounds 1-2 are sector 1
-    // (level 0), 3-4 sector 2, 5-6 sector 3, then sector 4 (level 3) for good. The length of the game is no
-    // longer part of it.
-    (void)total;
+    // The host's AI difficulty (Robert, 2026-12-06): AI rounds per sector - easy 3, medium 2, hard 1. FTL's sector
+    // levels count from 0 (level 0 = sector 1). Medium is the rule since 2026-12-04 (the AI was far too strong and
+    // ramped up far too fast - 0, 1, 4, 7 over four rounds): half a sector per AI round, capped at sector 4; easy
+    // has the same cap; hard goes up to FTL's last sector. The length of the game is no part of it.
     if (k <= 1) return 0;
-    return std::min(3, (k - 1) / 2);
+    if (set.aiDifficulty == ORG_AI_HARD) return std::min(7, k - 1);
+    int per = set.aiDifficulty == ORG_AI_EASY ? 3 : 2;
+    return std::min(3, (k - 1) / per);
 }
 
 std::vector<std::pair<int, int32_t>> OrgSettleBets(const std::vector<OrgStake> &stakes, int winner)
@@ -732,7 +735,7 @@ void Organiser::HostBeginRound()
         for (int id : ids) { OrgPairing p; p.a = (uint8_t)id; p.host = (uint8_t)id; state.round.pairings.push_back(p); }
         int k = 0;
         for (uint32_t r = 1; r <= state.round.number; ++r) if (OrgKindOfRound(r, state.set) == OrgRoundKind::AI) ++k;
-        state.round.aiLevel = (uint8_t)OrgAiLevel(k, OrgAiRounds(state.set.rounds, state.set));
+        state.round.aiLevel = (uint8_t)OrgAiLevel(k, state.set);
         text = "everybody against the AI (sector level " + std::to_string(state.round.aiLevel) + ")";
     }
     else
@@ -755,7 +758,7 @@ void Organiser::HostBeginRound()
         // (an AI fight for a player without an opponent is at the level of the AI round before)
         int k = 0;
         for (uint32_t r = 1; r <= state.round.number; ++r) if (OrgKindOfRound(r, state.set) == OrgRoundKind::AI) ++k;
-        state.round.aiLevel = (uint8_t)OrgAiLevel(std::max(1, k), OrgAiRounds(state.set.rounds, state.set));
+        state.round.aiLevel = (uint8_t)OrgAiLevel(std::max(1, k), state.set);
     }
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
     {
@@ -1564,17 +1567,19 @@ bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
     s.betSeconds = (uint16_t)std::max(3, std::min(120, (int)s.betSeconds));
     s.hullStart = (uint8_t)std::max(10, std::min(100, (int)s.hullStart));
     s.hullStep = (uint8_t)std::max(0, std::min(50, (int)s.hullStep));
+    s.aiDifficulty = (uint8_t)std::min((int)ORG_AI_HARD, (int)s.aiDifficulty);
     s.interestPer = (uint8_t)std::min(100, (int)s.interestPer);
     s.interestMax = (uint8_t)std::min(100, (int)s.interestMax);
     if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds &&
         s.rerollCost == o.rerollCost && s.fightSeconds == o.fightSeconds && s.tournamentEvery == o.tournamentEvery && s.incomeBase == o.incomeBase && s.incomeWin == o.incomeWin && s.betSeconds == o.betSeconds &&
-        s.hullStart == o.hullStart && s.hullStep == o.hullStep && s.interestPer == o.interestPer && s.interestMax == o.interestMax) return true;
+        s.hullStart == o.hullStart && s.hullStep == o.hullStep && s.interestPer == o.interestPer && s.interestMax == o.interestMax &&
+        s.aiDifficulty == o.aiDifficulty) return true;
     state.set = s;
     // What everybody said READY to has changed.
     for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
     Log("settings: " + std::to_string(s.slots) + " slots, " + std::to_string(s.rounds) + " rounds, starting scrap " + std::to_string(s.scrap) + " (floor " + std::to_string(s.scrapFloor) + "), draft of " + std::to_string(s.draft) +
         ", meta HP " + std::to_string(s.metaHp) + ", shop " + std::to_string(s.shopSeconds) + " s, fight limit " + std::to_string(s.fightSeconds) + " s, tournament every " + std::to_string(s.tournamentEvery) +
-        ", hull in player fights " + std::to_string(s.hullStart) + "% +" + std::to_string(s.hullStep) + "% a round");
+        ", hull in player fights " + std::to_string(s.hullStart) + "% +" + std::to_string(s.hullStep) + "% a round, AI " + OrgAiDifficultyName(s.aiDifficulty));
     Changed();
     return true;
 }

@@ -521,10 +521,15 @@ static void TestRoundMaths()
         CHECK(OrgInterest(off, 500) == 0 && OrgInterest(set, 9) == 0 && OrgInterest(set, 99) == 9, "interest: 1 per 10 kept, none below 10, none when off");
     }
     CHECK(OrgAiRounds(8, set) == 4 && OrgAiRounds(1, set) == 1, "8 rounds have 4 AI rounds");
-    std::string levels;
-    for (int k = 1; k <= 10; ++k) levels += std::to_string(OrgAiLevel(k, 10));
-    CHECK(levels == "0011223333", "AI levels: half a sector per AI round (two rounds each of sectors 1, 2, 3), then sector 4 for good");
-    CHECK(OrgAiLevel(1, 1) == 0 && OrgAiLevel(4, 4) == OrgAiLevel(4, 20), "the length of the game doesn't change the AI's level");
+    {
+        auto levels = [&](uint8_t d) { OrgSettings s2 = set; s2.aiDifficulty = d; std::string v; for (int k = 1; k <= 10; ++k) v += std::to_string(OrgAiLevel(k, s2)); return v; };
+        CHECK(set.aiDifficulty == ORG_AI_MEDIUM, "AI difficulty: medium by default");
+        CHECK(levels(ORG_AI_MEDIUM) == "0011223333", "AI medium: two AI rounds each of sectors 1, 2, 3, then sector 4 for good (the rule until now)");
+        CHECK(levels(ORG_AI_EASY) == "0001112223", "AI easy: three AI rounds each of sectors 1, 2, 3, then sector 4");
+        CHECK(levels(ORG_AI_HARD) == "0123456777", "AI hard: a sector a round, up to sector 8");
+        OrgState a; a.set = set; a.set.aiDifficulty = ORG_AI_HARD; Writer w((MsgType)OrgMsg::State); OrgWriteState(w, a);
+        OrgState b; Reader r(w.Data()); r.U8(); CHECK(OrgReadState(r, b) && b.set.aiDifficulty == ORG_AI_HARD, "AI difficulty travels with the state");
+    }
     OrgState st;
     for (int i = 0; i < 4; ++i) { st.players[i].present = true; st.players[i].metaHp = 50; }
     st.players[1].metaHp = 80; st.players[2].eliminated = true; st.players[2].place = 4; st.players[3].wins = 3;

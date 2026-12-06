@@ -840,7 +840,7 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR, A_HULL_START, A_HULL_STEP, A_HELP };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR, A_HULL_START, A_HULL_STEP, A_AI_DIFF, A_HELP };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
     bool g_help = false; // the ? page (how the organised game works) is open
@@ -1059,6 +1059,7 @@ namespace
         row(6, "SUDDEN DEATH", std::to_string(st.set.fightSeconds / 60) + (st.set.fightSeconds % 60 ? ":" + std::to_string(st.set.fightSeconds % 60) : std::string()) + " min"); // ("after 5 min" ran into the buttons)
         row(7, "PVP HULL", std::to_string((int)st.set.hullStart) + "%");
         row(8, "HULL PER ROUND", "+" + std::to_string((int)st.set.hullStep) + "%");
+        row(9, "AI DIFFICULTY", pvp::OrgAiDifficultyName(st.set.aiDifficulty));
         if (host && !results)
         {
             UiButton(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); UiButton(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
@@ -1071,8 +1072,9 @@ namespace
             UiButton(cx + 162, sy + 236, 36, 26, "-1", A_SUDDEN, -60); UiButton(cx + 276, sy + 236, 36, 26, "+1", A_SUDDEN, 60);
             UiButton(cx + 162, sy + 272, 36, 26, "-10", A_HULL_START, -10); UiButton(cx + 276, sy + 272, 36, 26, "+10", A_HULL_START, 10);
             UiButton(cx + 162, sy + 308, 36, 26, "-5", A_HULL_STEP, -5); UiButton(cx + 276, sy + 308, 36, 26, "+5", A_HULL_STEP, 5);
+            UiButton(cx + 160, sy + 344, 34, 26, "-", A_AI_DIFF, -1); UiButton(cx + 278, sy + 344, 34, 26, "+", A_AI_DIFF, 1);
         }
-        pvpui::PrintWrapped(F_SMALL, cx, sy + 350, 350,
+        pvpui::PrintWrapped(F_SMALL, cx, sy + 386, 350,
                             st.set.draft ? "Draft: 3 random ships each. A stronger ship than the typical one starts with less scrap (1 per 2 points of value), a weaker one with more."
                                          : "No draft: everybody picks any ship in the hangar and starts with the same scrap.", C_DIM);
 
@@ -1476,13 +1478,14 @@ namespace
         int me = g_org.MyId();
         int hull = PvpOrgFightHullPercent();
         std::string h = hull < 100 ? ", hull " + std::to_string(hull) + "%" : std::string(", full hull");
-        if (st.round.kind == pvp::OrgRoundKind::AI) return "an AI ship" + h;
+        std::string sector = " (sector " + std::to_string((int)st.round.aiLevel + 1) + ")";
+        if (st.round.kind == pvp::OrgRoundKind::AI) return "an AI ship" + sector + h;
         if (st.round.kind == pvp::OrgRoundKind::Tournament) return "TOURNAMENT" + h;
         const pvp::OrgPairing *p = st.PairingOf(me);
         if (!p) return "watching" + h;
         int o = st.OpponentOf(me);
         if (o >= 0) return st.players[o].name + h;
-        return OpponentLabel(st, *p, me) == "AI" ? "an AI ship" + h : "the ghost of " + st.players[p->ghost].name + h;
+        return OpponentLabel(st, *p, me) == "AI" ? "an AI ship" + sector + h : "the ghost of " + st.players[p->ghost].name + h;
     }
     // The rounds of the game as a row of small boxes (like TFT's stage track): AI, P (players), T (the tournament);
     // played ones dim, this one lit, the rest plain. Centred on cx.
@@ -1595,9 +1598,10 @@ namespace
         }
         case A_LEAVE: DoLeave(g_org.IsHost() ? "the host closed the game" : "left"); g_joinOpen = false; StopList(); return true;
         case A_KICK: if (!g_org.Kick(arg, "")) { err = "nobody to kick in that slot"; return false; } return true;
-        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT: case A_META: case A_SHOPTIME: case A_SUDDEN: case A_HULL_START: case A_HULL_STEP:
+        case A_SLOTS: case A_ROUNDS: case A_SCRAP: case A_DRAFT: case A_META: case A_SHOPTIME: case A_SUDDEN: case A_HULL_START: case A_HULL_STEP: case A_AI_DIFF:
         {
             pvp::OrgSettings s = st.set;
+            if (act == A_AI_DIFF) s.aiDifficulty = (uint8_t)std::max(0, std::min((int)pvp::ORG_AI_HARD, (int)s.aiDifficulty + arg));
             if (act == A_HULL_START) s.hullStart = (uint8_t)std::max(10, std::min(100, (int)s.hullStart + arg));
             if (act == A_HULL_STEP) s.hullStep = (uint8_t)std::max(0, std::min(50, (int)s.hullStep + arg));
             if (act == A_META) s.metaHp = std::max(10, std::min(1000, s.metaHp + arg));
@@ -1889,8 +1893,10 @@ namespace
         std::string every = s.tournamentEvery ? "every " + std::to_string(s.tournamentEvery) + "th round" : "never (off)";
         struct Sec { const char *head; std::string body; };
         std::vector<Sec> secs = {
-            { "ROUNDS", std::to_string(s.rounds) + " rounds. Each starts with a shop (" + std::to_string(s.shopSeconds) + " s; everybody READY starts it sooner), then a fight. "
-                        "AI rounds: everybody against an AI ship, full hull. Player rounds (P): you against another player - or a ghost, a copy of a player's ship "
+            { "ROUNDS", std::to_string(s.rounds) + " rounds. Each starts with a shop (" + std::to_string(s.shopSeconds) + " s; everybody READY starts it sooner), then a fight. " +
+                        std::string("AI rounds: everybody against an AI ship, full hull - ") + pvp::OrgAiDifficultyName(s.aiDifficulty) + ": its sector goes " +
+                        (s.aiDifficulty == pvp::ORG_AI_EASY ? "1 1 1 2 2 2 3 ... up to 4. " : s.aiDifficulty == pvp::ORG_AI_HARD ? "1 2 3 4 5 ... up to 8. " : "1 1 2 2 3 3 4 ... up to 4. ") +
+                        "Player rounds (P): you against another player - or a ghost, a copy of a player's ship "
                         "flown by the AI, when the number is odd. The tournament (T, " + every + "): fights one at a time, everybody else watches and bets." },
             { "HULL", "In player fights both ships start with " + std::to_string(s.hullStart) + "% of their hull, " + std::to_string(s.hullStep) +
                       "% more each player round after (" + std::to_string(hullTo) + "% by the 7th), never over 100%. Ships hit harder later, so hull grows too." },
@@ -2395,7 +2401,7 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft).K("draft_reference").I(st.set.draftReference);
         j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
         j.K("interest_per").I(st.set.interestPer).K("interest_max").I(st.set.interestMax).K("help_open").B(g_help);
-        j.K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
+        j.K("ai_difficulty").S(pvp::OrgAiDifficultyName(st.set.aiDifficulty)).K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
         j.K("fight_seconds").I(st.set.fightSeconds).K("tournament_every").I(st.set.tournamentEvery).K("income_base").I(st.set.incomeBase).K("income_win").I(st.set.incomeWin);
         j.EndObj();
         j.K("winner").I(st.winner == pvp::ORG_NOBODY ? -1 : (int)st.winner);
@@ -2465,9 +2471,10 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (err.empty() && req.Has("scrap")) DoAct(A_SCRAP, req.IntOr("scrap", s.scrap) - s.scrap, err);
         if (err.empty() && req.Has("draft") && (req.IntOr("draft", 3) != 0) != (s.draft != 0)) DoAct(A_DRAFT, 0, err);
         // (no buttons for these yet: the test interface sets them directly)
-        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step") || req.Has("interest_per") || req.Has("interest_max")))
+        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step") || req.Has("interest_per") || req.Has("interest_max") || req.Has("ai_difficulty")))
         {
             pvp::OrgSettings n = g_org.State().set;
+            n.aiDifficulty = (uint8_t)std::max(0, std::min((int)pvp::ORG_AI_HARD, req.IntOr("ai_difficulty", n.aiDifficulty)));
             n.interestPer = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_per", n.interestPer)));
             n.interestMax = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_max", n.interestMax)));
             n.hullStart = (uint8_t)std::max(10, std::min(100, req.IntOr("hull_start", n.hullStart)));

@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 6; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights; 6: income by reason, interest
+static const uint16_t ORG_PROTOCOL_VERSION = 7; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights; 6: income by reason, interest; 7: AI difficulty
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
@@ -108,7 +108,13 @@ struct OrgSettings
     // round of player fights, hullStep % more in each later one, never over 100. AI rounds: full hull.
     uint8_t hullStart = 50;
     uint8_t hullStep = 5;
+    // How fast the AI rounds' ships get stronger (Robert, 2026-12-06): the sector each AI round's ship is made for,
+    // round by round. Easy: 1 1 1 2 2 2 3 3 3 4 ...; medium: 1 1 2 2 3 3 4 4 (the rule until now); hard: 1 2 3 4 5 ...
+    // Easy and medium stop at sector 4 (as medium did: the AI was too strong - 2026-12-04); hard goes on to 8.
+    uint8_t aiDifficulty = 1; // ORG_AI_EASY / MEDIUM / HARD
 };
+enum : uint8_t { ORG_AI_EASY = 0, ORG_AI_MEDIUM = 1, ORG_AI_HARD = 2 };
+const char *OrgAiDifficultyName(uint8_t d);
 
 struct OrgOffer
 {
@@ -250,7 +256,7 @@ int32_t OrgInterest(const OrgSettings &set, int32_t kept);
 int32_t OrgStreakBonus(int streak);
 // The AI's sector level (0 - 7) for the k-th AI round (1 = the first) of a game with `total` of them: weak for
 // the first rounds, slowly harder, the last one at 7.
-int OrgAiLevel(int k, int total);
+int OrgAiLevel(int k, const OrgSettings &set); // the k-th AI round's sector level (0 = sector 1)
 // How many AI rounds a game of `rounds` rounds has.
 int OrgAiRounds(int rounds, const OrgSettings &set);
 // Everybody's place: the alive by meta HP, then wins, then fewer losses; the eliminated after them, the last out last.
