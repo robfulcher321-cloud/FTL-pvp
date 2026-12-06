@@ -797,12 +797,22 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     {
         int ol = 0, orr = 0, ot = 0, ob = 0;
         extent(own, 0, ol, orr, ot, ob);
-        int sumW = (orr - ol) + (contentRight - contentLeft);
+        // (the window is at least FTL's own boss box wide, below: a small enemy still takes that room)
+        int sumW = (orr - ol) + std::max(contentRight - contentLeft, base.x - 2 * padX);
         int maxH = std::max(ob - ot, contentH);
         float sc = 1.f;
         if (sumW > 1278) sc = 1258.f / (float)sumW;
         if (maxH > maxFrameH - 2 * padY) sc = std::min(sc, (float)(maxFrameH - 2 * padY) / (float)maxH);
         sc = std::floor(sc * 100.f) / 100.f;
+        // Both on the screen side by side: our ship (at most 80 px off the left edge, CommandGui::AddEnemyShip)
+        // and the window, which is at least FTL's boss box wide - so a small enemy's window does not grow into
+        // a wide ship of ours (13 px measured for the widest pairs, window_sweep.py).
+        auto fits = [&](float k) {
+            int pad = k < 1.f ? 10 : 40;
+            int win = std::max((int)std::lround((contentRight - contentLeft) * k) + 2 * pad, base.x);
+            return (int)std::lround((orr - ol) * k) + win <= 1280 - 2 + 80;
+        };
+        while (sc > 0.5f && !fits(sc)) sc -= 0.01f;
         g_scale = std::max(0.5f, std::min(1.f, sc));
         if (g_scale < 1.f) padX = 10;
         char sb[200];
@@ -812,7 +822,12 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     }
     const float sc = g_scale;
 
-    int frameW = (int)std::lround((contentRight - contentLeft) * sc) + 2 * padX;
+    // Never narrower than FTL's own boss box: FTL places the window's texts (the ship's class, its relationship)
+    // for that width, and a small AI ship's narrower window put them off the screen (seen 2026-12-06). The ship
+    // is centred in what is spare.
+    int needW = (int)std::lround((contentRight - contentLeft) * sc) + 2 * padX;
+    int frameW = std::max(needW, base.x);
+    padX += (frameW - needW) / 2;
     int frameH = std::min(maxFrameH, std::max(base.y, (int)std::lround(contentH * sc) + 2 * padY));
     g_boxSize = Point(frameW, frameH);
     g_boxLogCount = 0;

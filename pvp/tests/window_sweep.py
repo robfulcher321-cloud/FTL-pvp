@@ -76,3 +76,45 @@ for g in ('ai', 'player'):
     xs = sorted((v['worst_scale'], n, v['w'], v['h'], v['worst_with']) for n, v in res.items() if v['group'] == g)
     print(g, 'smallest worst-case scales:', xs[:6])
 print('ships whose room grid does not start at 0,0:', sum(1 for v in res.values() if v['offgrid']))
+
+# ---- The whole screen, pair by pair: as PvpArena.cpp lays it out (CombatControl::AddEnemyShip: scale and window;
+# CommandGui::AddEnemyShip: our ship left of it, at most 80 px off the left edge). Every player ship against every
+# AI ship and every player ship (ghosts and player fights).
+import math
+BASE_W, BASE_H, MAXH = 523, 598, 598
+def lay(o, e):
+    padX, padY = 40, 20
+    sumW = o['w'] + max(e['w'], BASE_W - 2 * padX)
+    mh = max(o['h'], e['h'])
+    sc = 1.0
+    if sumW > 1278: sc = 1258 / sumW
+    if mh > MAXH - 2 * padY: sc = min(sc, (MAXH - 2 * padY) / mh)
+    sc = math.floor(sc * 100) / 100
+    def fits(k):
+        pad = 10 if k < 1 else 40
+        return round(o['w'] * k) + max(round(e['w'] * k) + 2 * pad, BASE_W) <= 1280 - 2 + 80
+    while sc > 0.5 and not fits(sc): sc -= 0.01
+    sc = max(0.5, min(1.0, sc))
+    if sc < 1: padX = 10
+    need = round(e['w'] * sc) + 2 * padX
+    frameW = max(need, BASE_W)
+    frameH = min(MAXH, max(BASE_H, round(e['h'] * sc) + 2 * padY))
+    enemy_over = max(0, max(round(e['w'] * sc) - (frameW - 2 * padX), round(e['h'] * sc) - frameH))
+    playerW = round(o['w'] * sc)
+    frameLeft = 1280 - 2 - frameW
+    left = frameLeft - playerW
+    if left > 10: left = 10 + (left - 10) // 2
+    left = max(left, -80)
+    overlap = max(0, left + playerW - frameLeft)
+    return sc, enemy_over, overlap, max(0, -left)
+worst = dict(scale=(9, ''), enemy_over=(0, ''), overlap=(0, ''), offleft=(0, ''))
+n = 0
+for on, o in P.items():
+    for en, e in list(A.items()) + list(P.items()):
+        sc, eo, ov, offl = lay(o, e); n += 1
+        if sc < worst['scale'][0]: worst['scale'] = (sc, on + ' v ' + en)
+        if eo > worst['enemy_over'][0]: worst['enemy_over'] = (eo, on + ' v ' + en)
+        if ov > worst['overlap'][0]: worst['overlap'] = (ov, on + ' v ' + en)
+        if offl > worst['offleft'][0]: worst['offleft'] = (offl, on + ' v ' + en)
+print('pairs laid out:', n)
+for k, v in worst.items(): print(' worst', k, v)
