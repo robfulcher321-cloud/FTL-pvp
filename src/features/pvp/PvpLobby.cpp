@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <functional>
 #include <set>
 
 using pvp::MsgType;
@@ -518,6 +519,168 @@ namespace
 
     void Add(std::map<std::string, int> &m, const std::vector<std::string> &v) { for (const std::string &s : v) if (!s.empty()) ++m[s]; }
 
+    // MV's toggle menu (Multiverse 5.5.1, events_special_storage.xml: an event that removes one item and gives
+    // another): two modes of one piece of equipment - a drone's Defend / Boarder, a weapon's two settings. Swapping
+    // one for the other in the shop is not a purchase (the host's check below). Read out of the MV data (110 pairs).
+    const char *const TOGGLE_PAIRS[][2] = {
+        { "A55_BATTLE", "A55_BOARDER" },
+        { "A55_BOARDER", "A55_BATTLE" },
+        { "AMPHI_COMBAT", "AMPHI_DEFENSE" },
+        { "AMPHI_DEFENSE", "AMPHI_COMBAT" },
+        { "ASSAULT_PARTICLE", "ASSAULT_PIERCE" },
+        { "ASSAULT_PIERCE", "ASSAULT_PARTICLE" },
+        { "ATOMR_BOARDER", "ATOMR_DEFEND" },
+        { "ATOMR_DEFEND", "ATOMR_BOARDER" },
+        { "ATOM_BOARDER", "ATOM_DEFEND" },
+        { "ATOM_DEFEND", "ATOM_BOARDER" },
+        { "BATTLETOG2_BOARDER", "BATTLETOG2_DEFEND" },
+        { "BATTLETOG2_DEFEND", "BATTLETOG2_BOARDER" },
+        { "BATTLETOG_BOARDER", "BATTLETOG_DEFEND" },
+        { "BATTLETOG_DEFEND", "BATTLETOG_BOARDER" },
+        { "BUTLER_BOARDER", "BUTLER_DEFENSE" },
+        { "BUTLER_DEFENSE", "BUTLER_BOARDER" },
+        { "COMBAT_1_BEAM", "COMBAT_1_LASER" },
+        { "COMBAT_1_LASER", "COMBAT_1_BEAM" },
+        { "COMBAT_2_BEAM", "COMBAT_2_LASER" },
+        { "COMBAT_2_LASER", "COMBAT_2_BEAM" },
+        { "COMBAT_CONSERVATIVE_BEAM", "COMBAT_CONSERVATIVE_LASER" },
+        { "COMBAT_CONSERVATIVE_LASER", "COMBAT_CONSERVATIVE_BEAM" },
+        { "DEFENSE_TRINITY_DRONE", "DEFENSE_TRINITY_MISSILE" },
+        { "DEFENSE_TRINITY_DRONE", "DEFENSE_TRINITY_PROJECTILE" },
+        { "DEFENSE_TRINITY_MISSILE", "DEFENSE_TRINITY_DRONE" },
+        { "DEFENSE_TRINITY_MISSILE", "DEFENSE_TRINITY_PROJECTILE" },
+        { "DEFENSE_TRINITY_PROJECTILE", "DEFENSE_TRINITY_DRONE" },
+        { "DEFENSE_TRINITY_PROJECTILE", "DEFENSE_TRINITY_MISSILE" },
+        { "DOCTOR_BOARDER", "DOCTOR_DEFENSE" },
+        { "DOCTOR_DEFENSE", "DOCTOR_BOARDER" },
+        { "ENERGY_1_AMP2", "ENERGY_1_AMP3" },
+        { "ENERGY_1_AMP2", "ENERGY_1_AMP4" },
+        { "ENERGY_1_AMP3", "ENERGY_1_AMP2" },
+        { "ENERGY_1_AMP3", "ENERGY_1_AMP4" },
+        { "ENERGY_1_AMP4", "ENERGY_1_AMP2" },
+        { "ENERGY_1_AMP4", "ENERGY_1_AMP3" },
+        { "FLAK_1_AMP2", "FLAK_1_AMP3" },
+        { "FLAK_1_AMP2", "FLAK_1_AMP4" },
+        { "FLAK_1_AMP3", "FLAK_1_AMP2" },
+        { "FLAK_1_AMP3", "FLAK_1_AMP4" },
+        { "FLAK_1_AMP4", "FLAK_1_AMP2" },
+        { "FLAK_1_AMP4", "FLAK_1_AMP3" },
+        { "FOCUS_1_AMP2", "FOCUS_1_AMP3" },
+        { "FOCUS_1_AMP2", "FOCUS_1_AMP4" },
+        { "FOCUS_1_AMP3", "FOCUS_1_AMP2" },
+        { "FOCUS_1_AMP3", "FOCUS_1_AMP4" },
+        { "FOCUS_1_AMP4", "FOCUS_1_AMP2" },
+        { "FOCUS_1_AMP4", "FOCUS_1_AMP3" },
+        { "FOREMAN_BATTLE", "FOREMAN_BOARDER" },
+        { "FOREMAN_BATTLE_CHAOS", "FOREMAN_BOARDER_CHAOS" },
+        { "FOREMAN_BOARDER", "FOREMAN_BATTLE" },
+        { "FOREMAN_BOARDER_CHAOS", "FOREMAN_BATTLE_CHAOS" },
+        { "GANA_BATTLE", "GANA_BOARDER" },
+        { "GANA_BOARDER", "GANA_BATTLE" },
+        { "GRAZIER_BATTLE", "GRAZIER_BOARDER" },
+        { "GRAZIER_BOARDER", "GRAZIER_BATTLE" },
+        { "GUARDIAN_1_DRONE", "GUARDIAN_1_MISSILE" },
+        { "GUARDIAN_1_MISSILE", "GUARDIAN_1_DRONE" },
+        { "GUARDIAN_2_DRONE", "GUARDIAN_2_MISSILE" },
+        { "GUARDIAN_2_MISSILE", "GUARDIAN_2_DRONE" },
+        { "HELLRAISER_FIRE", "HELLRAISER_HULL" },
+        { "HELLRAISER_FIRE_PLAYER", "HELLRAISER_HULL_PLAYER" },
+        { "HELLRAISER_HULL", "HELLRAISER_FIRE" },
+        { "HELLRAISER_HULL_PLAYER", "HELLRAISER_FIRE_PLAYER" },
+        { "HOLODRONE_BATTLE", "HOLODRONE_BOARDER" },
+        { "HOLODRONE_BATTLE_CHAOS", "HOLODRONE_BOARDER_CHAOS" },
+        { "HOLODRONE_BOARDER", "HOLODRONE_BATTLE" },
+        { "HOLODRONE_BOARDER_CHAOS", "HOLODRONE_BATTLE_CHAOS" },
+        { "ION_1_AMP2", "ION_1_AMP3" },
+        { "ION_1_AMP2", "ION_1_AMP4" },
+        { "ION_1_AMP3", "ION_1_AMP2" },
+        { "ION_1_AMP3", "ION_1_AMP4" },
+        { "ION_1_AMP4", "ION_1_AMP2" },
+        { "ION_1_AMP4", "ION_1_AMP3" },
+        { "LOOT_AUG_1_AMP2", "LOOT_AUG_1_AMP3" },
+        { "LOOT_AUG_1_AMP2", "LOOT_AUG_1_AMP4" },
+        { "LOOT_AUG_1_AMP3", "LOOT_AUG_1_AMP2" },
+        { "LOOT_AUG_1_AMP3", "LOOT_AUG_1_AMP4" },
+        { "LOOT_AUG_1_AMP4", "LOOT_AUG_1_AMP2" },
+        { "LOOT_AUG_1_AMP4", "LOOT_AUG_1_AMP3" },
+        { "LOOT_AUTO_1_BEAM", "LOOT_AUTO_1_LASER" },
+        { "LOOT_AUTO_1_LASER", "LOOT_AUTO_1_BEAM" },
+        { "LOOT_ESTATE_1_COMBAT", "LOOT_ESTATE_1_DEFENSE" },
+        { "LOOT_ESTATE_1_DEFENSE", "LOOT_ESTATE_1_COMBAT" },
+        { "LOOT_SEPARATIST_1_BOARDER", "LOOT_SEPARATIST_1_DEFEND" },
+        { "LOOT_SEPARATIST_1_DEFEND", "LOOT_SEPARATIST_1_BOARDER" },
+        { "PEST_DEBUFF", "PEST_RAD" },
+        { "PEST_RAD", "PEST_DEBUFF" },
+        { "RECON_BOARDER", "RECON_DEFENSE" },
+        { "RECON_DEFENSE", "RECON_BOARDER" },
+        { "ROOMBA_BOARDER", "ROOMBA_DEFEND" },
+        { "ROOMBA_DEFEND", "ROOMBA_BOARDER" },
+        { "SCANNER_BAIT", "SCANNER_RECON" },
+        { "SCANNER_RECON", "SCANNER_BAIT" },
+        { "SHOTGUN_TOGGLE_FIRE", "SHOTGUN_TOGGLE_ION" },
+        { "SHOTGUN_TOGGLE_FIRE", "SHOTGUN_TOGGLE_TOXIC" },
+        { "SHOTGUN_TOGGLE_ION", "SHOTGUN_TOGGLE_FIRE" },
+        { "SHOTGUN_TOGGLE_ION", "SHOTGUN_TOGGLE_TOXIC" },
+        { "SHOTGUN_TOGGLE_TOXIC", "SHOTGUN_TOGGLE_FIRE" },
+        { "SHOTGUN_TOGGLE_TOXIC", "SHOTGUN_TOGGLE_ION" },
+        { "SPORE_AIR_BUFF", "SPORE_AIR_TOXIC" },
+        { "SPORE_AIR_TOXIC", "SPORE_AIR_BUFF" },
+        { "SURGEON_BATTLE", "SURGEON_BOARDER" },
+        { "SURGEON_BATTLE_CHAOS", "SURGEON_BOARDER_CHAOS" },
+        { "SURGEON_BOARDER", "SURGEON_BATTLE" },
+        { "SURGEON_BOARDER_CHAOS", "SURGEON_BATTLE_CHAOS" },
+        { "YINYANG_BATTLE", "YINYANG_BOARDER" },
+        { "YINYANG_BATTLE_CHAOS", "YINYANG_BOARDER_CHAOS" },
+        { "YINYANG_BOARDER", "YINYANG_BATTLE" },
+        { "YINYANG_BOARDER_CHAOS", "YINYANG_BATTLE_CHAOS" },
+    };
+    // Which toggle family a blueprint belongs to ("" = none): every blueprint reachable from it by toggling.
+    const std::string &ToggleFamily(const std::string &bp)
+    {
+        static std::map<std::string, std::string> family;
+        if (family.empty())
+        {
+            std::map<std::string, std::string> parent;
+            std::function<std::string(const std::string &)> root = [&](const std::string &x) -> std::string {
+                auto it = parent.find(x);
+                if (it == parent.end() || it->second == x) return x;
+                return it->second = root(it->second);
+            };
+            for (const auto &pr : TOGGLE_PAIRS)
+            {
+                std::string a = pr[0], b = pr[1];
+                if (!parent.count(a)) parent[a] = a;
+                if (!parent.count(b)) parent[b] = b;
+                std::string ra = root(a), rb = root(b);
+                if (ra != rb) parent[ra] = rb;
+            }
+            for (const auto &kv : parent) family[kv.first] = root(kv.first);
+        }
+        static const std::string none;
+        auto it = family.find(bp);
+        return it == family.end() ? none : it->second;
+    }
+    // Take toggle swaps out of a before / after count: one less of A and one more of B, both of one family, is the
+    // same item in another mode.
+    void CancelToggleSwaps(std::map<std::string, int> &have, std::map<std::string, int> &had)
+    {
+        for (auto &n : have)
+        {
+            const std::string &fam = ToggleFamily(n.first);
+            if (fam.empty()) continue;
+            int extra = n.second - (had.count(n.first) ? had[n.first] : 0);
+            for (auto &o : had)
+            {
+                if (extra <= 0) break;
+                if (o.first == n.first || ToggleFamily(o.first) != fam) continue;
+                int fewer = o.second - (have.count(o.first) ? have[o.first] : 0);
+                int k = std::min(extra, fewer);
+                if (k <= 0) continue;
+                n.second -= k; o.second -= k; extra -= k;
+            }
+        }
+    }
+
     // What `now` must have cost, starting from `base`, with this stock: the
     // host's own blueprints and prices. Fills p.audit / auditWhy / spent / accounted.
     void Audit(int id)
@@ -599,6 +762,7 @@ namespace
         for (const std::string &c : b.cargo) ++had[bm->droneBlueprints.count(c) && !bm->weaponBlueprints.count(c) ? 1 : 0][c];
         have[2] = n.augments; had[2] = b.augments;
         Add(have[3], n.crew); Add(had[3], b.crew);
+        for (int c = 0; c < 3; ++c) CancelToggleSwaps(have[c], had[c]); // (MV's toggle menu: another mode, not a purchase)
         for (const StockItem &i : (OrgMode() ? g_offered[id] : st.items)) if (i.cat < 4) { ++stockLeft[i.cat][i.bp]; price[i.cat][i.bp] = i.price; }
         cost += RerollFees(g_rerolls[id]); // (the shop's rerolls, paid from the same scrap)
         static const char *what[4] = { "weapon", "drone", "augment", "crew member" };

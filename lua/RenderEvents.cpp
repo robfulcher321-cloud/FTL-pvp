@@ -155,9 +155,12 @@ HOOK_METHOD(Ship, OnRenderJump, (float progress) -> void)
     lua_pop(context->GetLua(), 2);
 }
 
+bool PvpHideSpeedUi(); // features/pvp/PvpArena.cpp: a PvP run - no scripts' drawing at the FTL button (MV's speed buttons)
+
 HOOK_METHOD(FTLButton, OnRender, () -> void)
 {
     LOG_HOOK("HOOK_METHOD -> FTLButton::OnRender -> Begin (RenderEvents.cpp)\n")
+    if (PvpHideSpeedUi()) { super(); return; }
     int idx = Global::GetInstance()->getLuaContext()->getLibScript()->call_on_render_event_pre_callbacks(RenderEvents::FTL_BUTTON, 0);
     if (idx >= 0) super();
     Global::GetInstance()->getLuaContext()->getLibScript()->call_on_render_event_post_callbacks(RenderEvents::FTL_BUTTON, std::abs(idx), 0);

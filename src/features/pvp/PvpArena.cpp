@@ -21,6 +21,8 @@
 #include "features/pvp/PvpMirror.h"
 static void BeginFight(const char *what);
 
+extern std::string g_pvpLastEventLoaded; // CustomEvents.cpp: the event an open event window comes from
+
 namespace
 {
     // AiFight (organised games, stage 4): this player's round is against an ordinary Multiverse enemy, on this
@@ -51,6 +53,8 @@ namespace
     uint32_t g_spawnedForEntry = 0;
     std::string g_problem;
     bool g_skippedStartBox = false;
+    bool g_menuNoted = false;      // an MV menu was let open in the shop (noted once)
+    uint64_t g_menuSaidAt = 0;     // "only between rounds" said (not every frame)
     // Size of the enemy window while the arena opponent is shown (0,0 = use
     // FTL's own size). Fed to FTL through CombatControl::GetHostileBoxSize.
     Point g_boxSize(0, 0);
@@ -390,6 +394,13 @@ HOOK_METHOD(MainMenu, Open, () -> bool)
 
 // Called every frame from CApp::OnLoop (PvpHooks.cpp). That keeps running
 // while FTL is paused or showing an event box, unlike WorldManager::OnLoop.
+// MV's speed buttons (where FTL's jump button was): a PvP run has no jump, and in a fight the frame is timed at
+// speed 0 anyway (PvpCombat.cpp) - they did nothing. Not drawn while a PvP run is on (RenderEvents.cpp asks).
+bool PvpHideSpeedUi()
+{
+    return g_state != ArenaState::Inactive || PvpLobbyShopping();
+}
+
 void PvpArenaTick()
 {
     if (g_state == ArenaState::Inactive) return;
@@ -397,10 +408,24 @@ void PvpArenaTick()
     WorldManager *world = G_->GetWorld();
     if (!world || !world->bStartedGame || !world->playerShip) return;
 
-    // No story text in PvP: close any event window (the start-of-run box).
+    // No story text in PvP: close any event window (the start-of-run box). Except MV's own menus behind its buttons
+    // - the toggle menu (drone / weapon modes) and the jukebox - between rounds, in the shop: like the real game,
+    // where they work out of combat (Robert, 2026-12-06: "toggle should only work in the hangar between rounds").
     CommandGui *gui = world->commandGui;
-    if (gui && gui->choiceBox.bOpen)
+    // (Not the storage menu: a stored item is outside the ship the round's check knows, and would be lost. Its whole
+    // tree is other events; the toggle menu's are all COMBAT_CHECK_..., the jukebox's STORAGE_CHECK_JUKEBOX.)
+    bool menu = g_pvpLastEventLoaded.rfind("COMBAT_CHECK", 0) == 0 || g_pvpLastEventLoaded.rfind("STORAGE_CHECK_JUKEBOX", 0) == 0;
+    if (gui && gui->choiceBox.bOpen && menu && g_skippedStartBox && PvpLobbyShopping())
     {
+        if (!g_menuNoted) { PvpGetSession().Note("arena: MV's menu " + g_pvpLastEventLoaded + " open in the shop"); g_menuNoted = true; }
+    }
+    else if (gui && gui->choiceBox.bOpen)
+    {
+        if (menu && g_skippedStartBox && pvp::NowMs() - g_menuSaidAt > 3000)
+        {
+            g_menuSaidAt = pvp::NowMs();
+            PvpGetSession().Note("arena: MV's menu " + g_pvpLastEventLoaded + " closed: only between rounds, in the shop");
+        }
         gui->choiceBox.Close();
         gui->event_pause = false;
         if (!g_skippedStartBox)
@@ -409,6 +434,11 @@ void PvpArenaTick()
             g_skippedStartBox = true;
         }
     }
+
+    // "ENEMY FTL CHARGING": no ship jumps away in PvP (an AI round's enemy is kept from it, above) - the warning told
+    // of something that never happens (Robert, 2026-12-06: hide the UI that does nothing).
+    if (gui && g_state != ArenaState::Inactive && gui->combatControl.ftlWarning.tracker.running)
+        gui->combatControl.ftlWarning.tracker.Stop(false);
 
     if ((g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && gui && !PvpLinkPaused() && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused))
     {

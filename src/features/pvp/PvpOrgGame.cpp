@@ -1426,7 +1426,7 @@ namespace
         double every = std::max(0.25, 8.0 / (double)(1 << std::min(level - 1, 5)));
         char b[48];
         snprintf(b, sizeof(b), every >= 1.0 ? "%.0f s" : "%.2g s", every);
-        return "SUDDEN DEATH x" + std::to_string(1 << std::min(level - 1, 5)) + " (a shot at each ship every " + b + ")";
+        return "SUDDEN DEATH x" + std::to_string(1 << std::min(level - 1, 5)) + " (battery every " + b + ")";
     }
     // The warning a minute before, and the start: a banner across the middle of the screen for a few seconds.
     void DrawSuddenDeathBanner()
@@ -1467,7 +1467,7 @@ namespace
         int hull = PvpOrgFightHullPercent();
         std::string h = hull < 100 ? ", hull " + std::to_string(hull) + "%" : std::string(", full hull");
         if (st.round.kind == pvp::OrgRoundKind::AI) return "an AI ship" + h;
-        if (st.round.kind == pvp::OrgRoundKind::Tournament) return "THE TOURNAMENT (no meta HP lost" + h + ")";
+        if (st.round.kind == pvp::OrgRoundKind::Tournament) return "TOURNAMENT" + h;
         const pvp::OrgPairing *p = st.PairingOf(me);
         if (!p) return "watching" + h;
         int o = st.OpponentOf(me);
@@ -1786,10 +1786,10 @@ namespace
             auto add = [&](int32_t n, const std::string &why) { if (n > 0) g_pops.push_back(Pop{ "+" + std::to_string(n) + "  " + why, C_GOOD }); };
             add(me.incBase, "round income");
             add(me.incWin, "win");
-            if (me.incStreak > 0) add(me.incStreak, me.winStreak >= 2 ? "win streak (" + std::to_string(me.winStreak) + " in a row)" : "loss streak (" + std::to_string(me.lossStreak) + " in a row)");
+            if (me.incStreak > 0) add(me.incStreak, me.winStreak >= 2 ? "win streak (" + std::to_string(me.winStreak) + ")" : "loss streak (" + std::to_string(me.lossStreak) + ")");
             add(me.incPrize, "tournament win");
             add(me.incInterest, "interest");
-            if (me.lastDamage > 0) g_pops.push_back(Pop{ "-" + std::to_string(me.lastDamage) + "  meta HP (round lost)", C_BAD });
+            if (me.lastDamage > 0) g_pops.push_back(Pop{ "-" + std::to_string(me.lastDamage) + "  meta HP", C_BAD });
             g_popsAt = now;
         }
         // A bet paid out (the tournament): at once.
@@ -1813,15 +1813,21 @@ namespace
         Point m = Mouse();
         bool hover = m.x >= SCRAP_X && m.x < SCRAP_X + SCRAP_W && m.y >= SCRAP_Y && m.y < SCRAP_Y + SCRAP_H;
         uint64_t age = pvp::NowMs() - g_popsAt;
-        if (!hover && !g_pops.empty() && age < 7000)
+        if (!hover && !g_pops.empty() && age < 8000)
         {
-            float a = age < 5500 ? 1.f : 1.f - (float)(age - 5500) / 1500.f;
+            // Below the resource counts, left of where the store opens (under the scrap count itself they lay over
+            // the store's BUY / SELL tabs - the store opens with the shop).
+            const int px = 128, py = 100;
+            float a = age < 6500 ? 1.f : 1.f - (float)(age - 6500) / 1500.f;
+            int pw = 0;
+            for (const Pop &pp : g_pops) pw = std::max(pw, (int)freetype::easy_measureWidth(F_TEXT, pp.text));
+            pw = std::min(198, pw + 20);
             int h = 8 + (int)g_pops.size() * 18;
-            pvpui::Plate(SCRAP_X, SCRAP_Y + SCRAP_H + 4, 250, h, GL_Color(C_GOOD.r, C_GOOD.g, C_GOOD.b, a));
+            pvpui::Plate(px, py, pw, h, GL_Color(C_GOOD.r, C_GOOD.g, C_GOOD.b, a));
             for (size_t i = 0; i < g_pops.size(); ++i)
             {
                 GL_Color c = g_pops[i].col; c.a = a;
-                Text(F_TEXT, SCRAP_X + 10, SCRAP_Y + SCRAP_H + 8 + (int)i * 18, g_pops[i].text, c);
+                Text(F_TEXT, px + 10, py + 4 + (int)i * 18, g_pops[i].text, c);
             }
         }
         if (!hover) return;
@@ -1852,7 +1858,7 @@ namespace
         std::vector<int> hs;
         for (const auto &x : l) { hs.push_back(std::max(16, (int)std::ceil(freetype::easy_measurePrintLines(F_SMALL, 0.f, 0.f, textW, x.first).y) + 4)); h += hs.back(); }
         h += 6;
-        int x = SCRAP_X, y = SCRAP_Y + SCRAP_H + 4;
+        int x = SCRAP_X, y = SCRAP_Y + SCRAP_H + 44; // (below FTL's own "Current scrap total" box, which is at the mouse)
         pvpui::Plate(x, y, W, h, C_TEXT);
         Text(F_HEAD, x + inset, y + 8, "SCRAP AND INCOME", C_TEXT);
         int cy = y + 34;

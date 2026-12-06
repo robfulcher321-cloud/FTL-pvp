@@ -4596,8 +4596,10 @@ void CustomEventsParser::LoadEvent(WorldManager *world, EventLoadList *eventList
     if (event) world->UpdateLocation(event);
 }
 
+std::string g_pvpLastEventLoaded; // PvP (PvpArena.cpp): which menu an open event window belongs to
 void CustomEventsParser::LoadEvent(WorldManager *world, std::string eventName, bool ignoreUnique, int seed, CustomEvent *parentEvent)
 {
+    g_pvpLastEventLoaded = eventName;
     SetCheckCargo(parentEvent);
     advancedCheckEquipment[2] = true;
 
