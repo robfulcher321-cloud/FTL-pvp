@@ -397,3 +397,12 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 - Ghost tag moved to the top of the window as a one-line name tag; the AI fight's status line below the window.
 - Seen, not changed: the bye player (3 players) gets a WIN and VICTORY for the round, then fights the ghost
   anyway and can lose that fight (DEFEAT screen behind the VICTORY banner); and the round waits for the shop timer.
+
+## 2026-12-06 23:15 - AI DIFFICULTY host setting (8300a3a, 3 copies, NOT published)
+- Robert: easy 111 222 333, medium 11 22 33, hard 12345 (sectors of the AI rounds' ships).
+- Easy 1 1 1 2 2 2 3 3 3 4, medium = the rule until now (1 1 2 2 3 3 4), both stop at sector 4 (the 2026-12-04
+  cap); hard 1 2 3 4 5 ... up to sector 8. With 8 rounds (4 AI rounds): easy 1 1 1 2, medium 1 1 2 2, hard 1 2 3 4.
+- Lobby row AI DIFFICULTY (- / +), default MEDIUM; UP NEXT says "an AI ship (sector N)"; help page says the sequence.
+  The draft note moved to the left column (it ran into START GAME).
+- Tested: HARD chosen with the lobby button reached the guests; round 1 sector level 0, round 3 sector level 1
+  (medium would still be 0). Org protocol 7: everybody must update together.
