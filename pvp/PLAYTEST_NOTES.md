@@ -339,3 +339,15 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   "2 - Sign and publish stable release.bat" on his PC, then check the release's signature and DLL in the cloud.
 - Org protocol 5: everyone on the new version (the updater offers it at launch).
 - Open: autofire - stay on between rounds (A) and/or fire at a random room with nothing aimed (B)?
+
+## 2026-12-06 18:12 - Robert: UI readability (notes, nothing built; to agree before building)
+- Wants: less redundant FTL UI, more explanation of the mode, FTL style kept.
+- Fuel: keep as a resource for ships that use it, hide when it doesn't apply (idea: hide when 0).
+- Music button (top, MV jukebox event STORAGE_CHECK_JUKEBOX) and the toggle button by O2 (MV event
+  COMBAT_CHECK_TOGGLE: drone attack/defence, Nano/Solid modes) - both did nothing when clicked. Both open FTL event
+  windows; check live whether the arena blocks them / they need something to toggle. Toggle matters for play.
+- Income: hover the scrap counter -> FTL-style tooltip: base, win, loss, win-streak bonus, loss-streak bonus,
+  interest on current scrap (interest doesn't exist yet - needs numbers). Every gain pops under the scrap counter
+  as green "+N for <reason>" lines, one per reason, stacked.
+- Today's income (code): base 40 every round, +20 for a win, streak bonus +10/+20/+30 for 2/3/4+ wins or losses in a
+  row, +20 more for a tournament win, bets. The shop panel shows only the total ("+60 scrap last round").
