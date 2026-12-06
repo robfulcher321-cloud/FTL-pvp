@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 5; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights
+static const uint16_t ORG_PROTOCOL_VERSION = 6; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights; 6: income by reason, interest
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
@@ -98,6 +98,10 @@ struct OrgSettings
     uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)
     int32_t incomeBase = 40;  // scrap after every fight
     int32_t incomeWin = 20;   // + this for a win
+    // Interest (Robert, 2026-12-06): 1 scrap per `interestPer` scrap kept when the shop closes, up to `interestMax`.
+    // interestPer 0: none.
+    uint8_t interestPer = 10;
+    uint8_t interestMax = 10;
     uint16_t betSeconds = 20; // the tournament: time to bet before each fight
     // Hull in player fights (Robert, 2026-12-06: "you get stronger and do more damage as the game goes on ... start at
     // 50% and work up by 5% every time you vs a player"): every ship has hullStart % of its hull in the game's first
@@ -133,6 +137,9 @@ struct OrgPlayer
     uint8_t place = 0;          // its final place once eliminated or the game is over (1 = the winner); 0 = still in it
     int32_t missiles = -1, droneParts = -1; // left after its last fight (-1: as its loadout says)
     int32_t lastDamage = 0, lastIncome = 0; // what the last round did to it (the round screen says so)
+    // lastIncome by reason (protocol 6): the hover box on the scrap count and the "+N for ..." lines under it.
+    int32_t incBase = 0, incWin = 0, incStreak = 0, incPrize = 0, incInterest = 0;
+    uint16_t incRound = 0;      // the round those were paid for
     uint8_t watching = ORG_NOBODY; // whose fight it watches (stage 5): that player's copy sends pictures while somebody does
     // The tournament's bets (stage 6): on whom and how much for the fight being bet on; what the last bet paid (+) or cost (-).
     uint8_t betOn = ORG_NOBODY;
@@ -234,6 +241,13 @@ int32_t OrgScaledDamage(int32_t damage, int stompPermille);
 // Scrap after a fight: base, + the win bonus, + a streak bonus (2 in a row +10, 3 +20, 4 or more +30; a win
 // streak and a loss streak alike).
 int32_t OrgIncome(const OrgSettings &set, bool won, int winStreak, int lossStreak);
+// The same by reason, with the tournament's prize and the interest on `kept` (the scrap held when the shop closed).
+// `noResult`: nobody won the fight - the base and the interest only, streaks untouched.
+struct OrgIncomeParts { int32_t base = 0, win = 0, streak = 0, prize = 0, interest = 0; int32_t Total() const { return base + win + streak + prize + interest; } };
+OrgIncomeParts OrgIncomeFor(const OrgSettings &set, bool won, int winStreak, int lossStreak, bool tournament, int32_t kept, bool noResult = false);
+int32_t OrgInterest(const OrgSettings &set, int32_t kept);
+// The streak bonus for a streak of `streak` (0 below 2).
+int32_t OrgStreakBonus(int streak);
 // The AI's sector level (0 - 7) for the k-th AI round (1 = the first) of a game with `total` of them: weak for
 // the first rounds, slowly harder, the last one at 7.
 int OrgAiLevel(int k, int total);

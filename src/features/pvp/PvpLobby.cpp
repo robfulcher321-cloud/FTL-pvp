@@ -1504,6 +1504,25 @@ bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout
     return true;
 }
 
+bool PvpLobbyLoadoutInfo(const std::vector<uint8_t> &loadout, PvpLoadoutInfo &out)
+{
+    out = PvpLoadoutInfo();
+    if (loadout.empty()) return false;
+    std::vector<uint8_t> bytes(loadout.begin(), loadout.end());
+    pvp::Reader r(bytes);
+    if (r.Type() != MsgType::LobbyPlayer) r.Fail();
+    Snapshot s;
+    s.Read(r);
+    if (!r.Ok()) return false;
+    for (const std::string &w : s.weapons) if (!w.empty()) out.weapons.push_back(Title("w", w));
+    for (const std::string &d : s.drones) if (!d.empty()) out.drones.push_back(Title("d", d));
+    for (const auto &a : s.augments) if (a.first.rfind("HIDDEN ", 0) != 0) out.augments.push_back(Title("a", a.first)); // (MV's hidden markers aren't augments to show)
+    out.systems = s.systems;
+    out.crew = (int)s.crew.size();
+    out.reactor = s.reactor;
+    return true;
+}
+
 std::string PvpLobbyStatus()
 {
     if (g_released) return std::string();

@@ -33,6 +33,15 @@ void PvpArenaAnnounceShip();                 // PvpArena.cpp: the held-back Aren
 class ShipManager;
 bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout, std::string &log);
 
+// A player's loadout at a glance (the players list's hover box): names as FTL shows them.
+struct PvpLoadoutInfo
+{
+    std::vector<std::string> weapons, drones, augments;
+    std::vector<std::pair<int, int>> systems; // type, level
+    int crew = 0, reactor = 0;
+};
+bool PvpLobbyLoadoutInfo(const std::vector<uint8_t> &loadout, PvpLoadoutInfo &out);
+
 // The player's name over a ship: 0 = this copy's own ship, 1 = the opponent's.
 std::string PvpLobbyNameOf(int localShip);
 

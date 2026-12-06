@@ -336,8 +336,10 @@ static void TestGame()
         const OrgPlayer &w = s2.players[0], &l = s2.players[c.MyId()];
         CHECK(s2.round.number == 2 && s2.round.kind == OrgRoundKind::PvP && s2.phase == OrgPhase::Playing && !s2.round.fighting,
               "every AI fight reported: round 2 (players against each other) begins with its shop");
-        CHECK(w.metaHp == 100 && w.wins == 1 && w.scrap == 150 + 60 && l.metaHp == 100 - 14 && l.losses == 1 && l.scrap == 60 + 40 && l.lastDamage == 14 && l.lastIncome == 40,
-              "a win: no damage, base + win scrap; a loss to the AI by a stomp: 1.4 x the round's 10 meta HP, base scrap");
+        CHECK(w.metaHp == 100 && w.wins == 1 && w.scrap == 150 + 60 + 10 && l.metaHp == 100 - 14 && l.losses == 1 && l.scrap == 60 + 40 + 6 && l.lastDamage == 14 && l.lastIncome == 46,
+              "a win: no damage, base + win scrap + interest (150 kept: +10, the most); a loss to the AI by a stomp: 1.4 x the round's 10 meta HP, base scrap + interest (60 kept: +6)");
+        CHECK(w.incBase == 40 && w.incWin == 20 && w.incStreak == 0 && w.incPrize == 0 && w.incInterest == 10 && w.incRound == 1 &&
+              l.incBase == 40 && l.incWin == 0 && l.incInterest == 6 && l.incRound == 1, "the income reaches everybody by reason, with its round");
     }
     // The pairings and the fight links the organiser asks for.
     const OrgRound &rd = d.State().round;
@@ -510,6 +512,14 @@ static void TestRoundMaths()
           OrgLossDamage(7, OrgRoundKind::AI) > OrgLossDamage(1, OrgRoundKind::AI), "damage: more later, more against a player, none in the tournament");
     CHECK(OrgIncome(set, true, 1, 0) == 60 && OrgIncome(set, false, 0, 1) == 40 && OrgIncome(set, true, 2, 0) == 70 && OrgIncome(set, false, 0, 3) == 60 && OrgIncome(set, true, 9, 0) == 90,
           "scrap: 40 base, +20 a win, streaks of 2 / 3 / 4+ give +10 / +20 / +30");
+    {
+        OrgIncomeParts a = OrgIncomeFor(set, true, 3, 0, true, 47);
+        OrgIncomeParts n = OrgIncomeFor(set, false, 0, 5, false, 500, true);
+        CHECK(a.base == 40 && a.win == 20 && a.streak == 20 && a.prize == 20 && a.interest == 4 && a.Total() == 104 && n.Total() == 40 + 10 && n.streak == 0,
+              "by reason: a 3rd tournament win in a row with 47 kept = 40 + 20 + 20 streak + 20 prize + 4 interest; no result: base + interest (capped at 10)");
+        OrgSettings off = set; off.interestPer = 0;
+        CHECK(OrgInterest(off, 500) == 0 && OrgInterest(set, 9) == 0 && OrgInterest(set, 99) == 9, "interest: 1 per 10 kept, none below 10, none when off");
+    }
     CHECK(OrgAiRounds(8, set) == 4 && OrgAiRounds(1, set) == 1, "8 rounds have 4 AI rounds");
     std::string levels;
     for (int k = 1; k <= 10; ++k) levels += std::to_string(OrgAiLevel(k, 10));

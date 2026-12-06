@@ -840,9 +840,10 @@ namespace
     }
     const char *ScreenName(Scr s) { static const char *n[] = { "none", "choice", "join", "lobby", "draft", "round", "preview", "over" }; return n[s]; }
 
-    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR, A_HULL_START, A_HULL_STEP };
+    enum Act { A_INFO = 100, A_INFO_BACK, A_HOST, A_JOIN_OPEN, A_JOIN_BACK, A_JOIN_GAME, A_JOIN_ADDR, A_EDIT_NAME, A_EDIT_ADDR, A_COLOUR, A_READY, A_START, A_LEAVE, A_KICK, A_SLOTS, A_ROUNDS, A_SCRAP, A_DRAFT, A_PICK, A_BACK_LOBBY, A_WATCH, A_BET, A_BET_AMOUNT, A_META, A_SHOPTIME, A_SUDDEN, A_HANGAR, A_HULL_START, A_HULL_STEP, A_HELP };
     struct Btn { int x, y, w, h, act, arg; std::string label; };
     std::vector<Btn> g_btns;
+    bool g_help = false; // the ? page (how the organised game works) is open
 
     Point Mouse()
     {
@@ -1002,6 +1003,7 @@ namespace
         int x = 170, y = 40, w = 940, h = 640;
         pvpui::Shade();
         Frame(x, y, w, h, "PVP LOBBY  -  " + st.gameName);
+        UiButton(x + w - 56, y + 16, 34, 30, "?", A_HELP); // (how the game works)
         Text(F_SMALL, x + 20, y + 60, std::to_string(st.Count()) + " of " + std::to_string((int)st.set.slots) + " players" + (host ? "   -   you are the host" : "   -   host: " + st.players[0].name), C_DIM);
 
         // The slots.
@@ -1420,7 +1422,11 @@ namespace
         if (!FightClockOn() || (mine && mine->done)) return std::string();
         int level = SuddenDeathLevel();
         if (level == 0) return "sudden death in " + Clock((int)((SuddenDeathStart() - g_clock.secs) * 1000.0));
-        return "SUDDEN DEATH x" + std::to_string(1 << std::min(level - 1, 5));
+        // (how fast the battery fires now: the x2 / x4 alone didn't say what it meant - Robert, 2026-12-06)
+        double every = std::max(0.25, 8.0 / (double)(1 << std::min(level - 1, 5)));
+        char b[48];
+        snprintf(b, sizeof(b), every >= 1.0 ? "%.0f s" : "%.2g s", every);
+        return "SUDDEN DEATH x" + std::to_string(1 << std::min(level - 1, 5)) + " (a shot at each ship every " + b + ")";
     }
     // The warning a minute before, and the start: a banner across the middle of the screen for a few seconds.
     void DrawSuddenDeathBanner()
@@ -1454,27 +1460,67 @@ namespace
         TextCentre(F_SMALL, x + w / 2, y + 27, sub, C_DIM);
     }
 
+    // What this round's fight is for us, in a few words (the shop's strip: "UP NEXT: ...").
+    std::string UpNext(const OrgState &st)
+    {
+        int me = g_org.MyId();
+        int hull = PvpOrgFightHullPercent();
+        std::string h = hull < 100 ? ", hull " + std::to_string(hull) + "%" : std::string(", full hull");
+        if (st.round.kind == pvp::OrgRoundKind::AI) return "an AI ship" + h;
+        if (st.round.kind == pvp::OrgRoundKind::Tournament) return "THE TOURNAMENT (no meta HP lost" + h + ")";
+        const pvp::OrgPairing *p = st.PairingOf(me);
+        if (!p) return "watching" + h;
+        int o = st.OpponentOf(me);
+        if (o >= 0) return st.players[o].name + h;
+        return OpponentLabel(st, *p, me) == "AI" ? "an AI ship" + h : "the ghost of " + st.players[p->ghost].name + h;
+    }
+    // The rounds of the game as a row of small boxes (like TFT's stage track): AI, P (players), T (the tournament);
+    // played ones dim, this one lit, the rest plain. Centred on cx.
+    void DrawRoundTrack(int cx, int y)
+    {
+        const OrgState &st = g_org.State();
+        int n = std::max(1, (int)st.set.rounds), bw = 30, gap = 4;
+        if (n > 16) { bw = 22; gap = 2; }
+        int total = n * bw + (n - 1) * gap, x0 = cx - total / 2;
+        for (int r = 1; r <= n; ++r)
+        {
+            pvp::OrgRoundKind k = pvp::OrgKindOfRound((uint32_t)r, st.set);
+            const char *lab = k == pvp::OrgRoundKind::AI ? "AI" : k == pvp::OrgRoundKind::Tournament ? "T" : "P";
+            int bx = x0 + (r - 1) * (bw + gap);
+            bool now = r == (int)st.round.number, past = r < (int)st.round.number;
+            GL_Color edge = now ? pvpui::Yellow() : past ? GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.6f) : k == pvp::OrgRoundKind::AI ? C_TEXT : C_BAD;
+            pvpui::Slot(bx, y, bw, 20, edge, now ? 0.75f : 0.55f);
+            TextCentre(F_SMALL, bx + bw / 2, y + 4, lab, past ? C_DIM : now ? pvpui::Yellow() : C_TEXT);
+        }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
     // In a run: a strip at the top of the screen with the round, the clock and how the other fights stand.
     void DrawRunStrip()
     {
         DrawGhostTag();
         DrawSuddenDeathBanner();
         const OrgState &st = g_org.State();
-        const int w = 560, x = 640 - w / 2, y = PvpLobbyShopping() ? 76 : 2; // (in the shop under FTL's top bar: at y 2 it hid the scrap count)
+        const bool shop = PvpLobbyShopping();
+        // (in the shop under FTL's top bar - at y 2 it hid the scrap count - and right of the scrap count, whose
+        // "+N for ..." lines go below it)
+        const int w = shop ? 600 : 560, x = shop ? 515 : 640 - w / 2, y = shop ? 76 : 2;
         if (st.phase == OrgPhase::Playing && !st.round.fighting && st.round.msLeft >= 0)
         {
-            // Between rounds (the shop): the time left at the top; everybody READY starts the round sooner.
+            // Between rounds (the shop): the time left at the top, what comes next; everybody READY starts it sooner.
             int ready = 0, all = 0;
             for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
                 if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
-            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP   " + Clock(st.round.msLeft) +
-                            "   -   ready " + std::to_string(ready) + " of " + std::to_string(all) + " (all ready: it starts now)";
+            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP " + Clock(st.round.msLeft) +
+                            "   -   UP NEXT: " + UpNext(st) + "   -   ready " + std::to_string(ready) + "/" + std::to_string(all);
             // Not over the store or the ship's screens: the strip sat on their tabs (BUY / SELL, the page arrows;
             // Robert, 2026-12-06). The shop panel on the left has the round and the time meanwhile.
             WorldManager *world = G_->GetWorld();
             CommandGui *gui = world ? world->commandGui : nullptr;
             if (gui && (gui->storeScreens.bOpen || gui->shipScreens.bOpen)) return;
             Strip(x, y, w, t);
+            UiButton(x + w + 6, y, 30, 26, "?", A_HELP);
+            DrawRoundTrack(x + w / 2, y + 30);
             return;
         }
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
@@ -1572,6 +1618,7 @@ namespace
             if (!PvpSpectateCanWatch(arg)) { err = "that fight isn't on (or it's yours)"; return false; }
             PvpSpectateWatch(arg);
             return true;
+        case A_HELP: g_help = !g_help; return true;
         case A_HANGAR:
         {
             // The menu's HANGAR entry (it stands where FTL's NEW GAME did, which a PvP run does not show): FTL's
@@ -1635,6 +1682,225 @@ namespace
     // while watching; the AI has no meta HP, so no bar.
     // Drawn as one of FTL's small boxes (a plate with cut corners), the bars as FTL's hull bar is: a dark slot
     // with a light edge, green, then yellow, then red as it empties.
+    std::string SystemName(int type)
+    {
+        std::string n = ShipSystem::SystemIdToName(type);
+        if (n == "pilot") n = "piloting"; else if (n == "mind") n = "mind control"; else if (n == "clonebay") n = "clone bay";
+        if (!n.empty()) n[0] = (char)toupper((unsigned char)n[0]);
+        return n;
+    }
+    std::string Join(const std::vector<std::string> &v)
+    {
+        std::string s;
+        for (const std::string &x : v) s += (s.empty() ? "" : ", ") + x;
+        return s;
+    }
+    // Hover a name in the players list: who they are at a glance - meta HP, record, streak, their ship and what is on
+    // it, what last round did to them (Robert, 2026-12-06: "like TFT ... see who's on a winning streak ... their
+    // loadout at a glance; the real detail: click in and spectate"). x / w: the list's; ry: the row's top.
+    void DrawPlayerCard(int id, int lx, int lw, int ry, bool leftOfList, bool canWatch)
+    {
+        const OrgState &st = g_org.State();
+        const OrgPlayer &p = st.players[id];
+        const int W = 310, inset = 12, textW = W - 2 * inset;
+        PvpLoadoutInfo info;
+        bool have = PvpLobbyLoadoutInfo(p.loadout, info);
+        struct Line { int font; std::string text; GL_Color col; int h; };
+        std::vector<Line> lines;
+        auto add = [&](int font, const std::string &t, GL_Color c) {
+            if (t.empty()) return;
+            int h = (int)std::ceil(freetype::easy_measurePrintLines(font, 0.f, 0.f, textW, t).y) + 3;
+            lines.push_back(Line{ font, t, c, std::max(h, 14) });
+        };
+        std::string record = "Meta HP " + std::to_string(std::max(0, (int)p.metaHp)) + " / " + std::to_string(st.set.metaHp) + "     " +
+                             std::to_string(p.wins) + " won, " + std::to_string(p.losses) + " lost";
+        add(F_SMALL, p.eliminated ? "OUT - place " + std::to_string(p.place) : record, p.eliminated ? C_BAD : C_TEXT);
+        if (p.winStreak >= 2) add(F_SMALL, "On a winning streak: " + std::to_string(p.winStreak) + " in a row", C_GOOD);
+        else if (p.lossStreak >= 2) add(F_SMALL, "On a losing streak: " + std::to_string(p.lossStreak) + " in a row", C_BAD);
+        ShipBlueprint *sb = p.ship.empty() ? nullptr : G_->GetBlueprints()->GetShipBlueprint(p.ship, -1);
+        GL_Texture *tex = p.ship.empty() ? nullptr : ShipPicture(p.ship);
+        std::string shipName = sb && sb->blueprintName == p.ship ? sb->desc.title.GetText() : p.ship;
+        std::vector<Line> after;
+        std::swap(lines, after); // (the lines under the picture)
+        add(F_TEXT, shipName, C_TEXT);
+        if (have)
+        {
+            add(F_SMALL, "Weapons: " + (info.weapons.empty() ? std::string("none") : Join(info.weapons)), C_TEXT);
+            if (!info.drones.empty()) add(F_SMALL, "Drones: " + Join(info.drones), C_TEXT);
+            std::vector<std::string> sys;
+            for (const auto &s : info.systems) sys.push_back(SystemName(s.first) + " " + std::to_string(s.second));
+            add(F_SMALL, "Systems: " + Join(sys), C_DIM);
+            if (!info.augments.empty()) add(F_SMALL, "Augments: " + Join(info.augments), C_DIM);
+            add(F_SMALL, "Crew " + std::to_string(info.crew) + "     Reactor " + std::to_string(info.reactor), C_DIM);
+        }
+        else add(F_SMALL, "(no loadout yet)", C_DIM);
+        if (p.lastDamage > 0) add(F_SMALL, "Last round: -" + std::to_string(p.lastDamage) + " meta HP", C_BAD);
+        else if (p.lastIncome > 0) add(F_SMALL, "Last round: +" + std::to_string(p.lastIncome) + " scrap", C_GOOD);
+        if (canWatch) add(F_SMALL, "Click to watch their fight", pvpui::Yellow());
+        std::swap(lines, after);
+        const int PIC = tex ? 110 : 0;
+        int h = 10 + 24;
+        for (const Line &l : lines) h += l.h;
+        h += PIC + 6;
+        for (const Line &l : after) h += l.h;
+        h += 6;
+        int x = leftOfList ? lx - W - 12 : lx + lw + 12;
+        int y = std::max(30, std::min(ry - 10, 712 - h));
+        pvpui::Plate(x, y, W, h, ColourOf(p.colour));
+        int cy = y + 8;
+        Text(F_HEAD, x + inset, cy, p.name, ColourOf(p.colour));
+        cy += 24;
+        for (const Line &l : lines) { pvpui::PrintWrapped(l.font, x + inset, cy, textW, l.text, l.col); cy += l.h; }
+        if (tex)
+        {
+            float sc = std::min(1.f, std::min((float)textW / (float)std::max(1, tex->width_), (float)PIC / (float)std::max(1, tex->height_)));
+            float tw = tex->width_ * sc, th = tex->height_ * sc;
+            CSurface::GL_BlitImage(tex, x + (W - tw) / 2.f, cy + 2 + (PIC - th) / 2.f, tw, th, 0.f, GL_Color(1.f, 1.f, 1.f, p.eliminated ? 0.35f : 1.f), false);
+            cy += PIC + 6;
+        }
+        for (const Line &l : after) { pvpui::PrintWrapped(l.font, x + inset, cy, textW, l.text, l.col); cy += l.h; }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
+    // ---- The scrap count (FTL's, top left): hover it for how income works; what each round paid pops up under it.
+    const int SCRAP_X = 384, SCRAP_Y = 8, SCRAP_W = 124, SCRAP_H = 40;
+    struct Pop { std::string text; GL_Color col; };
+    std::vector<Pop> g_pops;
+    uint64_t g_popsAt = 0;
+    uint16_t g_popsRound = 0;
+    int g_betSeen = 0;
+    bool InRunOfOurs()
+    {
+        CApp *app = App();
+        return g_org.InGame() && g_org.State().phase == OrgPhase::Playing && app && !app->menu.bOpen && app->gui && !PvpSpectateWatching() && G_->GetShipManager(0);
+    }
+    void UpdatePops()
+    {
+        const OrgPlayer &me = g_org.Me();
+        uint64_t now = pvp::NowMs();
+        // A round's pay: shown once this round's shop is on the screen (the round screen is over it before).
+        if (me.incRound != 0 && me.incRound != g_popsRound && PvpLobbyShopping())
+        {
+            g_popsRound = me.incRound;
+            g_pops.clear();
+            auto add = [&](int32_t n, const std::string &why) { if (n > 0) g_pops.push_back(Pop{ "+" + std::to_string(n) + "  " + why, C_GOOD }); };
+            add(me.incBase, "round income");
+            add(me.incWin, "win");
+            if (me.incStreak > 0) add(me.incStreak, me.winStreak >= 2 ? "win streak (" + std::to_string(me.winStreak) + " in a row)" : "loss streak (" + std::to_string(me.lossStreak) + " in a row)");
+            add(me.incPrize, "tournament win");
+            add(me.incInterest, "interest");
+            if (me.lastDamage > 0) g_pops.push_back(Pop{ "-" + std::to_string(me.lastDamage) + "  meta HP (round lost)", C_BAD });
+            g_popsAt = now;
+        }
+        // A bet paid out (the tournament): at once.
+        if (me.betResult != g_betSeen)
+        {
+            g_betSeen = me.betResult;
+            if (me.betResult != 0)
+            {
+                if (now - g_popsAt > 8000) g_pops.clear();
+                g_pops.push_back(Pop{ (me.betResult > 0 ? "+" : "") + std::to_string(me.betResult) + "  bet " + (me.betResult > 0 ? "won" : "lost"), me.betResult > 0 ? C_GOOD : C_BAD });
+                g_popsAt = now;
+            }
+        }
+    }
+    void DrawScrapInfo()
+    {
+        if (!InRunOfOurs()) return;
+        UpdatePops();
+        const OrgState &st = g_org.State();
+        const OrgPlayer &me = g_org.Me();
+        Point m = Mouse();
+        bool hover = m.x >= SCRAP_X && m.x < SCRAP_X + SCRAP_W && m.y >= SCRAP_Y && m.y < SCRAP_Y + SCRAP_H;
+        uint64_t age = pvp::NowMs() - g_popsAt;
+        if (!hover && !g_pops.empty() && age < 7000)
+        {
+            float a = age < 5500 ? 1.f : 1.f - (float)(age - 5500) / 1500.f;
+            int h = 8 + (int)g_pops.size() * 18;
+            pvpui::Plate(SCRAP_X, SCRAP_Y + SCRAP_H + 4, 250, h, GL_Color(C_GOOD.r, C_GOOD.g, C_GOOD.b, a));
+            for (size_t i = 0; i < g_pops.size(); ++i)
+            {
+                GL_Color c = g_pops[i].col; c.a = a;
+                Text(F_TEXT, SCRAP_X + 10, SCRAP_Y + SCRAP_H + 8 + (int)i * 18, g_pops[i].text, c);
+            }
+        }
+        if (!hover) return;
+        // The box: every way scrap comes in, with this player's own figures.
+        int scrapNow = G_->GetShipManager(0)->currentScrap;
+        const pvp::OrgSettings &s = st.set;
+        std::vector<std::pair<std::string, GL_Color>> l;
+        l.push_back({ "After every round you get:", C_TEXT });
+        l.push_back({ "+" + std::to_string(s.incomeBase) + "   for the round", C_GOOD });
+        l.push_back({ "+" + std::to_string(s.incomeWin) + "   for a win", C_GOOD });
+        l.push_back({ "+10 / +20 / +30   for a 2nd / 3rd / 4th+ win in a row - or loss in a row", C_GOOD });
+        if (s.interestPer > 0)
+            l.push_back({ "+1 for every " + std::to_string(s.interestPer) + " scrap you keep, up to +" + std::to_string(s.interestMax) + "   (keeping " +
+                          std::to_string(scrapNow) + " now: +" + std::to_string(pvp::OrgInterest(s, scrapNow)) + ")", C_GOOD });
+        l.push_back({ "+" + std::to_string(s.incomeWin) + "   more for winning a tournament fight", C_GOOD });
+        if (me.winStreak >= 1) l.push_back({ "You've won " + std::to_string(me.winStreak) + " in a row: another win pays +" + std::to_string(pvp::OrgStreakBonus(me.winStreak + 1)) + " streak bonus", C_TEXT });
+        else if (me.lossStreak >= 1) l.push_back({ "You've lost " + std::to_string(me.lossStreak) + " in a row: another loss pays +" + std::to_string(pvp::OrgStreakBonus(me.lossStreak + 1)) + " streak bonus", C_TEXT });
+        if (me.incRound != 0)
+        {
+            std::string t = "Round " + std::to_string(me.incRound) + " paid +" + std::to_string(me.lastIncome) + ":";
+            auto part = [&](int32_t n, const char *w) { if (n > 0) t += " " + std::string(w) + " " + std::to_string(n) + ","; };
+            part(me.incBase, "round"); part(me.incWin, "win"); part(me.incStreak, "streak"); part(me.incPrize, "tournament"); part(me.incInterest, "interest");
+            if (t.back() == ',') t.pop_back();
+            l.push_back({ t, C_DIM });
+        }
+        const int W = 430, inset = 12, textW = W - 2 * inset;
+        int h = 8 + 26;
+        std::vector<int> hs;
+        for (const auto &x : l) { hs.push_back(std::max(16, (int)std::ceil(freetype::easy_measurePrintLines(F_SMALL, 0.f, 0.f, textW, x.first).y) + 4)); h += hs.back(); }
+        h += 6;
+        int x = SCRAP_X, y = SCRAP_Y + SCRAP_H + 4;
+        pvpui::Plate(x, y, W, h, C_TEXT);
+        Text(F_HEAD, x + inset, y + 8, "SCRAP AND INCOME", C_TEXT);
+        int cy = y + 34;
+        for (size_t i = 0; i < l.size(); ++i) { pvpui::PrintWrapped(F_SMALL, x + inset, cy, textW, l[i].first, l[i].second); cy += hs[i]; }
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
+    // The ? page: how the organised game works, with this game's own figures.
+    void DrawHelp()
+    {
+        if (!g_help) return;
+        if (!g_org.InGame()) { g_help = false; return; }
+        const pvp::OrgSettings &s = g_org.State().set;
+        pvpui::Shade();
+        const int x = 190, y = 60, w = 900, h = 600;
+        Frame(x, y, w, h, "HOW THE PVP GAME WORKS");
+        int hullTo = std::min(100, (int)s.hullStart + (int)s.hullStep * 6);
+        std::string every = s.tournamentEvery ? "every " + std::to_string(s.tournamentEvery) + "th round" : "never (off)";
+        struct Sec { const char *head; std::string body; };
+        std::vector<Sec> secs = {
+            { "ROUNDS", std::to_string(s.rounds) + " rounds. Each starts with a shop (" + std::to_string(s.shopSeconds) + " s; everybody READY starts it sooner), then a fight. "
+                        "AI rounds: everybody against an AI ship, full hull. Player rounds (P): you against another player - or a ghost, a copy of a player's ship "
+                        "flown by the AI, when the number is odd. The tournament (T, " + every + "): fights one at a time, everybody else watches and bets." },
+            { "HULL", "In player fights both ships start with " + std::to_string(s.hullStart) + "% of their hull, " + std::to_string(s.hullStep) +
+                      "% more each player round after (" + std::to_string(hullTo) + "% by the 7th), never over 100%. Ships hit harder later, so hull grows too." },
+            { "META HP", "Everybody starts with " + std::to_string(s.metaHp) + ". A lost fight costs meta HP: more in later rounds, more against a player, more the better the winner's "
+                         "ship came out of it. At 0 you are out. An AI can't finish you (it leaves 1); a player or a ghost can. The tournament costs none." },
+            { "SCRAP", "After every round: +" + std::to_string(s.incomeBase) + ", +" + std::to_string(s.incomeWin) + " for a win, +10 / +20 / +30 for a 2nd / 3rd / 4th+ win or loss in a row, " +
+                       (s.interestPer ? "+1 for every " + std::to_string(s.interestPer) + " scrap you keep (up to +" + std::to_string(s.interestMax) + "), " : std::string()) +
+                       "+" + std::to_string(s.incomeWin) + " more for a tournament win, and bets. Hover your scrap for your own figures." },
+            { "SHOP", "Your own stock each round (REROLL for a new one). Systems, weapons, drones, augments, crew; SHIP for upgrades and the reactor. Your ship comes back whole "
+                      "every round, with what you bought." },
+            { "SUDDEN DEATH", "After " + std::to_string(s.fightSeconds / 60) + " min of a fight the battery fires at both ships - every shot hits, both ships alike - and twice as "
+                              "often every minute, until one is gone." },
+            { "WATCHING", "Your fight is over: hover a name on the right for their ship, click it to watch their fight. Esc stops watching." },
+        };
+        int cy = y + 70;
+        for (const Sec &sec : secs)
+        {
+            Text(F_TEXT, x + 30, cy, sec.head, pvpui::Yellow());
+            int bh = (int)std::ceil(freetype::easy_measurePrintLines(F_SMALL, 0.f, 0.f, w - 220, sec.body).y);
+            pvpui::PrintWrapped(F_SMALL, x + 180, cy + 2, w - 220, sec.body, C_TEXT);
+            cy += std::max(22, bh + 12);
+        }
+        UiButton(x + w / 2 - 60, y + h - 52, 120, 36, "CLOSE", A_HELP);
+        CSurface::GL_SetColor(COLOR_WHITE);
+    }
+
     void DrawMetaStack()
     {
         const OrgState &st = g_org.State();
@@ -1666,11 +1932,15 @@ namespace
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int ghost = pair && pair->b == pvp::ORG_NOBODY ? pair->ghost : -1;
         int metaMax = std::max(1, (int)st.set.metaHp);
+        int hoverId = -1, hoverY = 0;
+        bool hoverWatch = false;
+        Point mouse = Mouse();
         for (size_t k = 0; k < ids.size(); ++k)
         {
             int id = ids[k];
             const OrgPlayer &p = st.players[id];
             int ry = y + 5 + (int)k * ROW;
+            if (mouse.x >= x && mouse.x < x + W && mouse.y >= ry - 1 && mouse.y < ry - 1 + ROW - 2) { hoverId = id; hoverY = ry; }
             bool facing = st.round.fighting && (id == opp || id == ghost);
             // (a click on a player whose fight is on, not ours: watch it)
             bool canWatch = id != g_org.MyId() && id != me && !p.eliminated && PvpSpectateCanWatch(id);
@@ -1688,7 +1958,9 @@ namespace
             GL_Color bar = frac > 0.5f ? C_GOOD : frac > 0.25f ? pvpui::Yellow() : C_BAD;
             pvpui::Bar(x + 4, ry + 15 + dy, W - 8, 8, frac, bar, p.eliminated ? GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.6f) : hot ? pvpui::Yellow() : id == me || facing ? mark : C_TEXT);
             if (canWatch) { Btn b = { x, ry - 1, W, ROW - 2, A_WATCH, id, "" }; g_btns.push_back(b); }
+            if (id == hoverId) hoverWatch = canWatch;
         }
+        if (hoverId >= 0) DrawPlayerCard(hoverId, x, W, hoverY, PvpLobbyShopping(), hoverWatch);
         CSurface::GL_SetColor(COLOR_WHITE);
     }
 
@@ -1732,6 +2004,7 @@ void PvpOrgRender()
         if (g_org.InGame() && !App()->menu.bOpen) DrawRunStrip();
         DrawMetaStack();
         DrawFightEnd();
+        DrawScrapInfo();
         break;
     }
     // FTL's main menu in a PvP run: our entries of it (HOST GAME, JOIN GAME, HANGAR) are clicked like our buttons.
@@ -1739,11 +2012,14 @@ void PvpOrgRender()
     CSurface::GL_SetColor(COLOR_WHITE);
     PvpSpectateRender(); // (over all of it)
     if (s == S_NONE || s == S_ROUND) DrawBetting(); // (over the picture too: betting happens while the last fight's end is shown)
+    if (g_help) { g_btns.clear(); DrawHelp(); } // (over everything: only its CLOSE is a button while it is open)
     CSurface::GL_SetColor(COLOR_WHITE);
 }
 
 bool PvpOrgMouseDown(int x, int y)
 {
+    // The ? page is open: a click anywhere closes it (and nothing under it gets the click).
+    if (g_help) { g_help = false; return true; }
     // The betting panel's buttons are drawn over the spectator's picture: they come first.
     for (size_t i = g_btns.size(); i-- > 0;)
     {
@@ -1802,6 +2078,7 @@ bool PvpOrgMouseDown(int x, int y)
 
 bool PvpOrgKeyDown(int key, bool shift)
 {
+    if (g_help && (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_SPACE)) { g_help = false; return true; }
     if (PvpSpectateKeyDown(key)) return true;
     if (!g_edit && Screen() == S_PREVIEW && (key == 13 || key == 271)) return true; // (Enter must not start a run from the preview)
     if (!g_edit) return false;
@@ -2101,6 +2378,7 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("settings").Obj();
         j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft).K("draft_reference").I(st.set.draftReference);
         j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
+        j.K("interest_per").I(st.set.interestPer).K("interest_max").I(st.set.interestMax).K("help_open").B(g_help);
         j.K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
         j.K("fight_seconds").I(st.set.fightSeconds).K("tournament_every").I(st.set.tournamentEvery).K("income_base").I(st.set.incomeBase).K("income_win").I(st.set.incomeWin);
         j.EndObj();
@@ -2120,7 +2398,7 @@ void PvpOrgTestState(pvp::JOut &j)
             j.EndArr();
             j.K("wins").I(p.wins).K("losses").I(p.losses).K("win_streak").I(p.winStreak).K("loss_streak").I(p.lossStreak).K("meta_hp").I(p.metaHp).K("eliminated").B(p.eliminated);
             j.K("loadout_bytes").I((long long)p.loadout.size()).K("place").I(p.place).K("missiles").I(p.missiles).K("drone_parts").I(p.droneParts);
-            j.K("last_damage").I(p.lastDamage).K("last_income").I(p.lastIncome).K("bet_on").I(p.betOn == pvp::ORG_NOBODY ? -1 : p.betOn).K("bet_amount").I(p.betAmount).K("bet_result").I(p.betResult);
+            j.K("last_damage").I(p.lastDamage).K("last_income").I(p.lastIncome).K("inc_base").I(p.incBase).K("inc_win").I(p.incWin).K("inc_streak").I(p.incStreak).K("inc_prize").I(p.incPrize).K("inc_interest").I(p.incInterest).K("inc_round").I(p.incRound).K("bet_on").I(p.betOn == pvp::ORG_NOBODY ? -1 : p.betOn).K("bet_amount").I(p.betAmount).K("bet_result").I(p.betResult);
             j.EndObj();
         }
         j.EndObj();
@@ -2171,9 +2449,11 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (err.empty() && req.Has("scrap")) DoAct(A_SCRAP, req.IntOr("scrap", s.scrap) - s.scrap, err);
         if (err.empty() && req.Has("draft") && (req.IntOr("draft", 3) != 0) != (s.draft != 0)) DoAct(A_DRAFT, 0, err);
         // (no buttons for these yet: the test interface sets them directly)
-        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step")))
+        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step") || req.Has("interest_per") || req.Has("interest_max")))
         {
             pvp::OrgSettings n = g_org.State().set;
+            n.interestPer = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_per", n.interestPer)));
+            n.interestMax = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_max", n.interestMax)));
             n.hullStart = (uint8_t)std::max(10, std::min(100, req.IntOr("hull_start", n.hullStart)));
             n.hullStep = (uint8_t)std::max(0, std::min(50, req.IntOr("hull_step", n.hullStep)));
             n.shopSeconds = (uint16_t)std::max(3, std::min(600, req.IntOr("shop_seconds", n.shopSeconds)));

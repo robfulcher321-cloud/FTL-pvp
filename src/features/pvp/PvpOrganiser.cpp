@@ -73,7 +73,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
 {
     w.U32(s.gameId).Str(s.gameName).U8((uint8_t)s.phase).U32(s.draftNo);
     w.U8(s.set.slots).U16(s.set.rounds).I32(s.set.scrap).I32(s.set.scrapFloor).U8(s.set.draft).I32(s.set.draftReference).I32(s.set.metaHp).U16(s.set.shopSeconds).I32(s.set.rerollCost);
-    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.set.hullStart).U8(s.set.hullStep).U8(s.winner);
+    w.U16(s.set.fightSeconds).U8(s.set.tournamentEvery).I32(s.set.incomeBase).I32(s.set.incomeWin).U16(s.set.betSeconds).U8(s.set.hullStart).U8(s.set.hullStep).U8(s.set.interestPer).U8(s.set.interestMax).U8(s.winner);
     w.U32(s.round.number).U8((uint8_t)s.round.kind).I32(s.round.msLeft).U8(s.round.fighting ? 1 : 0).U8(s.round.aiLevel).U8(s.round.current).U8(s.round.betting ? 1 : 0).U8((uint8_t)s.round.pairings.size());
     for (const OrgPairing &p : s.round.pairings) w.U8(p.a).U8(p.b).U8(p.host).Str(p.hostAddr).U16(p.hostPort).U8(p.winner).U8(p.done ? 1 : 0).U8(p.ghost).U8(p.ghostStands ? 1 : 0).U16(p.stomp);
     uint8_t mask = 0;
@@ -89,6 +89,7 @@ void OrgWriteState(Writer &w, const OrgState &s)
         w.U8((uint8_t)p.pick).Str(p.ship).I32(p.shipValue).I32(p.scrap);
         w.I32(p.metaHp).U16(p.wins).U16(p.losses).U16(p.winStreak).U16(p.lossStreak).U32(p.shopSeed).U16(p.rerolls);
         w.U8(p.place).I32(p.missiles).I32(p.droneParts).I32(p.lastDamage).I32(p.lastIncome).U8(p.watching).U8(p.betOn).I32(p.betAmount).I32(p.betResult);
+        w.I32(p.incBase).I32(p.incWin).I32(p.incStreak).I32(p.incPrize).I32(p.incInterest).U16(p.incRound);
         WriteBytes(w, p.loadout);
     }
     for (int i = 0; i < ORG_MAX_PLAYERS; ++i)
@@ -100,7 +101,7 @@ bool OrgReadState(Reader &r, OrgState &s)
     s = OrgState();
     s.gameId = r.U32(); s.gameName = r.Str(); s.phase = (OrgPhase)r.U8(); s.draftNo = r.U32();
     s.set.slots = r.U8(); s.set.rounds = r.U16(); s.set.scrap = r.I32(); s.set.scrapFloor = r.I32(); s.set.draft = r.U8(); s.set.draftReference = r.I32(); s.set.metaHp = r.I32(); s.set.shopSeconds = r.U16(); s.set.rerollCost = r.I32();
-    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.set.hullStart = r.U8(); s.set.hullStep = r.U8(); s.winner = r.U8();
+    s.set.fightSeconds = r.U16(); s.set.tournamentEvery = r.U8(); s.set.incomeBase = r.I32(); s.set.incomeWin = r.I32(); s.set.betSeconds = r.U16(); s.set.hullStart = r.U8(); s.set.hullStep = r.U8(); s.set.interestPer = r.U8(); s.set.interestMax = r.U8(); s.winner = r.U8();
     s.round.number = r.U32(); s.round.kind = (OrgRoundKind)r.U8(); s.round.msLeft = r.I32(); s.round.fighting = r.U8() != 0; s.round.aiLevel = r.U8(); s.round.current = r.U8(); s.round.betting = r.U8() != 0;
     int n = r.U8();
     for (int i = 0; i < n && r.Ok() && i < ORG_MAX_PLAYERS; ++i)
@@ -123,6 +124,7 @@ bool OrgReadState(Reader &r, OrgState &s)
         p.pick = (int8_t)r.U8(); p.ship = r.Str(); p.shipValue = r.I32(); p.scrap = r.I32();
         p.metaHp = r.I32(); p.wins = r.U16(); p.losses = r.U16(); p.winStreak = r.U16(); p.lossStreak = r.U16(); p.shopSeed = r.U32(); p.rerolls = r.U16();
         p.place = r.U8(); p.missiles = r.I32(); p.droneParts = r.I32(); p.lastDamage = r.I32(); p.lastIncome = r.I32(); p.watching = r.U8(); p.betOn = r.U8(); p.betAmount = r.I32(); p.betResult = r.I32();
+        p.incBase = r.I32(); p.incWin = r.I32(); p.incStreak = r.I32(); p.incPrize = r.I32(); p.incInterest = r.I32(); p.incRound = r.U16();
         std::string lo = r.Str();
         p.loadout.assign(lo.begin(), lo.end());
     }
@@ -229,11 +231,29 @@ int32_t OrgScaledDamage(int32_t damage, int stompPermille)
     return (int32_t)(((long long)damage * (600 + 800 * s / 1000) + 500) / 1000);
 }
 
+int32_t OrgStreakBonus(int streak) { return streak >= 2 ? 10 * std::min(3, streak - 1) : 0; }
+
 int32_t OrgIncome(const OrgSettings &set, bool won, int winStreak, int lossStreak)
 {
-    int streak = won ? winStreak : lossStreak;
-    int bonus = streak >= 2 ? 10 * std::min(3, streak - 1) : 0;
-    return std::max(0, set.incomeBase) + (won ? std::max(0, set.incomeWin) : 0) + bonus;
+    return std::max(0, set.incomeBase) + (won ? std::max(0, set.incomeWin) : 0) + OrgStreakBonus(won ? winStreak : lossStreak);
+}
+
+int32_t OrgInterest(const OrgSettings &set, int32_t kept)
+{
+    if (set.interestPer == 0 || kept <= 0) return 0;
+    return std::min((int32_t)set.interestMax, kept / (int32_t)set.interestPer);
+}
+
+OrgIncomeParts OrgIncomeFor(const OrgSettings &set, bool won, int winStreak, int lossStreak, bool tournament, int32_t kept, bool noResult)
+{
+    OrgIncomeParts p;
+    p.base = std::max(0, set.incomeBase);
+    p.interest = OrgInterest(set, kept);
+    if (noResult) return p;
+    p.win = won ? std::max(0, set.incomeWin) : 0;
+    p.streak = OrgStreakBonus(won ? winStreak : lossStreak);
+    p.prize = won && tournament ? std::max(0, set.incomeWin) : 0; // (the tournament's prize: the win bonus twice)
+    return p;
 }
 
 int OrgAiRounds(int rounds, const OrgSettings &set)
@@ -888,7 +908,7 @@ void Organiser::HostTickRound(uint64_t now)
 void Organiser::HostEndRound()
 {
     OrgRound &rd = state.round;
-    for (OrgPlayer &pl : state.players) { pl.lastDamage = 0; pl.lastIncome = 0; }
+    for (OrgPlayer &pl : state.players) { pl.lastDamage = 0; pl.lastIncome = 0; pl.incBase = pl.incWin = pl.incStreak = pl.incPrize = pl.incInterest = 0; }
     for (const OrgPairing &p : rd.pairings)
     {
         // (a ghost that stands in for a player: that player's result - a ghost win is reported as ORG_AI)
@@ -897,12 +917,19 @@ void Organiser::HostEndRound()
         {
             if (who == ORG_NOBODY) continue;
             OrgPlayer &pl = state.players[who];
-            if (p.winner == ORG_NOBODY) { pl.lastIncome = OrgIncome(state.set, false, 0, 0); pl.scrap += pl.lastIncome; continue; } // (no winner: base income, streaks untouched)
+            // (interest on what it kept: its scrap now, before this round's income - what was left at GO, and bets)
+            int32_t kept = std::max(0, pl.scrap);
+            auto pay = [&](const OrgIncomeParts &in) {
+                pl.incBase = in.base; pl.incWin = in.win; pl.incStreak = in.streak; pl.incPrize = in.prize; pl.incInterest = in.interest;
+                pl.incRound = (uint16_t)rd.number;
+                pl.lastIncome = in.Total();
+                pl.scrap += pl.lastIncome;
+            };
+            if (p.winner == ORG_NOBODY) { pay(OrgIncomeFor(state.set, false, 0, 0, false, kept, true)); continue; } // (no winner: base income, streaks untouched)
             bool won = p.winner != ORG_BOTH && (p.winner == who || (who == second && p.b == ORG_NOBODY && p.winner == ORG_AI));
             if (won) { ++pl.wins; ++pl.winStreak; pl.lossStreak = 0; }
             else { ++pl.losses; ++pl.lossStreak; pl.winStreak = 0; }
-            pl.lastIncome = OrgIncome(state.set, won, pl.winStreak, pl.lossStreak) + (won && rd.kind == OrgRoundKind::Tournament ? std::max(0, state.set.incomeWin) : 0); // (the tournament's prize: the win bonus twice)
-            pl.scrap += pl.lastIncome;
+            pay(OrgIncomeFor(state.set, won, pl.winStreak, pl.lossStreak, rd.kind == OrgRoundKind::Tournament, kept));
             if (!won)
             {
                 int32_t dmg = OrgScaledDamage(OrgLossDamage(rd.number, rd.kind), p.stomp);
@@ -1537,9 +1564,11 @@ bool Organiser::SetSettings(const OrgSettings &sIn, std::string *why)
     s.betSeconds = (uint16_t)std::max(3, std::min(120, (int)s.betSeconds));
     s.hullStart = (uint8_t)std::max(10, std::min(100, (int)s.hullStart));
     s.hullStep = (uint8_t)std::max(0, std::min(50, (int)s.hullStep));
+    s.interestPer = (uint8_t)std::min(100, (int)s.interestPer);
+    s.interestMax = (uint8_t)std::min(100, (int)s.interestMax);
     if (s.slots == o.slots && s.rounds == o.rounds && s.scrap == o.scrap && s.scrapFloor == o.scrapFloor && s.draft == o.draft && s.draftReference == o.draftReference && s.metaHp == o.metaHp && s.shopSeconds == o.shopSeconds &&
         s.rerollCost == o.rerollCost && s.fightSeconds == o.fightSeconds && s.tournamentEvery == o.tournamentEvery && s.incomeBase == o.incomeBase && s.incomeWin == o.incomeWin && s.betSeconds == o.betSeconds &&
-        s.hullStart == o.hullStart && s.hullStep == o.hullStep) return true;
+        s.hullStart == o.hullStart && s.hullStep == o.hullStep && s.interestPer == o.interestPer && s.interestMax == o.interestMax) return true;
     state.set = s;
     // What everybody said READY to has changed.
     for (int i = 1; i < ORG_MAX_PLAYERS; ++i) state.players[i].ready = false;
@@ -1595,7 +1624,7 @@ bool Organiser::Start(const std::vector<OrgOffer> &pool, uint32_t startSeed, std
         pl.eliminated = false;
         pl.place = 0;
         pl.missiles = pl.droneParts = -1;
-        pl.lastDamage = pl.lastIncome = 0;
+        pl.lastDamage = pl.lastIncome = 0; pl.incBase = pl.incWin = pl.incStreak = pl.incPrize = pl.incInterest = 0; pl.incRound = 0;
         pl.loadout.clear();
         pl.ready = false;
     }
