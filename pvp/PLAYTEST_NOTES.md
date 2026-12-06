@@ -378,3 +378,22 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   ship" in the shop panel, and the round waits for the shop timer (bye player never READY). The toggle menu also has
   MV's "instant clone/heal out of combat" and "speed UI" options - harmless in the shop.
 - Open for Robert: tie-break for simultaneous kills (both lose, seen round 2 of the 181ab13 test); autofire A/B.
+
+## 2026-12-06 22:40-23:50 - enemy window measured for every fight (1fd5185, 3 copies, NOT published)
+- Robert's screenshot (181ab13 test): a ghost's ship stuck out of FTL's fixed enemy window. AI and ghost fights
+  never used the measured window (only player fights did); nobody had checked them.
+- Now every arena fight (player, AI, ghost, watched) measures the window to the ship: hull art, room grid and
+  shield bubble, horizontally AND vertically (vertically only the hull art was fitted before), at least FTL's
+  boss-box width (a small AI ship's class text went off-screen), both ships scaled so they fit side by side.
+- Each fight logs "arena: fit ok/NO ... sticks out by N px"; the test state has window_fit_ship / _over_px.
+- pvp/tests/window_sweep.py: every Multiverse 5.5.1 ship (491 in the AI lists, 313 player ships) and every pair
+  (251,652) laid out as the game does: none sticks out, no overlap between the ships, smallest scale 0.66
+  (Dynasty v Dynasty). Its numbers match the game's own log for the ships seen in fights (Bishop 682, Orchid
+  crewser 787 wide, ...). Our ship may still go up to 80 px off the left edge (engines first) - as designed.
+- Tested in game: MU_FED_DESTROYER (tallest AI ship), MU_PIRATE_ENGINEER_CARRYSHIP (widest), MU_REBEL_FIGHTER,
+  MU_GHOST_MANTIS_FIGHTER (small), ghosts of ROCKMAN_3 and CREW_SHIP_SLOT2_2: all "fit ok", screenshots looked.
+- AI ships (enemy art, standing up) are not mirrored; player / ghost ships are, as before.
+- ENEMY FTL CHARGING: stopping its tracker did not work (seen on screen); now not drawn (hooked at drawing): gone.
+- Ghost tag moved to the top of the window as a one-line name tag; the AI fight's status line below the window.
+- Seen, not changed: the bye player (3 players) gets a WIN and VICTORY for the round, then fights the ghost
+  anyway and can lose that fight (DEFEAT screen behind the VICTORY banner); and the round waits for the shop timer.
