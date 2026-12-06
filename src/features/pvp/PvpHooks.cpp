@@ -130,12 +130,13 @@ HOOK_METHOD(MouseControl, OnRender, () -> void)
         default: color = GL_Color(1.f, 0.9f, 0.45f, 1.f); break;
         }
         CSurface::GL_SetColor(color);
-        if (PvpArenaFighting())
+        if (PvpArenaFighting() || PvpArenaAiFighting())
         {
             // In a fight the top-right corner belongs to the enemy window, so
             // use one short line in the gap below it (left of the subsystems).
+            // (An AI / ghost fight too: its window is as wide now - 2026-12-06.)
             std::string line = status;
-            std::string combat = PvpCombatStatus();
+            std::string combat = PvpArenaAiFighting() ? PvpArenaStatus() : PvpCombatStatus();
             if (!combat.empty()) line += "  |  " + combat;
             freetype::easy_print(10, 660.f, 608.f, line);
             CSurface::GL_SetColor(COLOR_WHITE);

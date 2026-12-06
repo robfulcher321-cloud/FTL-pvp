@@ -1453,11 +1453,21 @@ namespace
         const pvp::OrgPairing *p = st.PairingOf(g_org.MyId());
         if (!p || p->ghost == pvp::ORG_NOBODY || p->ghost >= pvp::ORG_MAX_PLAYERS) return;
         const OrgPlayer &g = st.players[p->ghost];
-        std::string sub = p->ghostStands ? "GHOST - fighting for them (their line is down)" : g.eliminated ? "GHOST - eliminated" : "GHOST - a copy of their ship";
-        int w = 300, x = 1280 - w - 8, y = 30;
-        pvpui::Plate(x, y, w, 46, ColourOf(g.colour));
-        TextCentre(F_HEAD, x + w / 2, y + 7, g.name, ColourOf(g.colour));
-        TextCentre(F_SMALL, x + w / 2, y + 27, sub, C_DIM);
+        // One line at the top of the enemy window, under FTL's hull and shield bars, see-through like a player's
+        // name tag (the top-right corner, where it was, is the window's own since the window is measured to the
+        // ship - Robert's screenshot, 2026-12-06).
+        std::string text = "GHOST of " + g.name + (p->ghostStands ? " (fighting for them: their line is down)" : g.eliminated ? " (eliminated)" : "");
+        CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
+        if (!gui) return;
+        CombatControl &cc = gui->combatControl;
+        Point box = cc.GetHostileBoxSize();
+        int cx = cc.position.x + cc.boxPosition.x + box.x / 2, y = cc.position.y + cc.boxPosition.y + 84;
+        int tw = freetype::easy_measureWidth(13, text);
+        GL_Color c = ColourOf(g.colour);
+        pvpui::Slot(cx - tw / 2 - 9, y - 4, tw + 18, 24, GL_Color(c.r, c.g, c.b, 0.7f), 0.55f);
+        CSurface::GL_SetColor(c);
+        freetype::easy_printCenter(13, (float)cx, (float)y, text);
+        CSurface::GL_SetColor(COLOR_WHITE);
     }
 
     // What this round's fight is for us, in a few words (the shop's strip: "UP NEXT: ...").

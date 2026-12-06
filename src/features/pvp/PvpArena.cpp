@@ -455,11 +455,6 @@ void PvpArenaTick()
         }
     }
 
-    // "ENEMY FTL CHARGING": no ship jumps away in PvP (an AI round's enemy is kept from it, above) - the warning told
-    // of something that never happens (Robert, 2026-12-06: hide the UI that does nothing).
-    if (gui && g_state != ArenaState::Inactive && gui->combatControl.ftlWarning.tracker.running)
-        gui->combatControl.ftlWarning.tracker.Stop(false);
-
     if ((g_state == ArenaState::Fighting || g_state == ArenaState::AiFight) && gui && !PvpLinkPaused() && !gui->choiceBox.bOpen && (gui->bPaused || gui->bAutoPaused))
     {
         // FTL's pause flag set without passing SetPaused's arena check: a window
@@ -984,6 +979,27 @@ HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
 // calls follows: hull, floor, rooms, interiors, doors, walls, the shield
 // bubble, weapons on their mounts, crew, fire, breaches, shots and drones in
 // that ship's space, beams, the aiming marks.
+// "ENEMY FTL CHARGING" (CombatControl's ftlWarning): nobody jumps away in the arena - an AI round's enemy is
+// kept from it (ShipManager::OnLoop above) - so the warning tells of nothing. Not drawn in an arena fight.
+// (Stopping its tracker each tick did not do it, tested 2026-12-06: FTL starts it again before it is drawn.)
+static bool ArenaHidesWarning(WarningMessage *w)
+{
+    CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
+    return g_state != ArenaState::Inactive && gui && w == &gui->combatControl.ftlWarning;
+}
+HOOK_METHOD(WarningMessage, OnRender, () -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> WarningMessage::OnRender -> Begin (PvpArena.cpp)\n")
+    if (ArenaHidesWarning(this)) return;
+    super();
+}
+HOOK_METHOD(WarningMessage, RenderWithAlpha, (float alpha) -> void)
+{
+    LOG_HOOK("HOOK_METHOD -> WarningMessage::RenderWithAlpha -> Begin (PvpArena.cpp)\n")
+    if (ArenaHidesWarning(this)) return;
+    super(alpha);
+}
+
 HOOK_METHOD_PRIORITY(CommandGui, RenderPlayerShip, -1000, (Point &shipCenter, float jumpScale) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RenderPlayerShip -> Begin (PvpArena.cpp)\n")
