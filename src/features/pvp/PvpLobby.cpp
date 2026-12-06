@@ -780,6 +780,9 @@ namespace
                     int extra = kv.second - (had[c].count(kv.first) ? had[c][kv.first] : 0);
                     if (extra <= 0) continue;
                     int inStock = stockLeft[c].count(kv.first) ? stockLeft[c][kv.first] : 0;
+                    if (!ToggleFamily(kv.first).empty()) // (bought, then toggled to its other mode: still the stock's)
+                        for (const auto &sl : stockLeft[c])
+                            if (sl.first != kv.first && ToggleFamily(sl.first) == ToggleFamily(kv.first)) inStock += sl.second;
                     int score = extra > inStock ? 1000000 : (price[c].count(kv.first) ? price[c][kv.first] : 0);
                     if (score > best) { best = score; freeDrone = kv.first; }
                 }
@@ -795,6 +798,12 @@ namespace
                         if (bm->droneBlueprints.count(kv.first)) cost += bm->droneBlueprints[kv.first].desc.cost / 2;
                     }
                     else if (stockLeft[c][kv.first] > 0) { --stockLeft[c][kv.first]; cost += price[c][kv.first]; }
+                    else if (c < 3 && !ToggleFamily(kv.first).empty() && [&] {
+                        // Bought this round and toggled to its other mode before the fight: the stock's item.
+                        for (auto &sl : stockLeft[c])
+                            if (sl.second > 0 && ToggleFamily(sl.first) == ToggleFamily(kv.first)) { --sl.second; cost += price[c][sl.first]; return true; }
+                        return false;
+                    }()) {}
                     else refuse(std::string("the ") + what[c] + " " + kv.first + " is not in this round's stock" + (price[c].count(kv.first) ? " that often" : ""));
                 }
             }
