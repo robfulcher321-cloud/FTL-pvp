@@ -1815,13 +1815,13 @@ namespace
         uint64_t age = pvp::NowMs() - g_popsAt;
         if (!hover && !g_pops.empty() && age < 8000)
         {
-            // Below the resource counts, left of where the store opens (under the scrap count itself they lay over
+            // Below the resource counts, left of where the store opens (and right of the toggle button) (under the scrap count itself they lay over
             // the store's BUY / SELL tabs - the store opens with the shop).
-            const int px = 128, py = 100;
+            const int px = 150, py = 100;
             float a = age < 6500 ? 1.f : 1.f - (float)(age - 6500) / 1500.f;
             int pw = 0;
             for (const Pop &pp : g_pops) pw = std::max(pw, (int)freetype::easy_measureWidth(F_TEXT, pp.text));
-            pw = std::min(198, pw + 20);
+            pw = std::min(176, pw + 20);
             int h = 8 + (int)g_pops.size() * 18;
             pvpui::Plate(px, py, pw, h, GL_Color(C_GOOD.r, C_GOOD.g, C_GOOD.b, a));
             for (size_t i = 0; i < g_pops.size(); ++i)
