@@ -406,3 +406,7 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   The draft note moved to the left column (it ran into START GAME).
 - Tested: HARD chosen with the lobby button reached the guests; round 1 sector level 0, round 3 sector level 1
   (medium would still be 0). Org protocol 7: everybody must update together.
+- 2026-12-07 00:04 PUBLISHED as stable 8300a3a (serial 489004; signature and DLL sha checked in the cloud).
+  First run of the script labelled it "41b5afe": the script names the build from pvp_build.txt, which my hand
+  install (GitHub rate limit on Robert's PC) had not updated. Fixed the file, published again. The DLL was right
+  both times (the launcher compares the DLL's sha, not the name).
