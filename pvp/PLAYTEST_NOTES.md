@@ -364,3 +364,17 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   HullNumbers.cpp); hiding fuel alone leaves a hole - left as is unless Robert wants it redrawn.
 - Test plan: 3 copies to round 2+: hover scrap (box), pops after round 1, hover names (card), strip UP NEXT +
   round boxes, ? in shop and lobby (opens, click/Esc closes), sudden death text after fight_seconds.
+
+## 2026-12-06 22:00-23:30 - UI batch finished and tested (41b5afe, 3 copies)
+- MV's toggle menu and jukebox open between rounds (shop), closed in a fight (log: "only between rounds"). The storage
+  menu stays closed: a stored item would be outside what the host checks and be lost.
+- Host check: a toggle swap is not a purchase. Tested: toggle a drone bought LAST round (COMBAT_1_LASER -> BEAM: ok,
+  0 spent) and one bought THIS shop (BATTLETOG_DEFEND -> BOARDER: ok, 50 accounted; before the fix it was refused).
+  Toggle pairs: 110 from MV 5.5.1 events_special_storage.xml (100 drone, 8 weapon, 2 augment).
+- MV's speed buttons not drawn in PvP runs; "ENEMY FTL CHARGING" warning stopped in arena fights.
+- Income popups at x=150 (right of the toggle button, left of the store); scrap tooltip below FTL's own; strip
+  "UP NEXT: TOURNAMENT, hull 55%" fits.
+- Seen, not changed: the 3-player bye shows "UP NEXT: the ghost of X" on the strip but "Next: a fight against an AI
+  ship" in the shop panel, and the round waits for the shop timer (bye player never READY). The toggle menu also has
+  MV's "instant clone/heal out of combat" and "speed UI" options - harmless in the shop.
+- Open for Robert: tie-break for simultaneous kills (both lose, seen round 2 of the 181ab13 test); autofire A/B.
