@@ -351,3 +351,16 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   as green "+N for <reason>" lines, one per reason, stacked.
 - Today's income (code): base 40 every round, +20 for a win, streak bonus +10/+20/+30 for 2/3/4+ wins or losses in a
   row, +20 more for a tournament win, bets. The shop panel shows only the total ("+60 scrap last round").
+
+## 2026-12-06 evening - UI batch built (a82d8d5), NOT tested in the game yet (PC off)
+- Agreed with Robert 18:20: income box on scrap hover + "+N reason" lines; player hover card (ship picture,
+  loadout, record, streak); UP NEXT + round boxes in the shop strip; ? page; sudden death rate. Toggle (MV
+  COMBAT_CHECK_TOGGLE): should work between rounds (shop), not in fights - like the real game. Check live.
+- Interest: +1 per 10 kept at GO, max +10 (org protocol 6). Organiser unit tests pass (pvp/tests/run.sh).
+- Result-screen breakdown: folded into the "+N reason" lines (incl. "-N meta HP (round lost)") shown when the
+  next shop opens - the round's figures only exist once every fight of the round is over.
+- Not done, need the game on screen: hide pause/speed buttons in player fights and the enemy FTL bar (find what
+  draws them), the toggle / jukebox buttons. Fuel: FTL draws fuel/missiles/drones as one piece (Hyperspace
+  HullNumbers.cpp); hiding fuel alone leaves a hole - left as is unless Robert wants it redrawn.
+- Test plan: 3 copies to round 2+: hover scrap (box), pops after round 1, hover names (card), strip UP NEXT +
+  round boxes, ? in shop and lobby (opens, click/Esc closes), sudden death text after fight_seconds.
