@@ -291,6 +291,9 @@ namespace
             if (PvpArenaView(0, ox, oy, sc)) j.K("view_own_x").F(ox).K("view_own_y").F(oy).K("view_scale").F(sc);
             if (PvpArenaView(1, ox, oy, sc, &mir, &axis)) j.K("view_opp_x").F(ox).K("view_opp_y").F(oy).K("view_opp_mirror").B(mir).K("view_opp_axis").F(axis);
             j.K("mirror_opponent").B(PvpArenaMirror());
+            std::string fitShip;
+            int over = PvpArenaLastFit(fitShip);
+            j.K("window_fit_ship").S(fitShip).K("window_fit_over_px").I(over);
         }
         j.K("link").S(t.link == 0 ? "ok" : (t.link == 1 ? "paused" : "over"));
         j.K("link_why").S(t.linkWhy);
@@ -1844,6 +1847,13 @@ namespace
         else if (what == "lobby") PvpLobbyTestAct(req, j, err);
         else if (what == "org") PvpOrgTestAct(req, j, err);
         else if (what == "film") ActFilm(req, j, err);
+        else if (what == "test_ai_ship")
+        {
+            // The enemy of this copy's next AI fights ("" = FTL's ship generator again): to check ship by ship
+            // that the measured window holds it (arena: fit ... in pvp_netlog.txt; window_fit_* in state).
+            PvpArenaTestAiShip(req.StrOr("name", ""));
+            j.K("test_ai_ship").S(req.StrOr("name", ""));
+        }
         else if (what == "mirror")
         {
             // The mirror_opponent setting, changed in the middle of a fight: the

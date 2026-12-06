@@ -58,6 +58,8 @@ bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *
 // The opponent's ship drawn mirrored, so that it faces ours (0.13). One
 // setting for the fight, the host's; a drawing matter only.
 bool PvpArenaMirror();
+int PvpArenaLastFit(std::string &ship);
+void PvpArenaTestAiShip(const std::string &blueprint); // test interface: the next AI fights' enemy ("" = generated) // the last opponent's window check: px it sticks out (0 = fits)
 void PvpArenaSetMirror(bool on, const char *who);
 
 // Spectating (PvpArena.cpp): the arena with the watched fight's opponent ship (this run's ship is the watched one's).

@@ -34,9 +34,13 @@ namespace
     // A fight between two players (or waiting for one): everything below that changes how the opponent's ship
     // is drawn, flown or paused applies only then, never to an AI fight.
     // Spectating an AI / ghost fight (PvpSpectate.cpp): the combat code plays it as a player fight, but it is
-    // drawn and ruled as the fighter's own copy has it - an AI fight, FTL's own enemy window and rules.
+    // ruled as the fighter's own copy has it - an AI fight's rules (drawn like every arena fight: the measured window).
     bool g_specAi = false;
     bool ArenaPvp() { return (g_state == ArenaState::WaitingForOpponent || g_state == ArenaState::Fighting) && !g_specAi; }
+    // Every fight in the arena - a player's, an AI's, a ghost's, one watched - is drawn the same way: the
+    // opponent's window measured to its ship, both ships scaled to fit the screen (Robert, 2026-12-06: AI and
+    // ghost ships stuck out of FTL's fixed window). The rules of a player fight stay ArenaPvp's.
+    bool ArenaFightOn() { return g_state == ArenaState::Fighting || g_state == ArenaState::AiFight; }
     std::string g_aiShip;      // the AI fight's enemy blueprint
     uint64_t g_aiSince = 0;
     // 3-2-1 before every fight (Robert, 2026-12-04: "just so you can get ready"): both ships on screen, time
@@ -83,7 +87,15 @@ namespace
     // x scale negative; the fight itself (every position FTL and the wire
     // work with) is untouched, so the two copies need not even agree - they
     // do, because the host's setting travels in every Frame.
-    bool g_mirror = true;
+    bool g_mirror = true;          // in force for the fight on screen (the setting, unless the opponent is enemy art)
+    bool g_mirrorSetting = true;   // the setting: pvp_config.txt mirror_opponent / the host's
+    bool g_enemyArt = false;       // the opponent's hull art stands up (an enemy-style ship): never mirrored
+    // Any ship CreateShip puts up while this is set is the arena opponent (an AI fight's enemy: which blueprint
+    // FTL's generator picks is not known before it is made).
+    bool g_spawningAnyOpponent = false;
+    std::string g_testAiShip;      // test interface: the next AI fights' enemy blueprint ("" = FTL's generator)
+    int g_lastFitOver = 0;         // the last opponent's window check: px its ship sticks out (0 = fits)
+    std::string g_lastFitShip;
     int g_mirrorAxis = 0;
     bool g_mirrorDraw = false; // FTL is drawing inside the mirrored view right now
 
@@ -104,6 +116,8 @@ namespace
         g_scale = 1.f;
         g_mouseHeld = -1;
         g_mirrorDraw = false;
+        g_enemyArt = false;
+        g_mirror = g_mirrorSetting;
         PvpCombatReset();
         PvpLobbyArenaLeft();
     }
@@ -223,6 +237,7 @@ namespace
         evt.blueprint = "";
         evt.blueprintList.clear();
         evt.auto_blueprint = lists.empty() ? std::string("PIRATE") : lists[seed % lists.size()];
+        if (!g_testAiShip.empty()) { evt.auto_blueprint = ""; evt.blueprint = g_testAiShip; } // (test interface only)
         evt.surrender = "";
         evt.escape = "";
         evt.gotaway = "";
@@ -230,8 +245,11 @@ namespace
         // FTL's ship generator builds an enemy for the run's sector level: the round's level, for this one ship.
         int was = world->starMap.worldLevel;
         world->starMap.worldLevel = level;
+        g_spawningAnyOpponent = true; // (laid out like any arena opponent: CombatControl::AddEnemyShip below)
         CompleteShip *enemy = world->CreateShip(&evt, false);
+        g_spawningAnyOpponent = false;
         world->starMap.worldLevel = was;
+        if (enemy && enemy->shipManager) g_spawnedShip = enemy->shipManager->myBlueprint.blueprintName;
         if (!enemy || !enemy->shipManager)
         {
             PvpGetSession().Note("arena: AI fight - CreateShip returned nothing for " + evt.auto_blueprint);
@@ -259,9 +277,11 @@ namespace
         evt.surrender = "";
         evt.escape = "";
         evt.gotaway = "";
+        g_spawnedShip = who.ship; // (laid out like any arena opponent: CombatControl::AddEnemyShip below)
         CompleteShip *enemy = world->CreateShip(&evt, false);
         if (!enemy || !enemy->shipManager)
         {
+            g_spawnedShip.clear();
             PvpGetSession().Note("arena: ghost - CreateShip returned nothing for " + who.ship);
             return false;
         }
@@ -559,9 +579,9 @@ bool PvpArenaSpectateBegin(const std::string &blueprint, const std::vector<uint8
     g_myShip = world->playerShip->shipManager ? world->playerShip->shipManager->myBlueprint.blueprintName : std::string();
     // (an arena opponent only while the arena is on: CombatControl::AddEnemyShip lays out the wide enemy window
     // as the spawn happens - seen 2026-12-04: spawned while Inactive, the spectator had FTL's small enemy box)
-    // (an AI fight's ship: put up as the fighter's copy has it - FTL's own window, no arena layout)
+    // (an AI fight's ship too, since 2026-12-06: the fighter's copy measures its window the same way)
     g_specAi = aiFight;
-    g_state = aiFight ? ArenaState::Inactive : ArenaState::WaitingForOpponent;
+    g_state = ArenaState::WaitingForOpponent; // (an AI fight too: every arena fight has the measured window)
     if (!SpawnOpponent(world, blueprint)) { g_spawnedShip.clear(); g_state = ArenaState::Inactive; g_specAi = false; why = "could not put up " + blueprint; return false; }
     CompleteShip *enemy = world->playerShip->enemyShip;
     std::string log;
@@ -643,8 +663,8 @@ void PvpArenaRenderCountdown()
 
 static bool IsArenaOpponent(CompleteShip *ship)
 {
-    return ship && ship->shipManager && !g_spawnedShip.empty() && g_state != ArenaState::Inactive &&
-           ship->shipManager->iShipId == 1 && ship->shipManager->myBlueprint.blueprintName == g_spawnedShip;
+    return ship && ship->shipManager && g_state != ArenaState::Inactive && ship->shipManager->iShipId == 1 &&
+           (g_spawningAnyOpponent || (!g_spawnedShip.empty() && ship->shipManager->myBlueprint.blueprintName == g_spawnedShip));
 }
 
 // ---- Wide view: show the opponent full size, the way Hyperspace shows boss
@@ -748,17 +768,23 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     // grid's left edge. (Until 0.12 the bubble was left out: the hulls of
     // two flagships fit, 530 + 641 px, and what crossed into the other ship's
     // area was the bubble, 682 and 804 px wide.)
-    auto extent = [](ShipManager *sm, int id, int &left, int &right, int &height)
+    // All of it measured from the room grid's top left corner (the hull art's position is given from there, as
+    // the bubble's centre is put below). Vertically too: until 2026-12-06 only the hull art's height was fitted
+    // and its top was taken from the ship's origin, not the room grid's - right for ships whose rooms start at
+    // 0,0 (the player ships), off by the grid's offset for an enemy-style ship, and the bubble could stick out.
+    auto extent = [](ShipManager *sm, int id, int &left, int &right, int &top, int &bottom)
     {
         const ImageDesc &im = sm->ship.shipImage;
         const Globals::Rect &rm = ShipGraph::GetShipInfo(id)->shipBox;
         Globals::Ellipse el = sm->ship.GetBaseEllipse();
         left = std::min(std::min(im.x, 0), rm.w / 2 - (int)el.a);
         right = std::max(std::max(im.x + im.w, rm.w), rm.w / 2 + (int)el.a);
-        height = std::max(im.h, 2 * (int)el.b);
+        top = std::min(std::min(im.y, 0), rm.h / 2 - (int)el.b);
+        bottom = std::max(std::max(im.y + im.h, rm.h), rm.h / 2 + (int)el.b);
     };
-    int contentLeft = 0, contentRight = 0, contentH = 0;
-    extent(ship->shipManager, ship->shipManager->iShipId, contentLeft, contentRight, contentH);
+    int contentLeft = 0, contentRight = 0, contentTop = 0, contentBottom = 0;
+    extent(ship->shipManager, ship->shipManager->iShipId, contentLeft, contentRight, contentTop, contentBottom);
+    const int contentH = contentBottom - contentTop;
 
     // Scale to fit. Both copies get the same number: the sum of the two
     // ships' widths and the taller one's height are the same whichever of
@@ -769,16 +795,18 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     g_scale = 1.f;
     int padX = 40;
     const int padY = 20;
+    // The window is never taller than FTL's own (598: below it are the weapon and drone bars).
+    const int maxFrameH = std::max(base.y, 598);
     ShipManager *own = G_->GetShipManager(0);
     if (own)
     {
-        int ol = 0, orr = 0, oh = 0;
-        extent(own, 0, ol, orr, oh);
+        int ol = 0, orr = 0, ot = 0, ob = 0;
+        extent(own, 0, ol, orr, ot, ob);
         int sumW = (orr - ol) + (contentRight - contentLeft);
-        int maxH = std::max(oh, contentH);
+        int maxH = std::max(ob - ot, contentH);
         float sc = 1.f;
         if (sumW > 1278) sc = 1258.f / (float)sumW;
-        if (maxH > 570) sc = std::min(sc, 570.f / (float)maxH);
+        if (maxH > maxFrameH - 2 * padY) sc = std::min(sc, (float)(maxFrameH - 2 * padY) / (float)maxH);
         sc = std::floor(sc * 100.f) / 100.f;
         g_scale = std::max(0.5f, std::min(1.f, sc));
         if (g_scale < 1.f) padX = 10;
@@ -790,7 +818,7 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     const float sc = g_scale;
 
     int frameW = (int)std::lround((contentRight - contentLeft) * sc) + 2 * padX;
-    int frameH = std::max(base.y, (int)std::lround(img.h * sc) + 2 * padY);
+    int frameH = std::min(maxFrameH, std::max(base.y, (int)std::lround(contentH * sc) + 2 * padY));
     g_boxSize = Point(frameW, frameH);
     g_boxLogCount = 0;
     g_boxDrawLogged = false;
@@ -800,7 +828,30 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
     // what was padX from the window's left edge is then padX from its right.
     g_mirrorAxis = 2 * rooms.x + contentLeft + contentRight;
     targetPosition.x = boxPosition.x + padX - (int)std::lround(sc * (rooms.x + contentLeft));
-    targetPosition.y = boxPosition.y + (frameH - (int)std::lround(img.h * sc)) / 2 - (int)std::lround(sc * img.y);
+    targetPosition.y = boxPosition.y + (frameH - (int)std::lround(contentH * sc)) / 2 - (int)std::lround(sc * (rooms.y + contentTop));
+
+    // An AI fight's enemy is an enemy-style ship (hull art standing up, as FTL draws its enemies): not mirrored,
+    // it faces nothing. Player ships (a player's, a ghost's) are. Watching an AI fight, the art tells.
+    g_enemyArt = g_spawningAnyOpponent || (g_specAi && img.h > img.w);
+    g_mirror = g_mirrorSetting && !g_enemyArt;
+
+    // Does it fit? Where hull art, room grid and shield bubble land, against the window (in the window's own
+    // points; mirrored or not, the span is the same).
+    {
+        auto X = [&](int shipX) { return targetPosition.x + sc * shipX; };
+        auto Y = [&](int shipY) { return targetPosition.y + sc * shipY; };
+        float l = X(rooms.x + contentLeft), r = X(rooms.x + contentRight), t = Y(rooms.y + contentTop), b = Y(rooms.y + contentBottom);
+        float bl = (float)boxPosition.x, br = (float)(boxPosition.x + frameW), bt = (float)boxPosition.y, bb = (float)(boxPosition.y + frameH);
+        int over = (int)std::ceil(std::max(std::max(bl - l, r - br), std::max(bt - t, b - bb)));
+        char fb[220];
+        snprintf(fb, sizeof(fb), "arena: fit %s - %s in a %dx%d window at scale %.2f: ship %d..%d x %d..%d, window %d..%d x %d..%d%s",
+                 over > 0 ? "NO" : "ok", ship->shipManager->myBlueprint.blueprintName.c_str(), frameW, frameH, sc,
+                 (int)l, (int)r, (int)t, (int)b, (int)bl, (int)br, (int)bt, (int)bb,
+                 over > 0 ? (" - sticks out by " + std::to_string(over) + " px").c_str() : "");
+        PvpGetSession().Note(fb);
+        g_lastFitOver = over;
+        g_lastFitShip = ship->shipManager->myBlueprint.blueprintName;
+    }
 
     // Shield bubble: FTL positions it for enemy-style ships, so on a player
     // ship it sits off to one side. Centre it on the room grid instead.
@@ -828,7 +879,7 @@ HOOK_METHOD(CombatControl, AddEnemyShip, (CompleteShip *ship) -> void)
 // Enemy window size while the arena opponent is shown (see above).
 static bool ArenaBoxActive(CombatControl *cc)
 {
-    return ArenaPvp() && g_boxSize.x > 0 && cc->currentTarget && IsArenaOpponent(cc->currentTarget);
+    return g_state != ArenaState::Inactive && g_boxSize.x > 0 && cc->currentTarget && IsArenaOpponent(cc->currentTarget);
 }
 
 HOOK_METHOD(CombatControl, GetHostileBoxSize, () -> Point)
@@ -936,7 +987,7 @@ HOOK_METHOD(CombatControl, IsPointInTargetBox, (int x, int y) -> bool)
 HOOK_METHOD_PRIORITY(CommandGui, RenderPlayerShip, -1000, (Point &shipCenter, float jumpScale) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CommandGui::RenderPlayerShip -> Begin (PvpArena.cpp)\n")
-    if (g_scale >= 1.f || g_state != ArenaState::Fighting) { super(shipCenter, jumpScale); return; }
+    if (g_scale >= 1.f || !ArenaFightOn()) { super(shipCenter, jumpScale); return; }
     Point centre = shipPosition;
     super(centre, jumpScale * g_scale);
 }
@@ -1098,7 +1149,7 @@ namespace
     // which: -1 = by where the mouse is. Returns the ship whose mapping was used (2 = none).
     int MapMouse(CommandGui *gui, int &x, int &y, int which)
     {
-        if ((g_scale >= 1.f && !g_mirror) || g_state != ArenaState::Fighting) return 2;
+        if ((g_scale >= 1.f && !g_mirror) || !ArenaFightOn()) return 2;
         if (which < 0) which = OnMappedShip(gui, 1, x, y) ? 1 : (g_scale < 1.f && OnMappedShip(gui, 0, x, y)) ? 0 : 2;
         ShipView v;
         if (which > 1 || !ArenaShipView(gui, which, v)) return 2;
@@ -1158,7 +1209,7 @@ HOOK_METHOD_PRIORITY(CrewControl, OnRender, -1000, () -> void)
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CrewControl::OnRender -> Begin (PvpArena.cpp)\n")
     ShipView v;
     CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
-    if (g_state != ArenaState::Fighting || !mouseDown || g_mouseHeld < 0 || g_mouseHeld > 1 ||
+    if (!ArenaFightOn() || !mouseDown || g_mouseHeld < 0 || g_mouseHeld > 1 ||
         !ArenaShipView(gui, g_mouseHeld, v) || (v.s >= 1.f && !v.mirror)) { super(); return; }
     Point first = firstMouse, current = currentMouse;
     // (what FTL was handed is origin + the ship point, full size and unmirrored)
@@ -1175,7 +1226,7 @@ bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *
 {
     ShipView v;
     CommandGui *gui = G_->GetCApp() ? G_->GetCApp()->gui : nullptr;
-    if (g_state != ArenaState::Fighting || !ArenaShipView(gui, ship, v)) return false;
+    if (!ArenaFightOn() || !ArenaShipView(gui, ship, v)) return false;
     originX = (float)v.o.x; originY = (float)v.o.y; scale = v.s;
     if (mirror) *mirror = v.mirror;
     if (axis) *axis = v.axis;
@@ -1184,11 +1235,15 @@ bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *
 
 // The setting in force: the host's (pvp_config.txt mirror_opponent=, default
 // on); the guest is given it in every Frame (PvpCombat.cpp).
-bool PvpArenaMirror() { return g_mirror; }
+bool PvpArenaMirror() { return g_mirrorSetting; }
+// The test interface: the last opponent's window check.
+int PvpArenaLastFit(std::string &ship) { ship = g_lastFitShip; return g_lastFitOver; }
+void PvpArenaTestAiShip(const std::string &blueprint) { g_testAiShip = blueprint; }
 void PvpArenaSetMirror(bool on, const char *who)
 {
-    if (on == g_mirror) return;
-    g_mirror = on;
+    if (on == g_mirrorSetting) return;
+    g_mirrorSetting = on;
+    g_mirror = on && !g_enemyArt;
     g_mouseHeld = -1;
     PvpGetSession().Note(std::string("arena: the opponent's ship is drawn ") + (on ? "mirrored (it faces ours)" : "as it is (both ships face right)") + " - " + who);
 }
@@ -1343,7 +1398,7 @@ HOOK_METHOD_PRIORITY(FTLButton, MouseClick, 9999, (int mX, int mY) -> bool)
 HOOK_METHOD_PRIORITY(ShipSystem, OnRenderFloor, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
-    if (!ArenaPvp() || _shipObj.iShipId != 1) return super();
+    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
     _shipObj.iShipId = 0;
     super();
     _shipObj.iShipId = 1;
@@ -1352,7 +1407,7 @@ HOOK_METHOD_PRIORITY(ShipSystem, OnRenderFloor, -1000, () -> void)
 HOOK_METHOD_PRIORITY(CloakingSystem, OnRenderFloor, -1000, () -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> CloakingSystem::OnRenderFloor -> Begin (PvpArena.cpp)\n")
-    if (!ArenaPvp() || _shipObj.iShipId != 1) return super();
+    if (g_state == ArenaState::Inactive || _shipObj.iShipId != 1) return super();
     _shipObj.iShipId = 0;
     super();
     _shipObj.iShipId = 1;
@@ -1367,7 +1422,7 @@ HOOK_METHOD_PRIORITY(CloakingSystem, OnRenderFloor, -1000, () -> void)
 HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> Room::OnRenderSystem -> Begin (PvpArena.cpp)\n")
-    if (!ArenaPvp() || _shipObject.iShipId != 1) return super(glowLevel);
+    if (g_state == ArenaState::Inactive || _shipObject.iShipId != 1) return super(glowLevel);
     ShipManager *ship = G_->GetShipManager(1);
     ShipSystem *sys = ship ? ship->GetSystemInRoom(iRoomId) : nullptr;
     if (!sys || !sys->interiorImage) return super(glowLevel);
@@ -1397,7 +1452,7 @@ HOOK_METHOD_PRIORITY(Room, OnRenderSystem, -1000, (int glowLevel) -> void)
 HOOK_METHOD_PRIORITY(ShipManager, GetShieldShape, -1000, () -> Globals::Ellipse)
 {
     LOG_HOOK("HOOK_METHOD_PRIORITY -> ShipManager::GetShieldShape -> Begin (PvpArena.cpp)\n")
-    if (!ArenaPvp() || !shieldSystem) return super();
+    if (g_state == ArenaState::Inactive || g_boxSize.x <= 0 || !shieldSystem) return super();
     return shieldSystem->baseShield;
 }
 
@@ -1409,7 +1464,7 @@ namespace
 {
     void ArenaFixDroneDestination(SpaceDrone *d)
     {
-        if (!ArenaPvp() || !d || !d->movementTarget) return;
+        if (g_state == ArenaState::Inactive || g_boxSize.x <= 0 || !d || !d->movementTarget) return;
         ShipManager *ship = (d->currentSpace == 0 || d->currentSpace == 1) ? G_->GetShipManager(d->currentSpace) : nullptr;
         if (!ship || !ship->shieldSystem || d->movementTarget != &ship->_targetable) return;
         Globals::Ellipse used = d->movementTarget->GetShieldShape();
