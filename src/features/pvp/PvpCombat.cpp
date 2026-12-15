@@ -2671,9 +2671,13 @@ namespace
         std::string log = "loadout: opponent drone parts " + std::to_string(parts) + ", drones";
         for (const std::string &n : names) log += " " + (n.empty() ? std::string("-") : n);
         DroneSystem *ds = them->droneSystem;
+        // (the parts first: a ship without a drone system can still use them - hacking takes one per launch. They were
+        // set only with a drone system, so a ship with hacking and no drones fought with 0 parts on the host's copy and
+        // could not hack: 2026-12-16, a 3-copy test, and likely Robert's "hacking didn't work" of 2026-12-15)
+        if (parts != them->GetDroneCount()) them->ModifyDroneCount(parts - them->GetDroneCount());
         if (!ds)
         {
-            Net().Note(log + (names.empty() ? " (no drone system)" : " - THEIR COPY HAS NO DRONE SYSTEM"));
+            Net().Note(log + (names.empty() ? " (no drone system)" : " - THEIR COPY HAS NO DRONE SYSTEM") + "; parts now " + std::to_string(them->GetDroneCount()));
             return;
         }
         bool same = ds->drones.size() == names.size();

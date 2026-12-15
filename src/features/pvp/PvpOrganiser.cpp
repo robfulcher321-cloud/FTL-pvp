@@ -913,7 +913,7 @@ void Organiser::HostBeginRound()
     phaseEndsAt = NowMs() + (uint64_t)state.round.msLeft;
     state.phase = OrgPhase::Playing;
     static const char *kinds[4] = { "PvP", "AI", "shop", "tournament" };
-    Log("round " + std::to_string(state.round.number) + " of " + std::to_string(state.set.rounds) + " (" + kinds[(int)state.round.kind & 3] + "): " + text +
+    Log("round " + OrgRoundLabel(state, " of ") + (state.set.lastStanding ? " (until one is left, " : " (") + kinds[(int)state.round.kind & 3] + "): " + text +
         "; the shop closes in " + std::to_string(state.set.shopSeconds) + " s");
     Changed();
 }

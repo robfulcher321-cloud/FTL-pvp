@@ -1117,7 +1117,7 @@ namespace
         if (host && !results)
         {
             UiButton(cx + 160, sy + 20, 34, 26, "-", A_SLOTS, -1); UiButton(cx + 278, sy + 20, 34, 26, "+", A_SLOTS, 1);
-            UiButton(cx + 160, sy + 56, 34, 26, "-", A_ROUNDS, -1); UiButton(cx + 278, sy + 56, 34, 26, "+", A_ROUNDS, 1);
+            UiButton(cx + 124, sy + 56, 34, 26, "-", A_ROUNDS, -1); UiButton(cx + 316, sy + 56, 34, 26, "+", A_ROUNDS, 1); // (wide apart: "UNTIL 1 LEFT" ran under them)
             UiButton(cx + 124, sy + 92, 36, 26, "-50", A_SCRAP, -50); UiButton(cx + 162, sy + 92, 36, 26, "-10", A_SCRAP, -10);
             UiButton(cx + 276, sy + 92, 36, 26, "+10", A_SCRAP, 10); UiButton(cx + 314, sy + 92, 36, 26, "+50", A_SCRAP, 50);
             UiButton(cx + 300, sy + 128, 60, 26, st.set.draft ? "OFF" : "ON", A_DRAFT, 0);
@@ -1464,7 +1464,7 @@ namespace
         if (fighter) { TextCentre(F_TEXT, 640, y + h - 46, "It's your fight: no betting on it. Get ready!", C_GOOD); return; }
         if (me.eliminated) { TextCentre(F_TEXT, 640, y + h - 46, "You are out of the game: you watch.", C_DIM); return; }
         g_betAmount = std::max(0, std::min(g_betAmount, std::max(0, me.scrap)));
-        Text(F_TEXT, x + 20, y + 142, "Your bet: " + std::to_string(g_betAmount) + " scrap  (you have " + std::to_string(me.scrap) + ")", C_TEXT);
+        Text(F_TEXT, x + 20, y + 142, "Your bet: " + std::to_string(g_betAmount) + " of " + std::to_string(me.scrap) + " scrap", C_TEXT); // ("(you have 100)" ran into the -10 button)
         UiButton(x + 306, y + 136, 46, 26, "-10", A_BET_AMOUNT, -10);
         UiButton(x + 356, y + 136, 46, 26, "+10", A_BET_AMOUNT, 10);
         UiButton(x + 406, y + 136, 46, 26, "+50", A_BET_AMOUNT, 50);
