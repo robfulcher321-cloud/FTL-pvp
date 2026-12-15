@@ -69,7 +69,9 @@ namespace
     uint64_t g_noteAt = 0;
     pvp::OrgSettings g_hostSet;     // what Host game starts with (the config's, then whatever the host last set)
     // The round this copy has acted on.
-    uint32_t g_runRound = 0, g_linkRound = 0, g_resultRound = 0, g_listenSent = 0;
+    uint32_t g_runRound = 0, g_listenSent = 0;
+    uint64_t g_linkRound = 0, g_resultRound = 0; // per fight (FightKey): the round-robin tournament has several fights per player
+    uint64_t g_runFightKey = 0; // the fight (FightKey) this run of ours has fought, 0: none yet
     // The end of our fight, held on screen (Robert, 2026-12-04: "no explosion or victory message, it just cuts
     // straight back to the hangar"): the ships stay up with VICTORY / DEFEAT for END_HOLD_MS before the run is left.
     const uint64_t END_HOLD_MS = 4500;
@@ -393,6 +395,7 @@ namespace
         Note("org: round " + std::to_string(st.round.number) + ": starting the run with the drafted ship " + me.ship + " (scrap " + std::to_string(me.scrap) + ")");
         hangar.Finish();
         g_runRound = RoundKey();
+        g_runFightKey = 0; // (a new run: no fight fought in it yet)
         g_runStep = 0;
         g_runStepAt = now;
     }
@@ -563,7 +566,7 @@ namespace
     uint64_t FightKey()
     {
         const OrgState &st = g_org.State();
-        return (uint64_t)RoundKey() * 16u + (st.round.kind == pvp::OrgRoundKind::Tournament ? (st.round.current & 15u) : 0u);
+        return (uint64_t)RoundKey() * 64u + (st.round.kind == pvp::OrgRoundKind::Tournament ? (st.round.current & 63u) : 0u);
     }
     int SuddenDeathStart() { return std::max(10, (int)g_org.State().set.fightSeconds); }
     // 0 before sudden death, then 1, 2, 3 ... (each a minute; the battery's rate doubles with each).
@@ -693,7 +696,7 @@ namespace
 
     void ReportOnce(const OrgState &st, uint8_t winner, const std::string &how, int stomp = 500)
     {
-        g_resultRound = RoundKey();
+        g_resultRound = FightKey();
         FightOver(winner == pvp::ORG_BOTH ? 2 : winner == (uint8_t)g_org.MyId() ? 1 : -1);
         ShipManager *mine = G_->GetShipManager(0);
         int missiles = mine ? mine->GetMissileCount() : -1, parts = mine ? mine->GetDroneCount() : -1;
@@ -718,9 +721,36 @@ namespace
         int me = g_org.MyId();
         const pvp::OrgPairing *pair = st.PairingOf(me);
         int opp = st.OpponentOf(me);
-        // Our fight decided (by either copy's report): the end is shown, whoever reported it.
-        if (pair && pair->done && InArenaFight())
-            FightOver(pair->winner == pvp::ORG_BOTH ? 2 : pair->winner == (uint8_t)me ? 1 : -1);
+        // The fight on screen when a round begins is the last round's (its end still showing): never this round's
+        // result. 2026-12-15 game: round 5 began 8 ms after round 4's ghost fight was lost, and that lost fight was
+        // reported again as round 5's AI fight (-22 meta HP while the round-5 fight had not begun; won later); and
+        // a won AI fight was reported as the next round's ghost fight. A result only counts for a fight begun since.
+        // (per fight, not per round: the round-robin tournament's next fight of ours begins while the last one's end
+        // is still on screen)
+        static uint64_t keySeen = 0;
+        static unsigned staleFight = ~0u;
+        if (FightKey() != keySeen) { keySeen = FightKey(); staleFight = PvpArenaFightNo(); }
+        const bool fightOfThisRound = PvpArenaFightNo() != staleFight;
+        bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
+        // Our fight decided (by either copy's report): the end is shown, whoever reported it. (The tournament: the
+        // fight our run fought, which may no longer be the one that is on.)
+        {
+            const pvp::OrgPairing *fought = pair;
+            if (tournament && g_runFightKey / 64u == (uint64_t)RoundKey() && (g_runFightKey % 64u) < st.round.pairings.size())
+                fought = &st.round.pairings[g_runFightKey % 64u];
+            if (fought && fought->done && InArenaFight())
+                FightOver(fought->winner == pvp::ORG_BOTH ? 2 : fought->winner == (uint8_t)me ? 1 : -1);
+        }
+        // The tournament: our next fight, after one of ours in this run (a new run with the drafted ship, as after
+        // watching - the fight's GO was the round's, long given).
+        if (tournament && st.round.fighting && pair && !pair->done && st.round.current < st.round.pairings.size() &&
+            &st.round.pairings[st.round.current] == pair && g_runFightKey != 0 && g_runFightKey != FightKey() &&
+            g_runRound == RoundKey() && !PvpSpectateBusy() && !g_org.Me().eliminated)
+        {
+            Note("org: tournament: our next fight (" + std::to_string(st.round.current + 1) + ") - a new run for it");
+            g_runRound = 0; g_runStep = 0; g_runFightKey = 0;
+            PvpLobbyGoOnceShopOpens();
+        }
         if (g_org.Me().eliminated)
         {
             // Out of the game: no more runs; the round screen in the menu says how the others are doing.
@@ -730,23 +760,24 @@ namespace
         }
         // The fight's time limit (the organiser's countdown): the ship with more hull left, in per cent, wins.
         // The tournament's fights come one after another: a pair's link only when its turn has come.
-        bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
         bool ourTurn = !tournament || (st.round.fighting && !st.round.betting && st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pair);
         if (st.phase == OrgPhase::Playing && pair && opp >= 0 && ourTurn)
         {
             // The fight link the organiser asks for: the pair's host listens and says where; the other calls.
-            if (g_linkRound != RoundKey())
+            if (g_linkRound != FightKey())
             {
+                // (the tournament's next fight with another player: the last one's link down first)
+                if (g_linkStarted && g_linkRound != 0) { net.Park("the next tournament fight"); g_linkStarted = false; }
                 if (pair->host == me)
                 {
-                    g_linkRound = RoundKey();
+                    g_linkRound = FightKey();
                     g_linkStarted = true;
                     g_listenSent = 0;
                     net.StartLink(true, "", g_cfg.port, 8, st.gameId, me, opp);
                 }
                 else if (pair->hostPort)
                 {
-                    g_linkRound = RoundKey();
+                    g_linkRound = FightKey();
                     g_linkStarted = true;
                     net.StartLink(false, g_org.FightAddress(*pair), pair->hostPort, 1, st.gameId, me, opp);
                 }
@@ -761,7 +792,8 @@ namespace
             // has lost; both ships down together: both lose. No time limit: sudden death ends every fight.
             // (the arena of a fight we are only watching is not ours: seen 2026-12-04, a new round began while this copy
             // still showed another player's won AI fight, and that was reported as our win of the new round's fight)
-            if (g_resultRound != RoundKey() && !pair->done && PvpArenaFighting() && !PvpSpectateArena())
+            if (PvpArenaFighting() && !PvpSpectateArena() && fightOfThisRound) g_runFightKey = FightKey(); // (this run has fought this fight)
+            if (g_resultRound != FightKey() && !pair->done && fightOfThisRound && PvpArenaFighting() && !PvpSpectateArena())
             {
                 NoteCrewStart();
                 SampleLowest();
@@ -786,7 +818,7 @@ namespace
         {
             // An AI fight on this copy (PvpArena.cpp put the enemy up after GO).
             if (g_linkStarted && !PvpArenaFighting()) { net.Park("an AI round"); g_linkStarted = false; }
-            if (g_resultRound != RoundKey() && !pair->done && PvpArenaAiFighting())
+            if (g_resultRound != FightKey() && !pair->done && fightOfThisRound && PvpArenaAiFighting())
             {
                 NoteCrewStart();
                 SampleLowest();
@@ -816,10 +848,11 @@ namespace
         bool watching = PvpSpectateBusy();
         if (watched && !watching && st.phase == OrgPhase::Playing && !g_org.Me().eliminated)
         {
-            if (pair && !pair->done && g_runRound == RoundKey())
+            bool ours = !tournament || (st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == pair);
+            if (pair && !pair->done && ours && g_runRound == RoundKey())
             {
                 Note("org: watching is over and our fight is still to come - starting our run again");
-                g_runRound = 0; g_runStep = 0;
+                g_runRound = 0; g_runStep = 0; g_runFightKey = 0;
                 if (st.round.fighting) PvpLobbyGoOnceShopOpens();
             }
         }
@@ -1067,7 +1100,7 @@ namespace
             TextCentre(F_HEAD, cx + 236, sy + 27 + n * 36, value, C_TEXT);
         };
         row(0, "PLAYERS", std::to_string((int)st.set.slots));
-        row(1, "ROUNDS", std::to_string((int)st.set.rounds));
+        row(1, "ROUNDS", st.set.lastStanding ? std::string("UNTIL 1 LEFT") : std::to_string((int)st.set.rounds));
         row(2, "SCRAP", std::to_string(st.set.scrap));
         row(3, "SHIP DRAFT", st.set.draft ? "3 ships each" : "off (hangar)");
         row(4, "META HP", std::to_string(st.set.metaHp));
@@ -1353,7 +1386,7 @@ namespace
         // (left of the main menu's column: its HANGAR entry takes a player back into its run)
         int x = 24, y = 56, w = 800, h = 430;
         pvpui::Window(x, y, w, h);
-        Text(F_HEAD, x + 20, y + 16, st.gameName + "  -  round " + std::to_string(st.round.number) + " of " + std::to_string(st.set.rounds) + ": " + KindName(st.round.kind), C_TEXT);
+        Text(F_HEAD, x + 20, y + 16, st.gameName + "  -  round " + pvp::OrgRoundLabel(st, " of ") + ": " + KindName(st.round.kind), C_TEXT);
         if (st.round.msLeft >= 0)
             TextRight(F_HEAD, x + w - 20, y + 16, (st.round.fighting ? (st.round.msLeft > 0 ? "sudden death in " : "SUDDEN DEATH") : "shop closes ") + (st.round.fighting && st.round.msLeft <= 0 ? std::string() : Clock(st.round.msLeft)), C_TEXT);
         pvpui::Divider(x + 18, y + 38, w - 36);
@@ -1511,14 +1544,16 @@ namespace
     void DrawRoundTrack(int cx, int y)
     {
         const OrgState &st = g_org.State();
-        int n = std::max(1, (int)st.set.rounds), bw = 30, gap = 4;
+        // (until one is left: no last round - the 10 rounds from 2 before this one)
+        int from = 1, n = std::max(1, (int)st.set.rounds), bw = 30, gap = 4;
+        if (st.set.lastStanding) { from = std::max(1, (int)st.round.number - 2); n = 10; }
         if (n > 16) { bw = 22; gap = 2; }
         int total = n * bw + (n - 1) * gap, x0 = cx - total / 2;
-        for (int r = 1; r <= n; ++r)
+        for (int r = from; r < from + n; ++r)
         {
             pvp::OrgRoundKind k = pvp::OrgKindOfRound((uint32_t)r, st.set);
             const char *lab = k == pvp::OrgRoundKind::AI ? "AI" : k == pvp::OrgRoundKind::Tournament ? "T" : "P";
-            int bx = x0 + (r - 1) * (bw + gap);
+            int bx = x0 + (r - from) * (bw + gap);
             bool now = r == (int)st.round.number, past = r < (int)st.round.number;
             GL_Color edge = now ? pvpui::Yellow() : past ? GL_Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.6f) : k == pvp::OrgRoundKind::AI ? C_TEXT : C_BAD;
             pvpui::Slot(bx, y, bw, 20, edge, now ? 0.75f : 0.55f);
@@ -1543,7 +1578,7 @@ namespace
             int ready = 0, all = 0;
             for (int i = 0; i < pvp::ORG_MAX_PLAYERS; ++i)
                 if (st.players[i].present && !st.players[i].eliminated) { ++all; if (PvpLobbyPlayerReady(i)) ++ready; }
-            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   SHOP " + Clock(st.round.msLeft) +
+            std::string t = "Round " + pvp::OrgRoundLabel(st, "/") + "   SHOP " + Clock(st.round.msLeft) +
                             "   -   UP NEXT: " + UpNext(st) + "   -   ready " + std::to_string(ready) + "/" + std::to_string(all);
             // Not over the store or the ship's screens: the strip sat on their tabs (BUY / SELL, the page arrows;
             // Robert, 2026-12-06). The shop panel on the left has the round and the time meanwhile.
@@ -1556,9 +1591,10 @@ namespace
             return;
         }
         if (st.phase != OrgPhase::Playing || !st.round.fighting) return;
+        if (PvpSpectateWatching()) return; // (the watching bar takes this place: PvpSpectate.cpp)
         if (st.round.kind == pvp::OrgRoundKind::Tournament)
         {
-            std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   THE TOURNAMENT   ";
+            std::string t = "Round " + pvp::OrgRoundLabel(st, "/") + "   THE TOURNAMENT   ";
             if (st.round.current < st.round.pairings.size())
             {
                 const pvp::OrgPairing &f = st.round.pairings[st.round.current];
@@ -1570,7 +1606,7 @@ namespace
         int done = 0, all = 0;
         for (const pvp::OrgPairing &p : st.round.pairings) { ++all; if (p.done) ++done; }
         const pvp::OrgPairing *mine = st.PairingOf(g_org.MyId());
-        std::string t = "Round " + std::to_string(st.round.number) + "/" + std::to_string(st.set.rounds) + "   " + SuddenDeathText();
+        std::string t = "Round " + pvp::OrgRoundLabel(st, "/") + "   " + SuddenDeathText();
         if (mine && mine->done) t += "   -   your fight is over: waiting for " + std::to_string(all - done) + " more";
         else t += "   -   fights done " + std::to_string(done) + " of " + std::to_string(all);
         Strip(x, y, w, t);
@@ -1627,7 +1663,13 @@ namespace
             if (act == A_SHOPTIME) s.shopSeconds = (uint16_t)std::max(10, std::min(600, (int)s.shopSeconds + arg));
             if (act == A_SUDDEN) s.fightSeconds = (uint16_t)std::max(60, std::min(1800, (int)s.fightSeconds + arg));
             if (act == A_SLOTS) s.slots = (uint8_t)std::max(2, std::min(pvp::ORG_MAX_PLAYERS, (int)s.slots + arg));
-            if (act == A_ROUNDS) s.rounds = (uint16_t)std::max(1, std::min(99, (int)s.rounds + arg));
+            // (rounds 1 - 12, and above 12: until one player is left - the default since 2026-12-16)
+            if (act == A_ROUNDS)
+            {
+                if (s.lastStanding) { if (arg < 0) { s.lastStanding = 0; s.rounds = 12; } }
+                else if (arg > 0 && s.rounds >= 12) s.lastStanding = 1;
+                else s.rounds = (uint16_t)std::max(1, std::min(12, (int)s.rounds + arg));
+            }
             if (act == A_SCRAP) s.scrap = std::max(0, std::min(2000, s.scrap + arg));
             if (act == A_DRAFT) s.draft = s.draft ? 0 : 3;
             if (!g_org.SetSettings(s, &err)) return false;
@@ -1912,11 +1954,11 @@ namespace
         std::string every = s.tournamentEvery ? "every " + std::to_string(s.tournamentEvery) + "th round" : "never (off)";
         struct Sec { const char *head; std::string body; };
         std::vector<Sec> secs = {
-            { "ROUNDS", std::to_string(s.rounds) + " rounds. Each starts with a shop (" + std::to_string(s.shopSeconds) + " s; everybody READY starts it sooner), then a fight. " +
+            { "ROUNDS", (s.lastStanding ? std::string("Until one player is left. ") : std::to_string(s.rounds) + " rounds. ") + "Each starts with a shop (" + std::to_string(s.shopSeconds) + " s; everybody READY starts it sooner), then a fight. " +
                         std::string("AI rounds: everybody against an AI ship, full hull - ") + pvp::OrgAiDifficultyName(s.aiDifficulty) + ": its sector goes " +
                         (s.aiDifficulty == pvp::ORG_AI_EASY ? "1 1 1 2 2 2 3 ... up to 4. " : s.aiDifficulty == pvp::ORG_AI_HARD ? "1 2 3 4 5 ... up to 8. " : "1 1 2 2 3 3 4 ... up to 4. ") +
                         "Player rounds (P): you against another player - or a ghost, a copy of a player's ship "
-                        "flown by the AI, when the number is odd. The tournament (T, " + every + "): fights one at a time, everybody else watches and bets." },
+                        "flown by the AI, when the number is odd. The tournament (T, " + every + "): everybody fights everybody once, one fight at a time; the others watch and bet on it. No ghosts in it." },
             { "HULL", "In player fights both ships start with " + std::to_string(s.hullStart) + "% of their hull, " + std::to_string(s.hullStep) +
                       "% more each player round after (" + std::to_string(hullTo) + "% by the 7th), never over 100%. Ships hit harder later, so hull grows too." },
             { "META HP", "Everybody starts with " + std::to_string(s.metaHp) + ". A lost fight costs meta HP: more in later rounds, more against a player, more the better the winner's "
@@ -2420,7 +2462,7 @@ void PvpOrgTestState(pvp::JOut &j)
         j.K("slots").I(st.set.slots).K("rounds").I(st.set.rounds).K("scrap").I(st.set.scrap).K("scrap_floor").I(st.set.scrapFloor).K("draft").I(st.set.draft).K("draft_reference").I(st.set.draftReference);
         j.K("meta_hp").I(st.set.metaHp).K("shop_seconds").I(st.set.shopSeconds).K("reroll_cost").I(st.set.rerollCost);
         j.K("interest_per").I(st.set.interestPer).K("interest_max").I(st.set.interestMax).K("help_open").B(g_help);
-        j.K("ai_difficulty").S(pvp::OrgAiDifficultyName(st.set.aiDifficulty)).K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
+        j.K("ai_difficulty").S(pvp::OrgAiDifficultyName(st.set.aiDifficulty)).K("last_standing").B(st.set.lastStanding != 0).K("hull_start").I(st.set.hullStart).K("hull_step").I(st.set.hullStep).K("fight_hull_percent").I(PvpOrgFightHullPercent());
         j.K("fight_seconds").I(st.set.fightSeconds).K("tournament_every").I(st.set.tournamentEvery).K("income_base").I(st.set.incomeBase).K("income_win").I(st.set.incomeWin);
         j.EndObj();
         j.K("winner").I(st.winner == pvp::ORG_NOBODY ? -1 : (int)st.winner);
@@ -2490,10 +2532,11 @@ void PvpOrgTestAct(const pvp::JVal &req, pvp::JOut &j, std::string &err)
         if (err.empty() && req.Has("scrap")) DoAct(A_SCRAP, req.IntOr("scrap", s.scrap) - s.scrap, err);
         if (err.empty() && req.Has("draft") && (req.IntOr("draft", 3) != 0) != (s.draft != 0)) DoAct(A_DRAFT, 0, err);
         // (no buttons for these yet: the test interface sets them directly)
-        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step") || req.Has("interest_per") || req.Has("interest_max") || req.Has("ai_difficulty")))
+        if (err.empty() && (req.Has("shop_seconds") || req.Has("fight_seconds") || req.Has("meta_hp") || req.Has("tournament_every") || req.Has("hull_start") || req.Has("hull_step") || req.Has("interest_per") || req.Has("interest_max") || req.Has("ai_difficulty") || req.Has("last_standing")))
         {
             pvp::OrgSettings n = g_org.State().set;
             n.aiDifficulty = (uint8_t)std::max(0, std::min((int)pvp::ORG_AI_HARD, req.IntOr("ai_difficulty", n.aiDifficulty)));
+            n.lastStanding = (uint8_t)(req.IntOr("last_standing", n.lastStanding) ? 1 : 0);
             n.interestPer = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_per", n.interestPer)));
             n.interestMax = (uint8_t)std::max(0, std::min(100, req.IntOr("interest_max", n.interestMax)));
             n.hullStart = (uint8_t)std::max(10, std::min(100, req.IntOr("hull_start", n.hullStart)));

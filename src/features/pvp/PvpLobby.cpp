@@ -942,6 +942,8 @@ namespace
         if (gui->shipScreens.bOpen) gui->shipScreens.Close();
     }
 
+    void RememberSetup(ShipManager *me); // (below, with the shop)
+
     // GO for a round: the fight starts the way it always did.
     uint32_t g_goHeard = 0; // a GO that came before this copy's shop for that round had opened (the run was still loading)
     void Go(uint32_t round, const char *who)
@@ -957,6 +959,7 @@ namespace
         g_players[MyId()].ready = false;
         g_players[MyId()].stage = ST_FIGHT;
         Note(std::string(who) + ": GO for round " + std::to_string(round) + " - final ship: " + g_players[MyId()].now.Text());
+        if (OrgMode()) RememberSetup(G_->GetShipManager(0));
         PvpArenaAnnounceShip();
     }
 
@@ -1202,6 +1205,113 @@ namespace
         Note(log + " " + std::to_string(crewAdded) + " crew added; missiles " + std::to_string(missiles) + ", drone parts " + std::to_string(parts) + " (after the last fight); the ship is now: " + now.Text());
     }
 
+    // How the player set the ship up for its fights (Robert, 2026-12-16: "energy allocations and crew saved
+    // positions reset every round"): every round is a new run of the drafted ship, so FTL starts it with its own
+    // default power and stations. Remembered on this copy at GO (the ship as the player had it), put back after the
+    // round's restore. Only this copy's own ship: nothing of it goes over the network.
+    struct Setup
+    {
+        bool have = false;
+        std::vector<std::pair<int, int>> power;      // system type -> power, in the ship's system order
+        std::vector<bool> weaponsOn, dronesOn;       // by slot
+        struct Station { std::string species, name; int room = -1, slot = -1; };
+        std::vector<Station> stations;
+    } g_setup;
+
+    void RememberSetup(ShipManager *me)
+    {
+        if (!me) return;
+        Setup su;
+        for (ShipSystem *sys : me->vSystemList)
+            if (sys && sys->iSystemType != 3 && sys->iSystemType != 4) su.power.push_back(std::make_pair(sys->iSystemType, sys->powerState.first));
+        if (me->weaponSystem) for (ProjectileFactory *w : me->weaponSystem->weapons) su.weaponsOn.push_back(w && w->powered);
+        if (me->droneSystem) for (Drone *d : me->droneSystem->drones) su.dronesOn.push_back(d && d->powered);
+        for (CrewMember *c : me->vCrewList)
+        {
+            if (!c || c->bDead || c->iShipId != 0 || c->savedPosition.roomId < 0) continue;
+            Setup::Station st;
+            st.species = c->species; st.name = c->blueprint.crewName.data; st.room = c->savedPosition.roomId; st.slot = c->savedPosition.slotId;
+            su.stations.push_back(st);
+        }
+        su.have = true;
+        g_setup = su;
+        Note("setup remembered: " + std::to_string(su.power.size()) + " systems' power, " + std::to_string(su.weaponsOn.size()) + " weapons, " +
+             std::to_string(su.dronesOn.size()) + " drones, " + std::to_string(su.stations.size()) + " crew stations");
+    }
+
+    void ApplySetup(ShipManager *me)
+    {
+        if (!me || !g_setup.have) return;
+        int moved = 0;
+        // Weapons and drones off first, systems down: the reactor's bars are free for what is wanted.
+        if (me->weaponSystem)
+            for (size_t i = 0; i < me->weaponSystem->weapons.size(); ++i)
+            {
+                ProjectileFactory *w = me->weaponSystem->weapons[i];
+                if (w && w->powered && !(i < g_setup.weaponsOn.size() && g_setup.weaponsOn[i])) me->DePowerWeapon(w, true);
+            }
+        if (me->droneSystem)
+            for (size_t i = 0; i < me->droneSystem->drones.size(); ++i)
+            {
+                Drone *d = me->droneSystem->drones[i];
+                if (d && d->powered && !(i < g_setup.dronesOn.size() && g_setup.dronesOn[i])) me->DePowerDrone(d, true);
+            }
+        std::map<int, int> seen;
+        auto wanted = [&](ShipSystem *sys) -> int {
+            int nth = seen[sys->iSystemType]++;
+            for (const auto &pw : g_setup.power) if (pw.first == sys->iSystemType && nth-- == 0) return pw.second;
+            return -1;
+        };
+        std::vector<std::pair<ShipSystem *, int>> want;
+        for (ShipSystem *sys : me->vSystemList)
+            if (sys && sys->iSystemType != 3 && sys->iSystemType != 4) want.push_back(std::make_pair(sys, wanted(sys)));
+        for (auto &w : want)
+        {
+            if (w.second < 0) continue;
+            bool first = me->GetSystem(w.first->iSystemType) == w.first;
+            for (int g = 0; g < 16 && w.first->powerState.first > w.second; ++g)
+                if (!(first ? me->ForceDecreaseSystemPower(w.first->iSystemType) : w.first->DecreasePower(true))) break;
+        }
+        if (me->weaponSystem)
+            for (size_t i = 0; i < me->weaponSystem->weapons.size(); ++i)
+            {
+                ProjectileFactory *w = me->weaponSystem->weapons[i];
+                if (w && !w->powered && i < g_setup.weaponsOn.size() && g_setup.weaponsOn[i]) me->PowerWeapon(w, true, false);
+            }
+        if (me->droneSystem)
+            for (size_t i = 0; i < me->droneSystem->drones.size(); ++i)
+            {
+                Drone *d = me->droneSystem->drones[i];
+                if (d && !d->powered && i < g_setup.dronesOn.size() && g_setup.dronesOn[i]) me->PowerDrone(d, -1, true, false);
+            }
+        for (auto &w : want)
+        {
+            if (w.second < 0) continue;
+            bool first = me->GetSystem(w.first->iSystemType) == w.first;
+            for (int g = 0; g < 16 && w.first->powerState.first < w.second; ++g)
+                if (!(first ? me->IncreaseSystemPower(w.first->iSystemType) : w.first->IncreasePower(1, false))) break;
+        }
+        // Crew to their saved stations (and saved there again, for FTL's "return to stations").
+        std::vector<bool> used(g_setup.stations.size(), false);
+        for (CrewMember *c : me->vCrewList)
+        {
+            if (!c || c->bDead || c->iShipId != 0) continue;
+            for (size_t i = 0; i < g_setup.stations.size(); ++i)
+            {
+                const Setup::Station &st = g_setup.stations[i];
+                if (used[i] || st.species != c->species || st.name != c->blueprint.crewName.data) continue;
+                used[i] = true;
+                if (st.room >= 0 && st.room < (int)me->ship.vRoomList.size() && c->MoveToRoom(st.room, st.slot, true))
+                {
+                    c->savedPosition = c->currentSlot;
+                    ++moved;
+                }
+                break;
+            }
+        }
+        Note("setup put back: power as at the last GO, " + std::to_string(moved) + " of " + std::to_string(g_setup.stations.size()) + " crew to their saved stations");
+    }
+
     void ShopBegin(CommandGui *gui, ShipManager *me)
     {
         g_shopPending = false;
@@ -1210,7 +1320,7 @@ namespace
         g_rerollsSeen = 0;
         g_inspect = -1;
         g_ready = false; g_readyPending = false;
-        if (OrgMode() && g_shopRound % 1000u > 1u) RestoreShip(gui, me);
+        if (OrgMode() && g_shopRound % 1000u > 1u) { RestoreShip(gui, me); ApplySetup(me); }
         // The host's scrap figure, for both.
         int was = me->currentScrap;
         me->ModifyScrapCount(g_set.scrap - was, false);
@@ -1449,7 +1559,7 @@ namespace
             // An organised game: the round, what comes, meta HP, the shop's countdown.
             const pvp::OrgState &os = Org().State();
             const pvp::OrgPlayer &om = Org().Me();
-            std::string title = (upgradeOnly ? "UPGRADES  -  round " : "SHOP  -  round ") + std::to_string(os.round.number) + " of " + std::to_string(os.set.rounds);
+            std::string title = (upgradeOnly ? "UPGRADES  -  round " : "SHOP  -  round ") + pvp::OrgRoundLabel(os, " of ");
             freetype::easy_print(pvpui::F_HEAD, (float)(x + 14), (float)(y + 8), title);
             if (os.round.msLeft >= 0 && !os.round.fighting)
             {

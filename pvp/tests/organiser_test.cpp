@@ -503,8 +503,9 @@ static void TestRoundMaths()
     std::printf("the round loop's numbers\n");
     OrgSettings set;
     std::string kinds;
-    for (uint32_t r = 1; r <= 9; ++r) kinds += "PAST"[(int)OrgKindOfRound(r, set)];
-    CHECK(kinds == "APATAPATA", "rounds: AI, PvP, AI, tournament, ... (every 4th the tournament)");
+    for (uint32_t r = 1; r <= 10; ++r) kinds += "PAST"[(int)OrgKindOfRound(r, set)];
+    CHECK(kinds == "APAPTPAPAT", "rounds: AI, PvP, AI, PvP, tournament, ... (every 5th the tournament, since 2026-12-16)");
+    CHECK(set.lastStanding == 1, "the game goes on until one player is left, by default");
     set.tournamentEvery = 0;
     CHECK(OrgKindOfRound(4, set) == OrgRoundKind::PvP, "no tournament: AI and PvP alternate");
     set = OrgSettings();
@@ -520,7 +521,20 @@ static void TestRoundMaths()
         OrgSettings off = set; off.interestPer = 0;
         CHECK(OrgInterest(off, 500) == 0 && OrgInterest(set, 9) == 0 && OrgInterest(set, 99) == 9, "interest: 1 per 10 kept, none below 10, none when off");
     }
-    CHECK(OrgAiRounds(8, set) == 4 && OrgAiRounds(1, set) == 1, "8 rounds have 4 AI rounds");
+    CHECK(OrgAiRounds(8, set) == 3 && OrgAiRounds(1, set) == 1, "8 rounds have 3 AI rounds (the 5th is the tournament)");
+    {
+        std::vector<OrgPairing> rr = OrgRoundRobin({ 0, 1, 2 }, 7);
+        std::set<std::pair<int, int>> pairs;
+        for (const OrgPairing &p : rr) pairs.insert(std::make_pair(std::min(p.a, p.b), std::max(p.a, p.b)));
+        bool hosts = true;
+        for (const OrgPairing &p : rr) if (p.host != p.a && p.host != p.b) hosts = false;
+        CHECK(rr.size() == 3 && pairs.size() == 3 && hosts, "round-robin of 3: 3 fights, every pair once, one of the two hosts");
+        std::vector<OrgPairing> r4 = OrgRoundRobin({ 0, 1, 2, 3, 4 }, 9);
+        bool apart = true;
+        for (size_t i = 1; i < r4.size(); ++i)
+            if (r4[i].a == r4[i - 1].a || r4[i].a == r4[i - 1].b || r4[i].b == r4[i - 1].a || r4[i].b == r4[i - 1].b) apart = false;
+        CHECK(r4.size() == 10 && apart, "round-robin of 5: 10 fights, nobody twice in a row (with 3 or 4 players it cannot be helped)");
+    }
     {
         auto levels = [&](uint8_t d) { OrgSettings s2 = set; s2.aiDifficulty = d; std::string v; for (int k = 1; k <= 10; ++k) v += std::to_string(OrgAiLevel(k, s2)); return v; };
         CHECK(set.aiDifficulty == ORG_AI_MEDIUM, "AI difficulty: medium by default");
@@ -566,7 +580,7 @@ static void TestWholeGame()
     Organiser host, b, c;
     HelloInfo hello = MakeHello();
     OrgSettings set;
-    set.slots = 3; set.draft = 0; set.rounds = 6; set.metaHp = 60; set.betSeconds = 3;
+    set.slots = 3; set.draft = 0; set.rounds = 6; set.metaHp = 60; set.betSeconds = 3; set.tournamentEvery = 4; set.lastStanding = 0;
     host.Host(PORT + 4, Who("A", 0, hello), set, "loop");
     b.Join("127.0.0.1", PORT + 4, Who("B", 1, hello));
     c.Join("127.0.0.1", PORT + 4, Who("C", 2, hello));
@@ -587,15 +601,15 @@ static void TestWholeGame()
         if (s.round.number != last) { last = s.round.number; kinds += "PAST"[(int)s.round.kind]; host.FightsStarted({}); }
         if (s.round.kind == OrgRoundKind::Tournament && s.round.betting)
         {
-            // The one who sits it out bets on the fight (the lower id: the one this test lets win).
+            // The round-robin: the one not in this fight bets on it (the lower id: the one this test lets win).
             const OrgPairing &f = s.round.pairings[s.round.current];
-            for (const OrgPairing &p : s.round.pairings)
-                if (p.b == ORG_NOBODY && !s.players[p.a].eliminated)
+            for (int out = 0; out < 3; ++out)
+                if (out != f.a && out != f.b && !s.players[out].eliminated && s.players[out].scrap >= 20)
                 {
                     std::string why;
-                    bool ok = byId[p.a]->PlaceBet(std::min(f.a, f.b), 20, &why);
-                    Run(all, 1500, [&]() { return host.State().players[p.a].betAmount == 20; });
-                    CHECK(ok && host.State().players[p.a].betAmount == 20 && host.State().players[p.a].betOn == std::min(f.a, f.b), "the tournament: a player out of the fight bets on it");
+                    bool ok = byId[out]->PlaceBet(std::min(f.a, f.b), 20, &why);
+                    Run(all, 1500, [&]() { return host.State().players[out].betAmount == 20; });
+                    CHECK(ok && host.State().players[out].betAmount == 20 && host.State().players[out].betOn == std::min(f.a, f.b), "the tournament: a player out of the fight bets on it");
                     std::string why2;
                     CHECK(!host.PlaceBet(f.a, 5, &why2) || (f.a != 0 && f.b != 0), "a fighter can't bet on its own fight");
                 }

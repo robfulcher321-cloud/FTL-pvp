@@ -39,7 +39,7 @@ namespace pvp
 {
 
 static const uint32_t ORG_MAGIC = 0x47524F46; // "FORG"
-static const uint16_t ORG_PROTOCOL_VERSION = 7; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights; 6: income by reason, interest; 7: AI difficulty
+static const uint16_t ORG_PROTOCOL_VERSION = 8; // 2: the draft's reference value in the settings; 3: the round loop (stage 4); 4: ghosts; 5: hull in player fights; 6: income by reason, interest; 7: AI difficulty; 8: round-robin tournament, last one standing
 static const int ORG_MAX_PLAYERS = 8;
 static const uint8_t ORG_NOBODY = 255;
 static const uint8_t ORG_AI = 254; // a fight's winner: the AI (a player's fight against an AI ship)
@@ -95,7 +95,7 @@ struct OrgSettings
     uint16_t shopSeconds = 120; // the shop phase before each round's fights (2 min, Robert 2026-12-04; everybody READY starts it sooner)
     int32_t rerollCost = 20;  // the first reroll of a shop phase (doubles each time)
     uint16_t fightSeconds = 300; // sudden death after this: an anti-ship battery fires at both ships, twice as often every minute (PvpOrgGame.cpp)
-    uint8_t tournamentEvery = 4; // every Nth round is the mini tournament (0 = never)
+    uint8_t tournamentEvery = 5; // every Nth round is the tournament (0 = never); 5 since 2026-12-16 (it came too often)
     int32_t incomeBase = 40;  // scrap after every fight
     int32_t incomeWin = 20;   // + this for a win
     // Interest (Robert, 2026-12-06): 1 scrap per `interestPer` scrap kept when the shop closes, up to `interestMax`.
@@ -112,9 +112,13 @@ struct OrgSettings
     // round by round. Easy: 1 1 1 2 2 2 3 3 3 4 ...; medium: 1 1 2 2 3 3 4 4 (the rule until now); hard: 1 2 3 4 5 ...
     // Easy and medium stop at sector 4 (as medium did: the AI was too strong - 2026-12-04); hard goes on to 8.
     uint8_t aiDifficulty = 1; // ORG_AI_EASY / MEDIUM / HARD
+    // The game goes on until one player is left (Robert, 2026-12-16); off: it ends after `rounds` rounds.
+    uint8_t lastStanding = 1;
 };
 enum : uint8_t { ORG_AI_EASY = 0, ORG_AI_MEDIUM = 1, ORG_AI_HARD = 2 };
 const char *OrgAiDifficultyName(uint8_t d);
+struct OrgState;
+std::string OrgRoundLabel(const OrgState &st, const char *of); // "5 of 8" - or "5" when the game goes on until one is left
 
 struct OrgOffer
 {
@@ -225,6 +229,8 @@ int32_t OrgDraftReference(const std::vector<OrgOffer> &pool);
 // Pairs for a round: random, the pairs that have met least first; with an odd
 // number one player has no opponent. The fight's host: the organiser (id 0)
 // when it is one of the two, otherwise the lower id.
+// The round-robin tournament: every pair of these players once, in the order they fight.
+std::vector<OrgPairing> OrgRoundRobin(const std::vector<int> &ids, uint32_t seed);
 std::vector<OrgPairing> OrgMakePairings(const std::vector<int> &ids, const uint8_t met[ORG_MAX_PLAYERS][ORG_MAX_PLAYERS], uint32_t seed);
 // Whose ship the player left over fights as a ghost: the player eliminated last (with a ship to copy), else a
 // random other player still in; ORG_NOBODY when there is no ship to copy (then it is an ordinary AI fight).

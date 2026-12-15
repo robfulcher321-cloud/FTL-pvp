@@ -298,7 +298,8 @@ void PvpSpectateTick()
     const pvp::OrgState &st = Org().State();
     const pvp::OrgPairing *mine = st.PairingOf(Org().MyId());
     bool tournament = st.round.kind == pvp::OrgRoundKind::Tournament;
-    bool ourFightOn = mine && !mine->done && (!tournament || (!st.round.betting && st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == mine));
+    // (the tournament: from the betting for our fight on - the run for it has to be started again, before the fight)
+    bool ourFightOn = mine && !mine->done && (!tournament || (st.round.current < st.round.pairings.size() && &st.round.pairings[st.round.current] == mine));
     if (!Org().Me().eliminated && ourFightOn) { Stop("our own fight goes on", false); return; }
 
     uint64_t now = pvp::NowMs();
@@ -352,21 +353,25 @@ void PvpSpectateRender()
         CSurface::GL_SetColor(COLOR_WHITE);
         return;
     }
-    // The bar, under the round strip: whose fight, switch, stop.
-    const int x = 360, y = 32, w = 560, h = 30;
+    // The bar takes the round strip's place at the top (it was under it, over the enemy window's hull and shield
+    // bars - Robert, 2026-12-16): whose fight, switch fight, the other side's view, stop.
+    // (x from 380: left of it is our hull bar)
+    const int x = 380, y = 2, w = 580, h = 28;
     Box(x, y, w, h);
     const pvp::OrgPairing *pr = st.PairingOf(g_watch);
     std::string what = "WATCHING  " + FightName(g_watch);
     if (pr && pr->done) what += pr->winner == pvp::ORG_BOTH ? "  -  both lost" : pr->winner < pvp::ORG_MAX_PLAYERS ? "  -  " + st.players[pr->winner].name + " won" : std::string();
     else if (!g_fedWhole) what += "  -  tuning in...";
     else if (pvp::NowMs() - g_lastFedAt > 3000) what += "  -  (no news from that fight)";
-    pvpui::Print(pvpui::F_TEXT, x + 10, y + 8, what, pvpui::White());
-    int bx = x + w - 6;
-    BarButton(bx -= 72, y + 3, 72, 24, "STOP", 3);
+    pvpui::Print(pvpui::F_TEXT, x + 10, y + 7, what, pvpui::White());
+    int bx = x + w - 4;
+    BarButton(bx -= 66, y + 2, 64, 24, "STOP", 3);
+    // A player fight: the other player's side of it (their ship on the left, as their own screen shows it).
+    if (g_other >= 0 && !(pr && pr->done)) BarButton(bx -= 92, y + 2, 88, 24, "SWAP SIDE", 4);
     if (Watchable().size() > 1)
     {
-        BarButton(bx -= 60, y + 3, 56, 24, ">", 2);
-        BarButton(bx -= 60, y + 3, 56, 24, "<", 1);
+        BarButton(bx -= 34, y + 2, 32, 24, ">", 2);
+        BarButton(bx -= 34, y + 2, 32, 24, "<", 1);
     }
     CSurface::GL_SetColor(COLOR_WHITE);
 }
@@ -379,6 +384,7 @@ bool PvpSpectateMouseDown(int x, int y)
         if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) continue;
         if (b.act == 1) Step(-1);
         else if (b.act == 2) Step(1);
+        else if (b.act == 4) { if (g_other >= 0) StartWatching(g_other); }
         else Stop("STOP", RoundOn() && !Org().Me().eliminated);
         return true;
     }
