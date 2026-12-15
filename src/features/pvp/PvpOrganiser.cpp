@@ -983,7 +983,11 @@ bool Organiser::HostBet(int id, uint32_t round, int fight, int on, int32_t amoun
     OrgPlayer &pl = state.players[id];
     if (pl.eliminated) return no("you are out of the game");
     if (id == p.a || id == p.b || (p.ghostStands && id == p.ghost)) return no("you can't bet on your own fight");
-    if (amount <= 0) { pl.betOn = ORG_NOBODY; pl.betAmount = 0; Changed(); return true; }
+    if (amount <= 0)
+    {
+        if (pl.betOn != ORG_NOBODY) Log("tournament: player " + std::to_string(id) + " '" + pl.name + "' takes its bet back"); // (2026-12-15: bets vanished without a trace)
+        pl.betOn = ORG_NOBODY; pl.betAmount = 0; Changed(); return true;
+    }
     int other = p.b != ORG_NOBODY ? (int)p.b : (int)p.ghost;
     if (on != p.a || on < 0) { if (on != other || other == ORG_NOBODY) return no("bet on one of the two fighting"); }
     if (amount > pl.scrap) return no("you don't have that much scrap");
