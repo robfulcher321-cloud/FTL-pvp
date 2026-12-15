@@ -410,3 +410,16 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
   First run of the script labelled it "41b5afe": the script names the build from pvp_build.txt, which my hand
   install (GitHub rate limit on Robert's PC) had not updated. Fixed the file, published again. The DLL was right
   both times (the launcher compares the DLL's sha, not the name).
+
+## 2026-12-15 23:20-23:40 - 3-copy check before Robert's 3-player game; PUBLISHED ad4f0d1
+- On 8300a3a: lobby, draft, AI rounds, watching an AI fight (and switching fights), PvP round with a ghost,
+  the tournament's first fight watched live - all fine.
+- BUG (tournament): the player who watched the fights before its own sat on the main menu afterwards; its run
+  was not started again, HANGAR showed another ship (refused by the host), and the round's GO had been given
+  while it watched, so its fight never began. Fix: after watching, if our fight is still to come, the run is
+  started again with the drafted ship and goes straight to the fight (PvpLobbyGoOnceShopOpens).
+- Tested on ad4f0d1 (tournament_every 2): Cy watched Rob v Ann, run back ~1 s later, host check ok, straight
+  into its fight with the GHOST of Ann, which Rob watched. Published as stable ad4f0d1, signature checked.
+- Seen, not changed: watching a ghost fight, the ghost can face the other way than on the fighter's screen.
+  "Could not find: confirm_report_crash / _create / _skip" text on one copy's menu and hangar (MV crash-report
+  prompt strings) - look into.
