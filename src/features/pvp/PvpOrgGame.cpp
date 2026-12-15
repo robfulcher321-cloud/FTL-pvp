@@ -700,10 +700,13 @@ namespace
         FightOver(winner == pvp::ORG_BOTH ? 2 : winner == (uint8_t)g_org.MyId() ? 1 : -1);
         ShipManager *mine = G_->GetShipManager(0);
         int missiles = mine ? mine->GetMissileCount() : -1, parts = mine ? mine->GetDroneCount() : -1;
+        // (a player fight: the opponent's too - its copy may never report, see HostResult)
+        ShipManager *theirs = PvpArenaFighting() ? G_->GetShipManager(1) : nullptr;
+        int oppMissiles = theirs ? theirs->GetMissileCount() : -1, oppParts = theirs ? theirs->GetDroneCount() : -1;
         Note("org: round " + std::to_string(st.round.number) + ": " + how + " - reporting " +
              (winner == pvp::ORG_AI ? std::string("the AI") : winner == pvp::ORG_NOBODY ? std::string("nobody") : "player " + std::to_string(winner) + " '" + st.players[winner].name + "'") +
              " as the winner (its condition " + std::to_string(stomp / 10) + "%); " + std::to_string(missiles) + " missiles and " + std::to_string(parts) + " drone parts left");
-        g_org.ReportResult(st.round.number, winner, missiles, parts, stomp);
+        g_org.ReportResult(st.round.number, winner, missiles, parts, stomp, oppMissiles, oppParts);
     }
 
     void TickRound()

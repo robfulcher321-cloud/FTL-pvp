@@ -424,8 +424,14 @@ static void TestGame()
     org[p0.b]->ReportResult(2, p0.a); // (both fighters report; the same winner)
     Run(all, 1500, [&]() { return d.State().round.pairings[0].done; }, sp);
     CHECK(d.State().round.pairings[0].done && d.State().round.pairings[0].winner == p0.a && d.State().phase == OrgPhase::Playing && d.State().round.number == 2, "a fight's result reaches everybody; the round waits for the other fight");
-    org[p1.b]->ReportResult(2, ORG_BOTH); // (both ships went down together: both lose)
+    org[p1.b]->ReportResult(2, ORG_BOTH, 6, 2, 500, 9, 4); // (both ships went down together: both lose; the opponent's leftovers too)
     Run(all, 1500, [&]() { return d.State().round.number == 3; }, sp);
+    {
+        int rep = p1.b, opp = p1.a;
+        CHECK(host.State().players[rep].missiles == 6 && host.State().players[rep].droneParts == 2 &&
+              host.State().players[opp].missiles == 9 && host.State().players[opp].droneParts == 4,
+              "a fight's report carries both fighters' missiles and drone parts left (the other fighter's copy may never report)");
+    }
     const OrgState &ds = d.State();
     CHECK(ds.round.number == 3 && ds.players[p0.a].wins == before.players[p0.a].wins + 1 && ds.players[p0.b].losses == before.players[p0.b].losses + 1 &&
           ds.players[p0.b].metaHp == before.players[p0.b].metaHp - OrgLossDamage(2, OrgRoundKind::PvP),

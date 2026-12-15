@@ -1182,7 +1182,7 @@ void Organiser::HostListening(int id, uint32_t round, uint16_t fightPort)
         }
 }
 
-void Organiser::HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stomp)
+void Organiser::HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stomp, int32_t oppMissiles, int32_t oppDroneParts)
 {
     if (round != state.round.number || state.phase != OrgPhase::Playing) return;
     if (id >= 0 && id < ORG_MAX_PLAYERS && state.players[id].present && missiles >= 0)
@@ -1205,9 +1205,19 @@ void Organiser::HostResult(int id, uint32_t round, uint8_t winner, int32_t missi
         p.done = true;
         p.winner = winner;
         p.stomp = (uint16_t)std::max(0, std::min(1000, stomp));
+        // What the opponent has left, as the reporter's copy saw it (both ships' stock is synced): the first report
+        // closes the fight, and the other fighter's copy never reported - its missiles and drone parts stayed those
+        // of an earlier round, and what it bought in this round's shop was lost (2026-12-16 test: Ann's 4 parts -> 0).
+        int other = ai ? -1 : (p.a == id ? (int)p.b : (int)p.a);
+        if (other >= 0 && other < ORG_MAX_PLAYERS && state.players[other].present && oppMissiles >= 0)
+        {
+            state.players[other].missiles = oppMissiles;
+            state.players[other].droneParts = std::max(0, oppDroneParts);
+        }
         Log("round " + std::to_string(round) + ": fight " + std::to_string(p.a) + (ai ? std::string(" v AI") : " v " + std::to_string(p.b)) + " - stomp " + std::to_string(p.stomp / 10) + "% - " +
             (winner == ORG_NOBODY ? std::string("no winner") : winner == ORG_BOTH ? std::string("both ships went down: both lose") : winner == ORG_AI ? std::string("the AI won") : "player " + std::to_string(winner) + " '" + state.players[winner].name + "' won") +
-            " (reported by player " + std::to_string(id) + (missiles >= 0 ? ", who has " + std::to_string(missiles) + " missiles and " + std::to_string(droneParts) + " drone parts left" : std::string()) + ")");
+            " (reported by player " + std::to_string(id) + (missiles >= 0 ? ", who has " + std::to_string(missiles) + " missiles and " + std::to_string(droneParts) + " drone parts left" : std::string()) +
+            (other >= 0 && oppMissiles >= 0 ? "; player " + std::to_string(other) + " has " + std::to_string(oppMissiles) + " and " + std::to_string(std::max(0, oppDroneParts)) : std::string()) + ")");
         Changed();
     }
     if (tournament)
@@ -1328,7 +1338,8 @@ void Organiser::HostHandle(Peer &p, const std::vector<uint8_t> &frame)
         uint8_t winner = r.U8();
         int32_t missiles = r.I32(), droneParts = r.I32();
         int stomp = r.U16();
-        if (r.Ok()) HostResult(p.id, round, winner, missiles, droneParts, stomp);
+        int32_t oppMissiles = r.I32(), oppParts = r.I32();
+        if (r.Ok()) HostResult(p.id, round, winner, missiles, droneParts, stomp, oppMissiles, oppParts);
         break;
     }
     case OrgMsg::Lobby:
@@ -1688,12 +1699,12 @@ void Organiser::ReportListening(uint32_t round, uint16_t fightPort)
     else link.SendFrame(Writer((MsgType)OrgMsg::Listening).U32(round).U16(fightPort).Data());
 }
 
-void Organiser::ReportResult(uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stompPermille)
+void Organiser::ReportResult(uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stompPermille, int32_t oppMissiles, int32_t oppDroneParts)
 {
     if (!InGame()) return;
     uint16_t st = (uint16_t)std::max(0, std::min(1000, stompPermille));
-    if (role == Role::Host) HostResult(0, round, winner, missiles, droneParts, st);
-    else link.SendFrame(Writer((MsgType)OrgMsg::Result).U32(round).U8(winner).I32(missiles).I32(droneParts).U16(st).Data());
+    if (role == Role::Host) HostResult(0, round, winner, missiles, droneParts, st, oppMissiles, oppDroneParts);
+    else link.SendFrame(Writer((MsgType)OrgMsg::Result).U32(round).U8(winner).I32(missiles).I32(droneParts).U16(st).I32(oppMissiles).I32(oppDroneParts).Data());
 }
 
 void Organiser::SendLobby(const std::vector<uint8_t> &frame, int to)

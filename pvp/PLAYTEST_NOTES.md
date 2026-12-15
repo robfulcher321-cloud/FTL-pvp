@@ -447,6 +447,9 @@ Found while testing, fixed:
   accepted crew; the Brood came back with 12 of 10 and FTL's "over capacity - dismiss" screen opened mid-fight.
   Restore and the opponent's copy now keep exactly the accepted crew. Tested: Brood v Militia, both copies equal.
 - "UNTIL 1 LEFT" ran under the - / + buttons; the bet line ran into the -10 button.
+- Missiles / drone parts left after a fight were recorded only for the player whose report closed the fight; the
+  other kept an older round's, losing what it bought in this round's shop (Ann's 4 parts -> 0; PvP rounds too).
+  The report now carries both fighters' leftovers (both ships' stock is synced).
 Open, for Robert:
 - A fight that never starts (a link that never comes up) is never settled: sudden death only works in a running
   fight, so the game waits for ever. Needs a rule (e.g. no result, nobody loses, after N s) - design question.

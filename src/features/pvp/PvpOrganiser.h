@@ -379,7 +379,7 @@ public:
     void SetReady(bool ready);
     bool PickShip(int index, std::string *why = nullptr);
     void ReportListening(uint32_t round, uint16_t fightPort);
-    void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1, int stompPermille = 500);
+    void ReportResult(uint32_t round, uint8_t winner, int32_t missiles = -1, int32_t droneParts = -1, int stompPermille = 500, int32_t oppMissiles = -1, int32_t oppDroneParts = -1);
     // The tournament: bet `amount` scrap on player `on` winning the fight being bet on (0 takes the bet back).
     bool PlaceBet(int on, int32_t amount, std::string *why = nullptr);
     // The shop's messages (PvpLobby.cpp). A player's go to the organiser; the organiser's to one player or (to < 0) to all.
@@ -442,7 +442,7 @@ private:
     void HostApplyMe(int id, const std::string &name, uint8_t colour, bool ready);
     bool HostPick(int id, uint32_t draftNo, int index, std::string *why);
     void HostListening(int id, uint32_t round, uint16_t fightPort);
-    void HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stomp);
+    void HostResult(int id, uint32_t round, uint8_t winner, int32_t missiles, int32_t droneParts, int stomp, int32_t oppMissiles = -1, int32_t oppDroneParts = -1);
     void HostBeginRound();
     void HostEndRound();
     void HostTickRound(uint64_t now);
