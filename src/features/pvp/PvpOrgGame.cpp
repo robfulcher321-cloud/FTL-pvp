@@ -749,6 +749,10 @@ namespace
         {
             Note("org: tournament: our next fight (" + std::to_string(st.round.current + 1) + ") - a new run for it");
             g_runRound = 0; g_runStep = 0; g_runFightKey = 0;
+            // The last fight's link down now, before the new run enters its arena: its "we are in the arena" must
+            // not go to the last opponent, and parking later would forget it (seen 2026-12-16 in a 3-copy test:
+            // the new run told the old opponent, the next fight's host waited for it for ever).
+            if (g_linkStarted) { net.Park("our next tournament fight"); g_linkStarted = false; }
             PvpLobbyGoOnceShopOpens();
         }
         if (g_org.Me().eliminated)
@@ -766,8 +770,8 @@ namespace
             // The fight link the organiser asks for: the pair's host listens and says where; the other calls.
             if (g_linkRound != FightKey())
             {
-                // (the tournament's next fight with another player: the last one's link down first)
-                if (g_linkStarted && g_linkRound != 0) { net.Park("the next tournament fight"); g_linkStarted = false; }
+                // (the tournament's next fight with another player: StartLink says Bye on the last one's link and
+                // keeps our arena ship, which the new link's handshake sends again; Park would forget it)
                 if (pair->host == me)
                 {
                     g_linkRound = FightKey();
@@ -853,6 +857,7 @@ namespace
             {
                 Note("org: watching is over and our fight is still to come - starting our run again");
                 g_runRound = 0; g_runStep = 0; g_runFightKey = 0;
+                if (g_linkStarted && !PvpArenaFighting()) { Net().Park("our next tournament fight"); g_linkStarted = false; } // (a link of an earlier fight of ours)
                 if (st.round.fighting) PvpLobbyGoOnceShopOpens();
             }
         }
