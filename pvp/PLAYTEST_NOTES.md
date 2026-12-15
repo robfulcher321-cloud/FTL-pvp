@@ -423,3 +423,31 @@ Robert joined a friend's game (host on 192.168.195.108, the ZeroTier network) an
 - Seen, not changed: watching a ghost fight, the ghost can face the other way than on the fighter's screen.
   "Could not find: confirm_report_crash / _create / _skip" text on one copy's menu and hangar (MV crash-report
   prompt strings) - look into.
+
+## 2026-12-16 - Robert's 3-player game (Hazard, Oliblish) list; batch 8b09bcb..7079b67, 3 copies, NOT published
+Robert's list and what was done:
+- Hull bar covered when spectating: the watch bar moved to the top strip (x 380, replaces the round strip).
+- Power and crew stations reset each round: remembered at GO, put back after the restore ("setup put back").
+- Watching a PvP fight shows one side: SWAP SIDE button on the watch bar (tested: "WATCHING Ann v Cy" -> "Cy v Ann").
+- DEFEAT / meta damage while winning; VICTORY v the ghost: a stale result of the last fight was reported for the
+  next one (8 ms after). Results now per fight (FightKey + the arena's fight number).
+- Tournament: round robin, everybody v everybody, one at a time, others watch and bet; no ghosts; no meta damage;
+  income per fight. Every 5th round (host setting). Rounds setting has "UNTIL 1 LEFT" (default).
+- Betting on yourself: blocked (host and UI); the ghost case is gone with the ghosts.
+- Bets vanished (log of the game): only TAKE BET BACK removes one silently - now logged. Tested with clicks: Ann bet
+  20 on Cy, "betting closed (Ann 20 on Cy)", Cy won, paid.
+- Hacking: TWO causes found and fixed. (1) The arena makes its opponent with CreateShip and hacking comes from the
+  shop, so Hyperspace never put the hacking drone into space: it launched and sat still. (2) The loadout set drone
+  parts only on ships with a drone system: a ship with hacking and no drones fought with 0 parts on the host's copy.
+Found while testing, fixed:
+- Tournament hang: a player's next fight right after its last one - its new run said "in the arena" over the old
+  link, and the new link never heard it: both sides waited for ever. The old link is now parked when the new run
+  starts. Tested: Cy fought fights 1 and 2 back to back, Rob fought, watched, fought.
+- Random starting crew (11 ships: Brood, Militia, Prototype ...): new random crew every run were kept on top of the
+  accepted crew; the Brood came back with 12 of 10 and FTL's "over capacity - dismiss" screen opened mid-fight.
+  Restore and the opponent's copy now keep exactly the accepted crew. Tested: Brood v Militia, both copies equal.
+- "UNTIL 1 LEFT" ran under the - / + buttons; the bet line ran into the -10 button.
+Open, for Robert:
+- A fight that never starts (a link that never comes up) is never settled: sudden death only works in a running
+  fight, so the game waits for ever. Needs a rule (e.g. no result, nobody loses, after N s) - design question.
+- For 5+ players: tournament "waves" (fights in parallel) - later.
