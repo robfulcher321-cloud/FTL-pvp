@@ -421,12 +421,43 @@ bool PvpHideSpeedUi()
     return g_state != ArenaState::Inactive || PvpLobbyShopping();
 }
 
+namespace
+{
+    // Each ship's hacking drone in the space the game moves drones in, aimed at the other ship. Hyperspace puts it
+    // there only when a beacon with an enemy ship loads (WorldManager::CreateLocation) or when hacking is bought
+    // with an enemy present (ShipManager::AddSystem). The arena makes its opponent with CreateShip, and the organiser's
+    // runs get hacking in the shop (bought, or put back each round) with no enemy: the drone was launched and sat
+    // still, never moved (Robert's 2026-12-15 game: "hacking didn't seem to work"; seen again 2026-12-16 in a 3-copy
+    // test - deployed, speed 0, and space.drones empty).
+    void EnsureHackingDrones(WorldManager *world)
+    {
+        ShipManager *ships[2] = { world->playerShip ? world->playerShip->shipManager : nullptr, nullptr };
+        if (world->playerShip && world->playerShip->enemyShip) ships[1] = world->playerShip->enemyShip->shipManager;
+        auto &drones = world->space.drones;
+        for (ShipManager *ship : ships)
+        {
+            if (!ship || !ship->hackingSystem) continue;
+            HackingDrone *d = &ship->hackingSystem->drone;
+            ShipManager *target = ship->current_target;
+            // (aimed only while it is home: a launched drone keeps the flight it has)
+            if (target && !d->deployed && d->movementTarget != &target->_targetable) d->SetMovementTarget(&target->_targetable);
+            if (std::find(drones.begin(), drones.end(), static_cast<SpaceDrone*>(d)) == drones.end())
+            {
+                drones.push_back(d);
+                PvpGetSession().Note(std::string("arena: ship ") + std::to_string(ship->iShipId) + "'s hacking drone put into space" + (target ? " (aimed at the other ship)" : " (no other ship yet)"));
+            }
+        }
+    }
+}
+
 void PvpArenaTick()
 {
     if (g_state == ArenaState::Inactive) return;
 
     WorldManager *world = G_->GetWorld();
     if (!world || !world->bStartedGame || !world->playerShip) return;
+
+    if (ArenaFightOn()) EnsureHackingDrones(world);
 
     // No story text in PvP: close any event window (the start-of-run box). Except MV's own menus behind its buttons
     // - the toggle menu (drone / weapon modes) and the jukebox - between rounds, in the shop: like the real game,

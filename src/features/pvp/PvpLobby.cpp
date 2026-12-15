@@ -335,6 +335,33 @@ namespace
     }
 
     // The crew of `ship` (its own, not drones) take the names and looks a loadout recorded, species by species.
+    // A ship's crew made exactly the snapshot's: its own crew are kept where the snapshot has them, the missing are
+    // added, the rest dismissed. Some ships start with random crew (Multiverse's crewCount class="LIST_CREW_..." - the
+    // Brood, Militia, Prototype cruisers ...), new in every run and on every copy of the ship; they were kept on top
+    // of the snapshot's (2026-12-16, a 3-copy test: the Brood came back with 12 of its 10 crew and FTL's "over
+    // capacity - dismiss a crew member" screen opened in the middle of the tournament). The first ones of a species
+    // are kept: those ApplyLooks names.
+    int SetCrewTo(ShipManager *ship, const Snapshot &want, int &removed, std::string &removedText)
+    {
+        std::map<std::string, int> wantCount;
+        for (const std::string &race : want.crew) ++wantCount[race];
+        std::vector<CrewMember*> extra;
+        for (CrewMember *c : ship->vCrewList)
+        {
+            if (!c || c->iShipId != ship->iShipId || c->IsDrone() || c->bDead) continue;
+            if (wantCount[c->species] > 0) { --wantCount[c->species]; continue; }
+            extra.push_back(c);
+        }
+        removed = 0;
+        removedText.clear();
+        for (CrewMember *c : extra) { removedText += (removedText.empty() ? "" : " ") + c->species; c->Kill(true); ++removed; } // (as FTL's dismiss: no clone)
+        int added = 0;
+        for (const auto &kv : wantCount)
+            for (int k = 0; k < kv.second; ++k)
+                if (ship->AddCrewMemberFromString("", kv.first, false, -1, true, std::rand() % 2 == 0)) ++added;
+        return added;
+    }
+
     int ApplyLooks(ShipManager *ship, const Snapshot &want)
     {
         if (!ship) return 0;
@@ -1186,15 +1213,15 @@ namespace
         // Augments.
         if (ShipInfo *info = G_->GetShipInfo(0))
             if (info->augList != want.augments) { info->augList = want.augments; CustomAugmentManager::GetInstance()->UpdateAugments(0); }
-        // Crew: those bought in earlier shops are added (the blueprint's own are there already).
-        std::map<std::string, int> have;
-        for (CrewMember *c : me->vCrewList) if (c && c->iShipId == 0 && !c->IsDrone() && !c->bDead) ++have[c->species];
-        int crewAdded = 0;
-        for (const std::string &race : want.crew)
-        {
-            if (have[race] > 0) { --have[race]; continue; }
-            if (me->AddCrewMemberFromString("", race, false, -1, true, std::rand() % 2 == 0)) ++crewAdded;
-        }
+        // Crew: exactly the accepted ship's. The new run's own crew are kept where the accepted ship has them, those
+        // bought in earlier shops are added, and the rest go: some ships start with random crew (Multiverse's
+        // crewCount class="LIST_CREW_..." - the Brood, Militia, Prototype cruisers ...), new for every run, which were
+        // kept on top of the accepted crew (2026-12-16, a 3-copy test: the Brood came back with 12 of its 10 crew
+        // and FTL's "over capacity - dismiss a crew member" screen opened in the middle of the tournament).
+        int crewRemoved = 0;
+        std::string removedText;
+        int crewAdded = SetCrewTo(me, want, crewRemoved, removedText);
+        if (crewRemoved) log += " " + std::to_string(crewRemoved) + " crew of the new run's own not on the accepted ship dismissed (" + removedText + ");";
         int looked = ApplyLooks(me, want);
         log += " " + std::to_string(looked) + " crew given their names and looks;";
         // What the last fight left of missiles and drone parts.
@@ -1772,18 +1799,13 @@ bool PvpLobbyApplyLoadout(ShipManager *ship, const std::vector<uint8_t> &loadout
     }
     if (ShipInfo *info = G_->GetShipInfo(id))
         if (info->augList != want.augments) { info->augList = want.augments; CustomAugmentManager::GetInstance()->UpdateAugments(id); }
-    std::map<std::string, int> have;
-    for (CrewMember *c : ship->vCrewList) if (c && c->iShipId == id && !c->IsDrone() && !c->bDead) ++have[c->species];
-    int added = 0;
-    for (const std::string &race : want.crew)
-    {
-        if (have[race] > 0) { --have[race]; continue; }
-        if (ship->AddCrewMemberFromString("", race, false, -1, true, std::rand() % 2 == 0)) ++added;
-    }
+    int removed = 0;
+    std::string removedText;
+    int added = SetCrewTo(ship, want, removed, removedText);
     if (want.missiles != ship->GetMissileCount()) ship->ModifyMissileCount(want.missiles - ship->GetMissileCount());
     if (want.droneParts != ship->GetDroneCount()) ship->ModifyDroneCount(want.droneParts - ship->GetDroneCount());
     int looked = ApplyLooks(ship, want);
-    log = want.Text() + " (" + std::to_string(added) + " crew added, " + std::to_string(looked) + " given their names and looks)";
+    log = want.Text() + " (" + std::to_string(added) + " crew added, " + (removed ? std::to_string(removed) + " of the blueprint's own dismissed (" + removedText + "), " : std::string()) + std::to_string(looked) + " given their names and looks)";
     return true;
 }
 
