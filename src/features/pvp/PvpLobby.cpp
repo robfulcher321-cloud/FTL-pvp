@@ -1707,6 +1707,9 @@ std::string PvpLobbyStatus()
 }
 
 void PvpLobbyTestSkipShop(bool skip) { g_skipShop = skip; }
+// The tournament: this copy watched the fights before its own and starts its run again - the round's GO was
+// given while it watched, so the new run's shop (which puts the checked ship back) goes straight on to the fight.
+void PvpLobbyGoOnceShopOpens() { g_goHeard = g_set.round; Note("the round's GO came while we watched: straight to the fight once the run is back"); }
 
 bool PvpLobbyRunStarted(const std::string &ship)
 {

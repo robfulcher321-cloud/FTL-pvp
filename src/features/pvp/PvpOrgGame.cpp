@@ -808,6 +808,22 @@ namespace
                 else if (crewDead) ReportOnce(st, (uint8_t)me, "the enemy's crew is dead", Lowest(0));
             }
         }
+        // The tournament: a player watches the fights before its own (2026-12-15: after watching, its copy sat on
+        // the main menu - the run it had left to watch was not started again, and HANGAR showed another ship,
+        // which the host then refused). Once watching ends with our own fight still to come, our run is
+        // started again with the drafted ship, as at the start of a round.
+        static bool watched = false;
+        bool watching = PvpSpectateBusy();
+        if (watched && !watching && st.phase == OrgPhase::Playing && !g_org.Me().eliminated)
+        {
+            if (pair && !pair->done && g_runRound == RoundKey())
+            {
+                Note("org: watching is over and our fight is still to come - starting our run again");
+                g_runRound = 0; g_runStep = 0;
+                if (st.round.fighting) PvpLobbyGoOnceShopOpens();
+            }
+        }
+        watched = watching;
         StepRunStart();
     }
 

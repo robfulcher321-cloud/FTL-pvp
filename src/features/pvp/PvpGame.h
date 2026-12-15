@@ -59,6 +59,7 @@ bool PvpArenaView(int ship, float &originX, float &originY, float &scale, bool *
 // setting for the fight, the host's; a drawing matter only.
 bool PvpArenaMirror();
 int PvpArenaLastFit(std::string &ship);
+void PvpLobbyGoOnceShopOpens(); // PvpLobby.cpp: the round's GO was given while this copy watched
 void PvpArenaTestAiShip(const std::string &blueprint); // test interface: the next AI fights' enemy ("" = generated) // the last opponent's window check: px it sticks out (0 = fits)
 void PvpArenaSetMirror(bool on, const char *who);
 
